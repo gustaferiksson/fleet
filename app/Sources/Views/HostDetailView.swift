@@ -273,6 +273,7 @@ struct HostMetricsHeader: View {
     private struct Metric: Identifiable {
         let id: String
         let value: String
+        let detail: String?
         let fraction: Double?
     }
 
@@ -305,7 +306,16 @@ struct HostMetricsHeader: View {
                         if let fraction = metric.fraction {
                             UsageBar(fraction: fraction)
                         }
+
+                        if let detail = metric.detail {
+                            Text(detail)
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
@@ -317,19 +327,29 @@ struct HostMetricsHeader: View {
         let disk = Double(status.disk.usedBytes) / Double(max(status.disk.totalBytes, 1))
         let load = status.load1.formatted(.number.precision(.fractionLength(2)))
         let percent = FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0))
+        let memoryMetric = Metric(
+            id: "Memory",
+            value: memory.formatted(percent),
+            detail: "\(status.memory.usedBytes.formatted(.byteCount(style: .memory))) of \(status.memory.totalBytes.formatted(.byteCount(style: .memory)))",
+            fraction: memory
+        )
+        let diskMetric = Metric(
+            id: "Disk",
+            value: disk.formatted(percent),
+            detail: "\(status.disk.usedBytes.formatted(.byteCount(style: .file))) of \(status.disk.totalBytes.formatted(.byteCount(style: .file)))",
+            fraction: disk
+        )
 
         guard let cpu = status.cpu else {
-            return [
-                Metric(id: "Memory", value: memory.formatted(percent), fraction: memory),
-                Metric(id: "Disk", value: disk.formatted(percent), fraction: disk),
-                Metric(id: "Load", value: load, fraction: nil),
-            ]
+            return [memoryMetric, diskMetric, Metric(id: "Load", value: load, detail: nil, fraction: nil)]
         }
+
+        let perCore = status.load1 / Double(max(cpu.cores, 1))
         return [
-            Metric(id: "CPU", value: (cpu.percent / 100).formatted(percent), fraction: cpu.percent / 100),
-            Metric(id: "Memory", value: memory.formatted(percent), fraction: memory),
-            Metric(id: "Load", value: "\(load) of \(cpu.cores) \(cpu.cores == 1 ? "core" : "cores")", fraction: status.load1 / Double(max(cpu.cores, 1))),
-            Metric(id: "Disk", value: disk.formatted(percent), fraction: disk),
+            Metric(id: "CPU", value: (cpu.percent / 100).formatted(percent), detail: "\(cpu.cores) \(cpu.cores == 1 ? "core" : "cores")", fraction: cpu.percent / 100),
+            memoryMetric,
+            Metric(id: "Load", value: load, detail: "\(perCore.formatted(.number.precision(.fractionLength(2)))) per core", fraction: perCore),
+            diskMetric,
         ]
     }
 }
