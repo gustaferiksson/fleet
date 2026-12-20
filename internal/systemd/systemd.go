@@ -130,6 +130,16 @@ func (h *Host) service(ctx context.Context, conn bus, name string) (agent.Servic
 	if !ok {
 		state = "stopped"
 	}
+	if state == "failed" {
+		mainStatus, err := conn.GetServicePropertyContext(ctx, name, "ExecMainStatus")
+		if err != nil {
+			return agent.Service{}, false, err
+		}
+		// Containers that die on SIGTERM exit 143, which systemd marks failed after a plain systemctl stop.
+		if status, _ := mainStatus.Value.Value().(int32); status == 143 {
+			state = "stopped"
+		}
+	}
 
 	svc := agent.Service{ID: name, Kind: "systemd", Group: "system", State: state, Restarts: int(restarts)}
 	if changed > 0 {

@@ -39,15 +39,14 @@ func (b *fakeBus) GetUnitPropertiesContext(_ context.Context, unit string) (map[
 
 func (b *fakeBus) GetServicePropertyContext(_ context.Context, service, name string) (*dbus.Property, error) {
 	b.calls++
-	restarts, _ := b.props[service]["NRestarts"].(uint32)
-	return &dbus.Property{Name: name, Value: godbus.MakeVariant(restarts)}, nil
+	return &dbus.Property{Name: name, Value: godbus.MakeVariant(b.props[service][name])}, nil
 }
 
 func (b *fakeBus) unit(name, active, fragment, source string, restarts uint32) {
 	b.units = append(b.units, dbus.UnitStatus{Name: name, LoadState: "loaded", ActiveState: active})
 	b.props[name] = map[string]any{
 		"LoadState": "loaded", "ActiveState": active, "FragmentPath": fragment, "SourcePath": source,
-		"StateChangeTimestamp": uint64(1_800_000_000_000_000), "NRestarts": restarts,
+		"StateChangeTimestamp": uint64(1_800_000_000_000_000), "NRestarts": restarts, "ExecMainStatus": int32(1),
 	}
 }
 
@@ -67,6 +66,8 @@ func TestServicesDiscoversAndGroups(t *testing.T) {
 	bus.unit("media-pod.service", "active", "/run/systemd/generator/media-pod.service", h.quadletDir+"media.pod", 0)
 	bus.unit("parked.service", "inactive", "/run/systemd/generator/parked.service", h.quadletDir+"parked.container", 0)
 	bus.unit("backup.service", "failed", h.unitDir+"backup.service", "", 3)
+	bus.unit("halted.service", "failed", "/run/systemd/generator/halted.service", h.quadletDir+"halted.container", 0)
+	bus.props["halted.service"]["ExecMainStatus"] = int32(143)
 	bus.unit("idle.service", "inactive", h.unitDir+"idle.service", "", 0)
 	bus.unit("linked.service", "active", h.unitDir+"linked.service", "", 0)
 	bus.unit("sshd.service", "active", "/usr/lib/systemd/system/sshd.service", "", 0)
@@ -91,6 +92,7 @@ func TestServicesDiscoversAndGroups(t *testing.T) {
 	want := []agent.Service{
 		{ID: "backup.service", Kind: "systemd", Group: "services", State: "failed", Since: since, Restarts: 3},
 		{ID: "glance.service", Kind: "quadlet", Group: "containers", Pod: "media", State: "running", Since: since, Image: "docker.io/glanceapp/glance:latest"},
+		{ID: "halted.service", Kind: "quadlet", Group: "containers", State: "stopped", Since: since},
 		{ID: "idle.service", Kind: "systemd", Group: "services", State: "stopped", Since: since},
 		{ID: "linked.service", Kind: "systemd", Group: "system", State: "running", Since: since},
 		{ID: "media-pod.service", Kind: "quadlet", Group: "containers", Pod: "media", State: "running", Since: since},
@@ -101,7 +103,7 @@ func TestServicesDiscoversAndGroups(t *testing.T) {
 		t.Errorf("services:\n got %+v\nwant %+v", got, want)
 	}
 
-	if wantCalls := 2 + 2*len(want); bus.calls != wantCalls {
+	if wantCalls := 2 + 2*len(want) + 2; bus.calls != wantCalls {
 		t.Errorf("%d D-Bus calls for %d loaded units, want %d", bus.calls, len(bus.units), wantCalls)
 	}
 }
