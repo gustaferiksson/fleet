@@ -1,0 +1,84 @@
+system/com.microsoft.OneDriveUpdaterDaemon = {
+	active count = 0
+	path = /Library/LaunchDaemons/com.microsoft.OneDriveUpdaterDaemon.plist
+	type = LaunchDaemon
+	state = not running
+
+	program = /Applications/OneDrive.app/Contents/OneDriveUpdaterDaemon.xpc/Contents/MacOS/OneDriveUpdaterDaemon
+	stdout path = /Library/Logs/Microsoft/OneDrive/OneDriveUpdaterDaemon.log
+	stderr path = /Library/Logs/Microsoft/OneDrive/OneDriveUpdaterDaemon.log
+	default environment = {
+		PATH => /usr/bin:/bin:/usr/sbin:/sbin
+	}
+
+	environment = {
+		OSLogRateLimit => 64
+		XPC_SERVICE_NAME => com.microsoft.OneDriveUpdaterDaemon
+	}
+
+	LWCR = {
+		"reqs" => {
+			"signing-identifier" => "com.microsoft.OneDriveUpdaterDaemon"
+			"validation-category" => 6
+			"team-identifier" => "UBF8T346G9"
+		}
+		"vers" => 1
+		"comp" => 1
+		"ccat" => 0
+	}
+
+	spawn constraint = {
+		"reqs" => {
+			"signing-identifier" => "com.microsoft.OneDriveUpdaterDaemon"
+			"team-identifier" => "UBF8T346G9"
+		}
+		"vers" => 1
+		"comp" => 1
+		"ccat" => 0
+	}
+
+	domain = system
+	minimum runtime = 10
+	exit timeout = 5
+	runs = 2
+	last terminating signal = Terminated: 15
+
+	endpoints = {
+		"com.microsoft.OneDriveUpdaterDaemon" = {
+			port = 0x16dbcf
+			active = 0
+			managed = 1
+			reset = 0
+			hide = 0
+			watching = 1
+		}
+	}
+
+	resource coalition = {
+		ID = 61528
+		type = resource
+		state = active
+		active count = 1
+		name = com.microsoft.OneDriveUpdaterDaemon
+	}
+
+	jetsam coalition = {
+		ID = 61529
+		type = jetsam
+		state = active
+		active count = 1
+		name = com.microsoft.OneDriveUpdaterDaemon
+	}
+
+	spawn type = daemon (3)
+	jetsam priority = 40
+	jetsam memory limit (active) = (unlimited)
+	jetsam memory limit (inactive) = (unlimited)
+	jetsamproperties category = daemon
+	jetsam thread limit = 32
+	cpumon = default
+	job state = exited
+	sanitizer flags = 0x0
+
+	properties = managed LWCR | has LWCR | has spawn constraint
+}

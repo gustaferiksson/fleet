@@ -1,0 +1,117 @@
+import Foundation
+
+struct AgentError: LocalizedError {
+    let status: Int
+    let message: String
+
+    var errorDescription: String? {
+        let summary = switch status {
+        case 403: "This device is not allowed to do that."
+        case 404: "The server does not know this service."
+        case 409: "The server refused the request."
+        default: "The server answered HTTP \(status)."
+        }
+        return message.isEmpty ? summary : "\(summary) (\(message))"
+    }
+}
+
+struct AgentClient {
+    let address: String
+    let spkiId: String
+
+    func status(signedBy key: any SigningKey) async throws -> HostStatus {
+        let data = try await send(request(method: "GET", path: "/status", key: key))
+        return try JSONDecoder.fleet.decode(HostStatus.self, from: data)
+    }
+
+    func logs(service: String, lines: Int, follow: Bool, signedBy key: any SigningKey) async throws -> some AsyncSequence<LogLine, any Error> {
+        var components = URLComponents()
+        components.path = "/logs"
+        components.queryItems = [
+            URLQueryItem(name: "service", value: service),
+            URLQueryItem(name: "lines", value: String(lines)),
+        ] + (follow ? [URLQueryItem(name: "follow", value: "true")] : [])
+
+        // The idle timeout must outlast a quiet follow stream, which the agent ends after 10 min.
+        let session = makeSession(idleTimeout: follow ? 660 : 15)
+        let (bytes, response) = try await session.bytes(for: request(method: "GET", path: components.string ?? "/logs", key: key))
+        session.finishTasksAndInvalidate()
+
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw AgentError(status: status, message: "") }
+
+        return bytes.lines.map { try JSONDecoder.fleet.decode(LogLine.self, from: Data($0.utf8)) }
+    }
+
+    func restart(service: String, signedBy key: any SigningKey) async throws {
+        let body = try JSONEncoder().encode(RestartRequest(service: service))
+        _ = try await send(request(method: "POST", path: "/restart", body: body, key: key))
+    }
+
+    func reboot(signedBy key: any SigningKey) async throws {
+        _ = try await send(request(method: "POST", path: "/reboot", key: key))
+    }
+
+    func putKeySet(_ keySet: KeySet, signedBy key: any SigningKey) async throws {
+        let body = try JSONEncoder().encode(keySet)
+        _ = try await send(request(method: "PUT", path: "/keyset", body: body, key: key))
+    }
+
+    func enroll(token: String, keySet: KeySet) async throws -> Data {
+        let body = try JSONEncoder().encode(EnrollRequest(token: token, keyset: keySet))
+        return try await send(request(method: "POST", path: "/enroll", body: body, key: nil))
+    }
+
+    func enrollHost(token: String, keySet: KeySet) async throws -> String {
+        try await JSONDecoder().decode(EnrollResponse.self, from: enroll(token: token, keySet: keySet)).name
+    }
+
+    func request(method: String, path: String, body: Data = Data(), key: (any SigningKey)?) throws -> URLRequest {
+        guard let url = URL(string: "https://\(address)\(path)") else { throw URLError(.badURL) }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        if !body.isEmpty {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if let key {
+            for (name, value) in try RequestSigning.headers(method: method, path: path, body: body, target: spkiId, key: key) {
+                request.setValue(value, forHTTPHeaderField: name)
+            }
+        }
+        return request
+    }
+
+    func send(_ request: URLRequest) async throws -> Data {
+        let session = makeSession(idleTimeout: 15)
+        defer { session.finishTasksAndInvalidate() }
+
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            throw AgentError(status: status, message: String(decoding: data.prefix(500), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return data
+    }
+
+    private func makeSession(idleTimeout: TimeInterval) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = idleTimeout
+        return URLSession(configuration: configuration, delegate: PinnedSessionDelegate(pin: spkiId), delegateQueue: nil)
+    }
+}
+
+private struct RestartRequest: Encodable {
+    let service: String
+}
+
+private struct EnrollRequest: Encodable {
+    let token: String
+    let keyset: KeySet
+}
+
+private struct EnrollResponse: Decodable {
+    let name: String
+}

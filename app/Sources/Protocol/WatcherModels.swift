@@ -1,0 +1,49 @@
+import Foundation
+
+struct WatchedHost: Decodable {
+    enum State: String, Decodable {
+        case ok, degraded, unreachable, rebooting, unknown
+
+        init(from decoder: any Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+        }
+    }
+
+    let name: String
+    let addr: String
+    let spki: String
+    let state: State
+    let lastSeen: Date?
+    let alerts: [HostAlert]
+
+    var host: Host { Host(name: name, address: addr, spkiId: spki) }
+}
+
+struct HostAlert: Decodable, Hashable {
+    let kind: String
+    let service: String?
+    let detail: String?
+    let since: Date
+
+    var summary: String {
+        let service = service ?? "A service"
+        if kind == "service-failed" { return "\(service) failed" }
+        if kind == "crash-loop" { return "\(service) is crash looping" }
+        if kind == "unreachable" { return "Unreachable" }
+        if kind == "rebooted" { return "Rebooted" }
+        if kind == "disk" { return "Disk \(detail ?? "") full" }
+        if kind == "update-failed" { return "Update to \(detail ?? "a new version") failed" }
+        return kind
+    }
+}
+
+struct WatcherHealth: Decodable {
+    let name: String
+    let primary: Bool
+    let lastPoll: Date?
+}
+
+struct WatcherEnrollment: Decodable {
+    let name: String
+    let key: KeySet.Key
+}

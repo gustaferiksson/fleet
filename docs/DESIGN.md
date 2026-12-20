@@ -1,0 +1,359 @@
+# fleet design
+
+Native monitoring and control for a handful of personal servers, iPhone first: see what runs where and how, get a push when something breaks, read logs, restart services and reboot hosts.
+
+## Machines
+
+| Host | OS | Services | Overlay |
+|---|---|---|---|
+| a home server | Fedora CoreOS, Zincati auto-updates and reboots | rootful podman quadlets in `/etc/containers/systemd` | Tailscale |
+| an off-site server | Debian 13 | rootful podman quadlets | Tailscale |
+| a Raspberry Pi (Zero 2 W, arm64) | Raspberry Pi OS 64-bit | a Bun service under systemd | Tailscale |
+| a Mac mini | macOS | launchd daemons | Tailscale |
+
+Clients: iPhone (main), iPad, MacBook Pro (Touch ID), all on the overlay.
+
+## Goals and non-goals
+
+Goals: one view of hosts and services, push alerts on failure, logs, restart and reboot from the phone, strong security, small footprint, runs natively (never in a container), independent of the VPN.
+
+Non-goals: metrics history and graphs, deploying or editing services (quadlets stay edited in place on each host), more than one human user, Docker/Podman containers not run by systemd (later layer if a host ever needs it).
+
+## Threat model
+
+The overlay only provides a private network. Anyone on the overlay, a compromised VPN account or coordination server, or a compromised watcher host must not be able to restart, reboot or read logs. Only the user's enrolled devices can, and restart/reboot additionally need biometrics. Root on a host is trusted: it is the recovery path. Tailnet Lock is on, so the coordination server cannot add nodes, but fleet does not depend on it.
+
+## Components
+
+One Go binary, `fleet`, built for linux/amd64, linux/arm64 and darwin/arm64 (static on Linux, `CGO_ENABLED=0`; signed with the Developer ID on macOS). Its version is set at build time with `-ldflags`.
+
+| Command | Runs as | What |
+|---|---|---|
+| `fleet agent` | service, every host | reports on the host, performs actions |
+| `fleet watch` | service, watcher hosts | follows agents' event streams, sends pushes, holds the host list and key set |
+| `fleet update [--now] [--check]` | root, daily timer | self-update with rollback (see Self-update) |
+| `fleet install [--listen <addr:port>] [--watch [--apns-key-id <id>]]` | root, once | installs everything below; idempotent (see Install) |
+| `fleet enroll [--watch]` | root | reopens the agent's enrollment window (and the watcher's, when it runs on this host) and prints one QR code; `--watch` opens only the watcher's |
+| `fleet reset-keys` | root | clears the key set and reopens enrollment (lost devices) |
+| `fleet uninstall` | root | stops and removes the services and the update timer, the polkit rule, the config (APNs key included), state, both binaries and the users |
+
+One SwiftUI iOS app, which also runs on iPad and, as "Designed for iPad", on Apple silicon Macs. No Catalyst, no macOS target.
+
+## Files
+
+| | Linux | macOS |
+|---|---|---|
+| binary | `/usr/local/bin/fleet` (root-owned; on CoreOS this is `/var/usrlocal`, kept across updates) | `/Library/Application Support/fleet/bin/fleet` (root-owned; `/usr/local/bin/fleet` is a symlink to it for the shell) |
+| previous binary | `fleet.prev` next to the binary | same |
+| config | `/etc/fleet/config.json` | `/Library/Application Support/fleet/config.json` |
+| agent state | `/var/lib/fleet/` (0700, owned by `fleet`) | `/Library/Application Support/fleet/` |
+| watcher state | `/var/lib/fleet-watch/` (0700, owned by `fleet-watch`) | same as the agent's |
+| services | `/etc/systemd/system/fleet-{agent,watch}.service` | `/Library/LaunchDaemons/dev.gustaf.fleet.{agent,watch}.plist` |
+| update timer | `/etc/systemd/system/fleet-update.{service,timer}` | `/Library/LaunchDaemons/dev.gustaf.fleet.update.plist` |
+| update state | `/var/lib/fleet-update/update.json` (directory 0755 and file 0644, both root's; the agent only reads it) | `/Library/Application Support/fleet/update.json` |
+| service logs | the journal | `/Library/Logs/fleet/` |
+| control sockets | `/run/fleet/agent.sock`, `/run/fleet-watch/watch.sock` | `/var/run/fleet/agent.sock`, `/var/run/fleet/watch.sock` |
+| APNs key | `/etc/fleet/apns.p8`, root 0600 (`install` sets it), passed with `LoadCredential=` | `/Library/Application Support/fleet/apns.p8`, root 0600 (`install` sets it) |
+
+`config.json`:
+
+```json
+{"name": "mac-mini", "listen": "100.x.y.z:7443", "include": [], "exclude": [],
+ "watch": {"listen": "100.x.y.z:7444", "apnsKeyId": "ABC123DEFG",
+           "primary": {"name": "server", "addr": "100.x.y.z:7444", "spki": "…"}}}
+```
+
+`name` defaults to the hostname. `include`/`exclude` are unit names or launchd labels. `watch` exists only on watcher hosts and `watch.primary` only on the secondary.
+
+The control sockets (mode 0600, owned by the service's user, so root and that service only) speak plain HTTP. The agent's carries `enroll` (`POST /enroll` answers `{url}`), `reset-keys` and `GET /health` (`{version}`, the updater's health check); the watcher's carries `POST /enroll` and the same `GET /health`. Nothing on them is reachable over the network.
+
+## Agent
+
+Linux: systemd unit `fleet-agent.service`, `User=fleet`, `Restart=always`, `RestartSec=5`, `After=network-online.target` and after the VPN daemons (`tailscaled`, `zerotier-one`, `netbird`, so at shutdown the agent stops while the overlay is still up), hardened with `UMask=0077`, `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=invisible`, the `ProtectKernel*`, `ProtectControlGroups`, `ProtectClock` and `ProtectHostname` switches, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, `RestrictNamespaces`, `RestrictRealtime`, `RestrictSUIDSGID`, `LockPersonality`, `MemoryDenyWriteExecute`, `SystemCallFilter=@system-service` (blocked calls fail with `EPERM`) and an empty `CapabilityBoundingSet` (restart and reboot go through D-Bus and polkit, not capabilities); `StateDirectory=fleet` (0700), `RuntimeDirectory=fleet`. macOS: LaunchDaemon `dev.gustaf.fleet.agent`, `KeepAlive=true`, runs as root (restarting system daemons needs it).
+
+Listening: on the configured overlay address only, never the LAN or a wildcard. At boot the overlay address may not exist yet: on Linux the listener sets `IP_FREEBIND`; on macOS the agent retries the bind every 5 s. This keeps it VPN-agnostic. `fleet install` picks the one address in 100.64.0.0/10 (Tailscale, NetBird, Headscale) or requires `--listen` (ZeroTier, or more than one candidate).
+
+TLS: self-generated ECDSA P-256 key (`state/tls-key.pem`) and a self-signed certificate (10-year validity, SAN = name) issued from it in memory at every start. Clients pin the SPKI id (as for device keys, below), so the certificate can be reissued without re-enrolling.
+
+### API
+
+All requests are signed (see Security). Roles: `read`, `action` (device keys) and `status` (watcher keys).
+
+| Endpoint | Role | |
+|---|---|---|
+| `GET /status` | read, status | host and services, plus key set version and boot id |
+| `GET /events` | read, status | NDJSON stream of status changes (see Events); at most 4 streams at once (429), one per key: a new stream from the same key ends the older one |
+| `GET /logs?service=&lines=&follow=true` | read | NDJSON `{time, priority, message}`; `lines` default 200, capped at 2000; follow streams the same lines, ends after 10 min; at most 4 follows at once (429) |
+
+Accepting a key set (`PUT /keyset`, enrollment or `reset-keys`) immediately ends every open `/events` stream and log follow whose key is no longer in the set with the same role.
+| `POST /restart` `{service}` | action | waits for the job: 204 when it ends `done`, else 500 with the job result (`failed`, `timeout`, …); 404 for an undiscovered id, 403 for a protected one |
+| `POST /reboot` | action | answers 202 and flushes it, sends `shutdown` on every open event stream, then asks the host to reboot |
+| `PUT /keyset` | any enrolled key | installs a newer signed key set (see Keys) |
+| `POST /enroll` `{token, keyset}` | one-time token | key set, only while the window is open; answers `{name}` |
+
+Failures: 401 for a bad or unknown signature, 403 for the wrong role, a closed enrollment window or a protected service, 409 for a rejected key set.
+
+Protected services are checked by the agent, so every adapter gets the same rule, and on Linux again by the polkit rule (rendered from the same lists in `internal/agent/actions.go`). Case-insensitive, `.service` suffix ignored: `sshd`, `ssh`, `com.openssh.sshd`, `dbus`, `dbus-broker`, `polkit`, `NetworkManager`, anything containing `tailscale`, `zerotier` or `netbird`, and anything starting with `fleet-`, `dev.gustaf.fleet.`, `systemd-`, `sshd@` or `ssh@`.
+
+`/status` shape:
+
+```json
+{
+  "name": "server", "os": "Fedora CoreOS 43", "version": "0.1.0",
+  "bootId": "…", "bootTime": "2026-12-20T03:12:00Z", "load1": 0.4,
+  "cpu": {"percent": 12.5, "cores": 4},
+  "memory": {"usedBytes": 0, "totalBytes": 0},
+  "disk": {"path": "/var", "usedBytes": 0, "totalBytes": 0},
+  "keysetVersion": 3,
+  "services": [
+    {"id": "glance.service", "kind": "quadlet", "group": "containers", "pod": "media", "state": "running",
+     "since": "2026-12-20T03:13:00Z", "restarts": 0, "image": "docker.io/glanceapp/glance:latest"}
+  ]
+}
+```
+
+`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
+
+### Events
+
+`GET /events` is signed once, when it opens (same nonce and skew rules), and answers a long-lived NDJSON response (HTTP/2 when the client offers it) of `{event, time, …}` lines:
+
+- `{"event": "snapshot", "status": {…}}`: the full `/status` body. First line of every stream, again every 10 min (host fields such as disk, load, memory, CPU, boot id and `keysetVersion` only travel here), and whenever a service appears or disappears.
+- `{"event": "service", "service": {…}}`: one service whose fields changed (state, restarts, since, …), in the `/status` service shape.
+- `{"event": "shutdown"}`: the host is going down for a planned reboot or power-off; last line of the stream. Sent on `POST /reboot`, and when the agent gets SIGTERM while the system is shutting down (on Linux systemd's `SystemState` reads `stopping`, as `systemctl is-system-running` shows; macOS has no such check, so there only `POST /reboot` sends it). On SIGTERM the agent waits up to 2 s for the streams to write it before closing.
+- `{"event": "heartbeat"}`: every 30 s. A stream whose key leaves the key set ends as soon as the agent accepts that set.
+
+Change detection runs per stream: on Linux the agent subscribes to systemd's D-Bus signals (`Subscribe` plus `PropertiesChanged` on `org.freedesktop.systemd1.Unit`) and rediscovers the services at most every 500 ms after a `.service` unit changes, so a failure reaches the watcher within about a second; it checks the bus connection every 30 s and ends the stream if it is gone. On macOS it rediscovers the launchd services every 30 s. Either way the agent diffs the new list against the last one it sent.
+
+### systemd
+
+Talks to systemd over D-Bus with the pure-Go `github.com/coreos/go-systemd/v22/dbus`. Logs come from `journalctl -o json -u <unit>` executed with an argument list, never a shell.
+
+- Discovery: every loaded `.service` unit that is not inactive (active, activating, failed, …) or whose unit file is `enabled`, `enabled-runtime` or `generated` (stopped quadlets), plus `include`, minus `exclude`. Units in the `not-found` load state are skipped; inactive static and transient one-shots and uninstantiated templates never qualify. One `ListUnitsByPatterns` and one `ListUnitFilesByPatterns` call, then two property reads per listed unit (`GetAll` on the unit, `NRestarts` on the service); a host with ~200 loaded units lists ~50 of them, so about 100 calls.
+- Group: `containers` when `SourcePath` is under `/etc/containers/systemd` (kind `quadlet`; `pod` from the `Pod=` line of the `.container` file, or the `.pod` file's own name, without `.pod`), `services` when `FragmentPath` is a real file (not a symlink) under `/etc/systemd/system`, else `system`.
+- State: `ActiveState` active, reloading, refreshing→running, activating→starting, deactivating→stopping, failed→failed, anything else→stopped. `since` from `StateChangeTimestamp`, `restarts` from `NRestarts`.
+- Quadlet image: the `Image=` line of the `.container` file at `SourcePath`. No Podman socket.
+- Restart: `RestartUnit(id, "replace")`, for any listed, unprotected id; waits for the job result.
+- Changes: one subscribed D-Bus connection per event stream (see Events).
+- Reboot: logind `Reboot(false)` (non-interactive).
+
+Permissions (written by `install`):
+
+- user `fleet` (the agent), system account, member of `systemd-journal`. On CoreOS that group lives in `/usr/lib/group`, so `install` first copies its line into `/etc/group`.
+- user `fleet-watch` (the watcher, with `--watch`), system account in no extra group and not in the polkit rule. It cannot read the agent's state or reach its socket, and the agent cannot read the watcher's, so code execution in one does not hand over the other.
+- polkit rule `/etc/polkit-1/rules.d/50-fleet.rules`: for subject user `fleet` only, allow `org.freedesktop.systemd1.manage-units` only when `action.lookup("verb") == "restart"` and `action.lookup("unit")` is a `.service` unit outside the protected list (any other `manage-units` request is denied), and allow `org.freedesktop.login1.reboot`, `reboot-multiple-sessions` and `reboot-ignore-inhibit`. polkit counts as present when `/usr/lib/polkit-1/polkitd` exists (CoreOS ships it). Otherwise `install` runs `apt-get install -y polkitd` (Debian, Raspberry Pi OS), or fails when there is no `apt-get`.
+
+### Install (Linux)
+
+`fleet install`, as root, in order:
+
+1. Checks polkit (above) and copies `/usr/lib/group`'s `systemd-journal` line into `/etc/group` if needed.
+2. Writes `config.json` only when it is missing: `name` is the hostname, `listen` is `--listen` or the one detected overlay address on port 7443. An existing config is kept as is; `--listen` replaces only its `listen`, and `--watch` adds `watch.listen` (the agent's address, port 7444) and `watch.apnsKeyId` when missing. `--listen` must be `addr:port` with a specific address; wildcards are refused. `--apns-key-id` is required the first time `--watch` runs.
+3. Writes the units (agent, watcher with `--watch`, `fleet-update.service` and `fleet-update.timer`) and the polkit rule, creates or updates user `fleet` (and `fleet-watch` with `--watch`), and copies its own executable to `/usr/local/bin/fleet` (write then rename; skipped when it already is that file).
+   With `--watch` it stops the watcher and moves `watch.json`, `watch-key.pem` and `watch-tls-key.pem` from `/var/lib/fleet` (where watchers installed before `fleet-watch` kept them) to `/var/lib/fleet-watch` (0700, owned by `fleet-watch`); it refuses a file that is a symlink or has other hard links. Until `fleet install --watch` runs again, a self-updated watcher keeps the old unit and `/var/lib/fleet` (it takes its state directory from systemd's `$STATE_DIRECTORY`).
+4. `daemon-reload`, enables and restarts `fleet-agent.service`, enables and starts `fleet-update.timer` (and `fleet-watch.service` with `--watch`), then prints one enrollment QR (agent and, with `--watch`, watcher; see Enrolling a host), retrying for 15 s while they start.
+
+Without `/etc/fleet/apns.p8`, `--watch` still renders and enables `fleet-watch.service`, then stops with an error saying where to copy the key; rerun after copying it. When the key is there, `install` makes it root:root 0600. The unit also has `AssertPathExists=/etc/fleet/apns.p8`, so a missing key fails it once and clearly instead of restart-looping.
+
+`fleet uninstall` disables and stops both units and the update timer, then removes them, `fleet-update.service`, the polkit rule, `/etc/fleet`, `/var/lib/fleet`, `/var/lib/fleet-watch`, `/var/lib/fleet-update`, `/usr/local/bin/fleet` and `fleet.prev`, and deletes users `fleet` and `fleet-watch`.
+
+### Install (macOS)
+
+`fleet install`, as root: writes `config.json` with the same rules as Linux (`name` is the hostname without `.local`; the detected address is the one in 100.64.0.0/10 on a `utun` interface), then the LaunchDaemons `dev.gustaf.fleet.agent` (and `dev.gustaf.fleet.watch` with `--watch`), both `RunAtLoad`, `KeepAlive`, root, stderr to `/Library/Logs/fleet/`, and `dev.gustaf.fleet.update` (`StartCalendarInterval` daily, hour 0 to 5 and minute derived from the hostname). It copies its binary to `/Library/Application Support/fleet/bin/fleet` (root-owned, unlike `/usr/local/bin`, which Homebrew and other installers often hand to the admin user; the daemons run as root, so they must not run a file a user can replace), replaces `/usr/local/bin/fleet` with a symlink to it, runs `launchctl bootout` then `bootstrap` for each daemon and prints the enrollment QR. Without `/Library/Application Support/fleet/apns.p8`, `--watch` writes the watcher's plist but does not load it, and stops with an error saying where to copy the key; with it, `install` makes it root:wheel 0600. `fleet update` on a Mac installed before the move keeps updating `/usr/local/bin/fleet` until `fleet install` runs again.
+
+Agent and watcher both run as root on macOS. The agent needs root to kickstart system daemons and read their logs, and macOS has no polkit-style grant that would let a service user do only that; a separate watcher user would protect nothing from a root agent on the same Mac. The watcher's network-facing code therefore runs as root there, which is acceptable only because a Mac watcher is optional: put the primary watcher on Linux, where it runs as `fleet-watch`.
+
+`fleet uninstall` boots out the three daemons and removes their plists, `/Library/Application Support/fleet`, `/Library/Logs/fleet`, the `/usr/local/bin/fleet` symlink and a leftover `fleet.prev` there.
+
+### launchd
+
+Only system-domain daemons (`/Library/LaunchDaemons`), excluding `dev.gustaf.fleet.*`. LaunchAgents are out of scope: they run per user, and a server Mac is usually headless.
+
+- Discovery, group `services`: the `Label` of every plist in `/Library/LaunchDaemons` (read with `plutil`), plus `include`, minus `exclude`. A label launchd has not loaded shows as stopped.
+- Discovery, group `system`: every loaded `com.apple.*` job in the `services` block of one `launchctl print system` (about 440 on macOS 27, ~130 ms), minus `exclude`. That block has only the pid and last exit status (negative for a signal), so state follows the rules below and `restarts` is always 0. One `ps -o pid=,lstart= -p …` call gives `since` for every running job of both groups.
+- From `launchctl print system/<label>`: pid present→running; otherwise a last exit by SIGTERM or SIGKILL→stopped (someone stopped it), a non-zero exit code or any other signal→failed, else stopped. `restarts` is `runs` - 1, since `runs` counts the first launch. `since` is the running pid's start from `ps -o lstart=`; absent when not running.
+- Logs: the job's `StandardOutPath` (priority 6) and `StandardErrorPath` (priority 3), merged; without them the unified log with `--style ndjson`, `log show --last 1h --predicate 'process == "<program basename>"'`, and `log stream` with the same predicate for follow. Unified log types map to priorities: Fault 2, Error 3, Default 5, Info 6, Debug 7.
+- Restart: `launchctl kickstart -k system/<label>`; SIP refuses it for most `com.apple.*` jobs, which answers 500. Reboot: `shutdown -r now`.
+- Changes: rediscovery every 30 s per event stream (see Events).
+
+## Security
+
+### Device keys
+
+Each client device creates two Secure Enclave P-256 keys:
+
+- read key: `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no prompt; signs `/status`, `/logs` and watcher reads.
+- action key: same, plus `.biometryAny`; signs restart, reboot and key set changes. `.biometryAny` survives adding a fingerprint; a Mac without Touch ID simply cannot act.
+
+A key's id is the base64url (unpadded) SHA-256 of its DER SubjectPublicKeyInfo; in a key set, `spki` is that DER in standard base64.
+
+### Request signing
+
+Headers: `Fleet-Key` (key id), `Fleet-Time` (Unix seconds), `Fleet-Nonce` (16 random bytes, base64url), `Fleet-Signature` (ECDSA P-256 over SHA-256, ASN.1 DER, base64).
+
+Signed string, newline-joined:
+
+```
+fleet-v1
+<target SPKI id>
+<METHOD>
+<path with raw query>
+<Fleet-Time>
+<Fleet-Nonce>
+<hex SHA-256 of the body, empty body included>
+```
+
+The path is the request target exactly as sent (percent-encoding and query untouched). The target SPKI id binds a request to one host, so a signed reboot cannot be replayed to another. Servers reject unknown keys, the wrong role, more than 60 s clock skew, a timestamp older than the server's own start time (so a restart does not reopen the replay window), and nonces seen in the last 120 s (in memory). Hosts without a real-time clock (a Raspberry Pi) reject requests until NTP syncs; that shows as about a minute of "unreachable" after boot.
+
+### Keys
+
+One versioned key set is the only list of who may do what:
+
+```json
+{"version": 3, "keys": [{"id": "…", "spki": "…", "role": "read|action|status", "label": "iPhone"}],
+ "signedBy": "<action key id>", "signature": "…"}
+```
+
+`signature` is ECDSA P-256 over SHA-256 (DER, base64) of these lines joined by newlines, with the four key lines repeated per key in array order; labels may not contain control characters:
+
+```
+fleet-keyset-v1
+<version>
+<id>
+<spki>
+<role>
+<label>
+```
+
+A server accepts a new key set only if `version` is higher than its current one, every key's id matches its P-256 `spki`, roles are known, ids are unique, and it is signed by an action key in its current set. Agents store it in `state/keyset.json`. Watchers store the latest and push it to any agent whose snapshot or `/status` reports an older version, so hosts that were offline during a change converge when they return. Revoking a lost device is publishing a version without it.
+
+### Enrolling a host
+
+1. `fleet install` (or `fleet enroll`) opens a 10-minute window and prints a terminal QR code plus a text fallback: `fleet://enroll?addr=…&spki=…&token=…` with a 128-bit one-time token. On a host that also runs the watcher (`fleet install --watch`, or `fleet enroll` while the watcher's control socket exists) both windows open and the one URL carries both: `fleet://enroll?addr=…&spki=…&token=…&waddr=…&wspki=…&wtoken=…`, the `w` keys being the watcher's address, SPKI id and token. Values are query-encoded (`addr=100.64.0.1%3A7443`). The app enrolls the agent, then the watcher (see Watcher API), with the same key set.
+2. The app scans it, connects to `addr`, checks the SPKI, and calls `POST /enroll` with the token and the current key set (for the very first host, the app creates version 1 with its own keys, signed by its action key).
+3. The window closes after one success or 5 failed tokens. With the right token the agent accepts any well-formed key set signed by an action key in that same set, and it replaces the current one (root opened the window). A rejected key set does not count as a failed token.
+4. The app adds the host (name, address, SPKI) to every watcher.
+
+The watcher is never in the trust path for a host's identity.
+
+### Enrolling a device
+
+1. On an enrolled device: Add device shows `fleet://join?signer=…&addr=…&spki=…&host=…&haddr=…&hspki=…`: the action key ids that may sign the next key set, every watcher's address and SPKI, and every host's name, address and SPKI.
+2. The new device scans it, creates its keys and shows `fleet://device?name=…&read=…&action=…` with both public keys (SPKI, base64) and its name.
+3. The enrolled device scans that and, after Face ID, publishes key set version n+1 with exactly those keys. Watchers distribute it to agents. The new device polls the watchers' `/keyset` with its read key until it appears, signed by one of the listed signers, and takes its host list from the join code.
+
+No key or host identity passes through a watcher unauthenticated: the two QR codes carry them.
+
+### Recovery
+
+Losing every enrolled device, or a corrupt key set: `fleet reset-keys` as root on each host and watcher, then enroll as new. Root on the host is the recovery root.
+
+### Self-update
+
+Run by `fleet update` as root, never by the network-facing agent: on Linux `fleet-update.timer` (`OnCalendar=daily`, `RandomizedDelaySec=6h`, `Persistent=true`) starts the oneshot `fleet-update.service`; on macOS the LaunchDaemon `dev.gustaf.fleet.update` runs it daily at a time derived from the hostname. `--check` only reports; `--now` skips the age gate and retries a rolled-back version.
+
+1. Fetch `manifest.json` and `manifest.sig` from `https://github.com/gustaferiksson/fleet/releases/latest/download/`. The manifest is `{version, published, binaries: [{os, arch, sha256, url}]}` with https URLs only; `manifest.sig` is the raw 64-byte ed25519 signature of the manifest's exact bytes, checked against the public key compiled into `fleet`.
+2. Skip unless the manifest version (major.minor.patch) is higher than the running one, the release has a binary for this OS and arch, it is not the version that last rolled back, and `published` is at least 24 h ago (48 h on hosts with the watcher installed, so one bad release cannot take out both the agents and their alerts at once). A `dev` build never updates.
+3. Download, verify the SHA-256, write `fleet.new` next to the binary, hard-link the current binary to `fleet.prev`, rename `fleet.new` over it (so the path always holds a complete binary), and restart the agent (and watcher) with `systemctl restart` or `launchctl kickstart -k`.
+4. Health check: within 30 s, `GET /health` on each restarted service's control socket must answer the new version. When it does not, or the restart fails, rename `fleet.prev` back, record `{"failedUpdate": "<version>"}` in `update.json` in the update state directory (see Files) and restart again. That directory belongs to root, never to the service users, and the file is written by opening a fresh temp name with `O_EXCL` inside it (after removing any old one) and renaming it into place, so root never follows a link the agent could plant. The agent reports it as `failedUpdate` in `/status` (absent otherwise), so the watcher alerts; the next successful update removes the file.
+
+The ed25519 private key lives in 1Password and is used only by `scripts/release.sh <version>` on the Mac. It cross-compiles the three binaries (`CGO_ENABLED=0`, version in `-ldflags`), signs the macOS one with the Developer ID (hardened runtime, timestamp) and notarizes it when notarytool credentials are set, writes the manifest, signs it with `openssl pkeyutl -sign -rawin` using the key from `op read` in a temp file removed on exit, checks it with the hidden `fleet verify-manifest <manifest> <sig>`, and prints the `gh release create` command that publishes it all. CI never holds the key.
+
+## Watcher
+
+Runs as a second service: on Linux `fleet-watch.service` (user `fleet-watch`, the agent's hardening, plus `LoadCredential=apns.p8:/etc/fleet/apns.p8` and `AssertPathExists=` on it; `StateDirectory=fleet-watch` (0700) and `RuntimeDirectory=fleet-watch`, so stopping one unit does not remove the other's socket), on macOS the LaunchDaemon `dev.gustaf.fleet.watch` (root, like the agent, sharing its state directory). It refuses to start when the APNs key file at the configured path is readable by group or others. Its state:
+
+| File | |
+|---|---|
+| `watch-tls-key.pem` | its TLS key (pinned like an agent's) |
+| `watch-key.pem` | its P-256 software key, in the key set with role `status`: it can read `/status` and nothing else |
+| `watch.json` | hosts, key set, device tokens, open alerts, last boot id, last `shutdown` time and restart samples per host, so a restart does not re-alert |
+
+`fleet watch` takes its settings from `config.json`: `name`, `watch.listen`, `watch.apnsKeyId` and, on the secondary only, `watch.primary` (`{name, addr, spki}` of the primary watcher). The APNs key is read from `$CREDENTIALS_DIRECTORY/apns.p8` under systemd, else from the APNs key path in Files.
+
+Two watchers, primary and secondary:
+
+- primary: follows the agents and sends.
+- secondary (optional; without it the primary runs alone): follows the same agents and polls the primary watcher's `/health` every 60 s, but sends only when the primary has been unreachable for 3 min, and always sends about the primary itself. So exactly one watcher sends at a time. During the 3 min grace it holds the events it would have sent: it sends them when it takes over and drops them as soon as the primary answers again.
+
+### Watcher API
+
+Same TLS pinning and request signing. Enrolled with the agent's QR flow: `fleet install --watch` and `fleet enroll` print the combined URL above; `fleet enroll --watch` prints the watcher alone as `fleet://enroll?addr=…&spki=…&token=…&kind=watcher`.
+
+| Endpoint | Role | |
+|---|---|---|
+| `POST /enroll` `{token, keyset}` | one-time token | same rules as an agent; answers `{name, key}`, `key` being the watcher's status key, which the app then adds to the key set |
+| `GET /health` | status, read | `{name, primary, lastPoll}`; `lastPoll` is when it last heard from any agent |
+| `GET /hosts` | read | bare array: `{name, addr, spki, state, lastSeen, alerts}` per host |
+| `PUT /hosts` | action | bare array of `{name, addr, spki}`, the full list (the app writes it to every watcher); names unique, no `/` or control characters |
+| `GET /keyset`, `PUT /keyset` | read / action | latest key set |
+| `POST /devices` | read | register an APNs token: `{token, environment: "sandbox"|"production"}`; stored with the id of the key that signed the request. Accepting a key set drops every token whose key id is not in it (and tokens stored without one); the app re-registers on every launch |
+
+Host `state`: `ok`, `degraded` (any open alert), `unreachable`, `rebooting` (sent `shutdown` less than 10 min ago and has not come back with a new boot id; takes precedence over `degraded`) or `unknown` (never heard from). `alerts` are `{kind, service, detail, since}`. Sample: `protocol/fixtures/hosts.json`.
+
+### Alerts
+
+The watcher keeps one `GET /events` stream open per agent, signed with its status key (the watcher still connects to agents, never the reverse), and feeds every snapshot and service change into the alert state machine. A dropped stream is reopened after 5 s, then 25 s, then every 60 s. As a safety net it also fetches every agent's `/status` every 10 min and pushes a newer key set to any agent whose snapshot or `/status` reports an older `keysetVersion`. Alerts fire on transitions and again on recovery:
+
+| Alert (`kind`) | Fires | Clears | Interruption level |
+|---|---|---|---|
+| `service-failed` | state becomes `failed`, except launchd services in group `system` (Apple daemons exit with errors routinely) | state leaves `failed` | time-sensitive |
+| `crash-loop` | `restarts` rises by 3 or more within 10 min (same boot id) | no rise for 10 min, noticed at the next snapshot | time-sensitive |
+| `unreachable` | 3 failed connection attempts in a row (after a drop: at 5, 30 and 90 s), or no line, heartbeat included, for 90 s; held for 10 min after a `shutdown` event | next line on a stream | time-sensitive |
+| `watcher-unreachable` | the secondary fails 3 polls of the primary's `/health` | next successful one | time-sensitive |
+| `rebooted` | boot id changed | none | passive |
+| `disk` | 90% used | below 85% | active |
+| `update-failed` | `/status` reports a rolled-back version | next successful update | active |
+
+Recoveries are always passive. A planned reboot (Zincati, `systemctl reboot`, or the app) sends `shutdown` first, so the host shows `rebooting` and only the passive "rebooted" arrives when it returns with a new boot id within 10 min; past that, the next failed attempt (within 60 s) gives "unreachable", and the return "reachable again" plus "rebooted". A reboot without `shutdown` (power cut, crash, a Mac rebooted outside the app) that brings the agent back within about 90 s only gives "rebooted"; a slower one also gives "unreachable" and "reachable again".
+
+Crash-loop caveat: systemd's `NRestarts` counts only automatic restarts, so restarts from the app never count there. launchd's `runs` counts every launch, `kickstart` included, so on macOS three app restarts of one daemon within 10 min fire a crash-loop alert. The watcher cannot tell them apart (the app talks to the agent directly) and does not try.
+
+### Push
+
+APNs with token auth (team 82K3YC8HVF, key from the credential) over HTTP/2, to `api.sandbox.push.apple.com` or `api.push.apple.com` by the token's registered environment. Tokens answered with 410 or `BadDeviceToken` are dropped. Payload: `aps` with title (host) and body, plus `{host, service, alert, state, link}`: `alert` is the kind, `state` is `firing` or `resolved`, `link` is `fleet://host/<name>` or `fleet://host/<name>/service/<id>`; never logs. `apns-collapse-id` is `<host>/<service>/<alert>`, or the base64url SHA-256 of it when longer than APNs' 64 bytes. The app needs the push and time-sensitive notification entitlements.
+
+The `.p8` key is team-wide (it can push to every app on the team); it stays on watcher hosts only.
+
+## App
+
+- Hosts: the device's own list (from enrollment or the join code), with state and alerts from the primary watcher's `/hosts` (secondary if the primary is down) matched by SPKI id, showing each watcher's last-seen time. Addresses and SPKI ids from `/hosts` are never used.
+- Host: its services (fetched from the agent directly), reboot (Face ID plus confirmation).
+- Service: state, restart count, image, logs (tail and follow), restart (Face ID).
+- A notification tap opens that service's logs.
+- Settings: devices (add, revoke), watchers, enroll host (QR scanner).
+- Talks to agents and watchers directly over the overlay; pushes arrive without it.
+- Logs stay in memory, never in on-disk caches.
+- Bundle id `dev.gustaf.fleet`, team 82K3YC8HVF. Installed locally from Xcode, so its tokens are sandbox.
+
+## Repo
+
+Public GitHub repo (so `fleet update` and downloads need no token), monorepo, since agent and app share the wire protocol:
+
+```
+cmd/fleet/          entry point and subcommands
+internal/           agent, watch, update, install, systemd, launchd, keys, sign, apns
+protocol/fixtures/  golden JSON both ways: Go writes status/hosts, Swift decodes;
+                    Swift writes swift-keyset.json and swift-signed-request.json
+                    (with signedString), Go verifies every *-keyset.json and
+                    *-signed-request.json; go-* are Go's own samples
+app/                Xcode project
+scripts/release.sh  cross-compile, sign macOS binary, write and sign manifest,
+                    print the gh command that publishes them
+docs/DESIGN.md
+```
+
+Tests sit where modules meet: agent and watcher HTTP handlers against fixture hosts, the shared protocol fixtures (Swift signs with a CryptoKit `P256.Signing` key, which has the same format as the Secure Enclave), and unit tests from intended behaviour for signing, key set acceptance and enrollment (access control).
+
+## Build order
+
+1. Agent with `/status` and `/logs` on the first host, plus the app reading it, with signing and QR enrollment from the start (they are the auth for reads too).
+2. Restart and reboot, key set and device enrollment.
+3. Watcher, alerts and APNs.
+4. `fleet update` and the macOS installer; roll out to the remaining hosts.
+
+## Open questions
+
+- Raspberry Pi: needs the 64-bit OS (`uname -m` says `aarch64`); the Zero 2 W runs it.
+- Mac hosts need the open-source `tailscaled` as a system daemon (the App Store and Standalone apps don't run before login), and FileVault either off or with automatic unlock, or they stay offline after a power cut until someone logs in.
+- Secondary watcher placement: a secondary that shares power and internet with the primary goes silent with it, so off-site is better when that matters.

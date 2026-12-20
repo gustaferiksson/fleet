@@ -1,0 +1,43 @@
+var protectedNames = {{json .ProtectedNames}};
+var protectedPrefixes = {{json .ProtectedPrefixes}};
+var protectedVPNs = {{json .ProtectedVPNs}};
+
+function restartable(unit) {
+  if (typeof unit !== "string" || !/\.service$/.test(unit)) {
+    return false;
+  }
+
+  var name = unit.replace(/\.service$/, "").toLowerCase();
+  if (protectedNames.indexOf(name) >= 0) {
+    return false;
+  }
+  for (var i = 0; i < protectedPrefixes.length; i++) {
+    if (name.indexOf(protectedPrefixes[i]) === 0) {
+      return false;
+    }
+  }
+  for (var j = 0; j < protectedVPNs.length; j++) {
+    if (name.indexOf(protectedVPNs[j]) >= 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+polkit.addRule(function (action, subject) {
+  if (subject.user !== "{{.User}}") {
+    return polkit.Result.NOT_HANDLED;
+  }
+  if (action.id === "org.freedesktop.systemd1.manage-units") {
+    if (action.lookup("verb") === "restart" && restartable(action.lookup("unit"))) {
+      return polkit.Result.YES;
+    }
+    return polkit.Result.NO;
+  }
+  if (action.id === "org.freedesktop.login1.reboot" ||
+      action.id === "org.freedesktop.login1.reboot-multiple-sessions" ||
+      action.id === "org.freedesktop.login1.reboot-ignore-inhibit") {
+    return polkit.Result.YES;
+  }
+  return polkit.Result.NOT_HANDLED;
+});

@@ -1,0 +1,275 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import Fleet
+
+struct ProtocolFixtureTests {
+    private let fixtures = URL(filePath: #filePath)
+        .deletingLastPathComponent()
+        .appending(path: "../../protocol/fixtures")
+        .standardized
+
+    @Test func decodesStatus() throws {
+        let url = fixtures.appending(path: "status.json")
+        let data = FileManager.default.fileExists(atPath: url.path()) ? try Data(contentsOf: url) : Data(sampleStatus.utf8)
+
+        let status = try JSONDecoder.fleet.decode(HostStatus.self, from: data)
+
+        #expect(!status.name.isEmpty)
+        #expect(status.memory.totalBytes > 0)
+        #expect(!status.services.isEmpty)
+    }
+
+    @Test func servicesFallBackToAGroupWhenTheAgentSendsNone() throws {
+        let status = try JSONDecoder.fleet.decode(HostStatus.self, from: Data(sampleStatus.utf8))
+        let groups = Dictionary(uniqueKeysWithValues: status.services.map { ($0.id, $0.resolvedGroup) })
+
+        #expect(groups == ["glance.service": .containers, "immich-server.service": .containers, "backup.service": .services, "sshd.service": .system])
+        #expect(status.services.first { $0.id == "immich-server.service" }?.pod == "immich")
+    }
+
+    @MainActor @Test func storeShowsTheLastStatusAtLaunch() throws {
+        let defaults = try #require(UserDefaults(suiteName: "cached-readings"))
+        let status = try JSONDecoder.fleet.decode(HostStatus.self, from: Data(sampleStatus.utf8))
+        let checkedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        defaults.set(try JSONEncoder().encode([mainframe]), forKey: "hosts")
+        defaults.set(try JSONEncoder().encode(["mainframe": HostReading(status: status, reachedAt: checkedAt, isReachable: true)]), forKey: "readings")
+        defaults.set(checkedAt, forKey: "refreshedAt")
+
+        let store = HostStore(defaults: defaults)
+
+        #expect(store.readings["mainframe"]?.status?.services.count == 4)
+        #expect(store.health(of: mainframe) == .failing(1))
+        #expect(store.refreshedAt == checkedAt)
+    }
+
+    @Test func decodesWatcherHosts() throws {
+        let url = fixtures.appending(path: "hosts.json")
+        let data = FileManager.default.fileExists(atPath: url.path()) ? try Data(contentsOf: url) : Data(sampleHosts.utf8)
+
+        let hosts = try JSONDecoder.fleet.decode([WatchedHost].self, from: data)
+
+        #expect(!hosts.isEmpty)
+        #expect(hosts.allSatisfy { !$0.host.name.isEmpty && !$0.host.spkiId.isEmpty })
+        #expect(hosts.contains { !$0.alerts.isEmpty })
+    }
+
+    @Test func unknownWatcherStatesDecodeAsUnknown() throws {
+        let states = try JSONDecoder().decode([WatchedHost.State].self, from: Data(#"["rebooting", "sleeping"]"#.utf8))
+
+        #expect(states == [.rebooting, .unknown])
+    }
+
+    @Test func decodesLogLineWithFractionalSeconds() throws {
+        let line = try JSONDecoder.fleet.decode(
+            LogLine.self,
+            from: Data(#"{"time":"2026-12-20T03:13:00.123456Z","priority":3,"message":"boom"}"#.utf8)
+        )
+
+        #expect(line.priority == 3)
+        #expect(line.message == "boom")
+    }
+
+    @Test(arguments: ["swift", "go"]) func signedRequestFixtureVerifies(writer: String) throws {
+        let url = fixtures.appending(path: "\(writer)-signed-request.json")
+        if writer == "swift", !FileManager.default.fileExists(atPath: url.path()) {
+            try write(signedRequestFixture(), to: url)
+        }
+
+        let fixture = try JSONDecoder().decode(SignedRequestFixture.self, from: Data(contentsOf: url))
+        let publicKey = try P256.Signing.PublicKey(derRepresentation: #require(Data(base64Encoded: fixture.publicKey)))
+        #expect(fixture.keyId == spkiId(of: publicKey.derRepresentation))
+
+        for request in fixture.requests {
+            let headers = request.headers
+            let signed = RequestSigning.signedString(
+                target: request.target,
+                method: request.method,
+                path: request.path,
+                time: try #require(Int(headers["Fleet-Time"] ?? "")),
+                nonce: try #require(headers["Fleet-Nonce"]),
+                body: Data(request.body.utf8)
+            )
+            let signature = try P256.Signing.ECDSASignature(derRepresentation: #require(Data(base64Encoded: headers["Fleet-Signature"] ?? "")))
+
+            #expect(signed == request.signedString)
+            #expect(headers["Fleet-Key"] == fixture.keyId)
+            #expect(publicKey.isValidSignature(signature, for: Data(signed.utf8)))
+        }
+    }
+
+    @Test(arguments: ["swift", "go"]) func keySetFixtureVerifies(writer: String) throws {
+        let url = fixtures.appending(path: "\(writer)-keyset.json")
+        if writer == "swift", !FileManager.default.fileExists(atPath: url.path()) {
+            try write(KeySet.first(read: P256.Signing.PrivateKey(), action: P256.Signing.PrivateKey(), label: "iPhone"), to: url)
+        }
+
+        let keySet = try JSONDecoder().decode(KeySet.self, from: Data(contentsOf: url))
+        let signer = try #require(keySet.keys.first { $0.id == keySet.signedBy })
+        let publicKey = try P256.Signing.PublicKey(derRepresentation: #require(Data(base64Encoded: signer.spki)))
+        let signature = try P256.Signing.ECDSASignature(derRepresentation: #require(Data(base64Encoded: keySet.signature)))
+
+        #expect(keySet.version == 1)
+        #expect(signer.role == .action)
+        #expect(keySet.keys.allSatisfy { $0.id == spkiId(of: Data(base64Encoded: $0.spki) ?? Data()) })
+        #expect(publicKey.isValidSignature(signature, for: Data(KeySet.signedString(version: keySet.version, keys: keySet.keys).utf8)))
+    }
+
+    @Test func enrollLinkReadsTheAgentForm() throws {
+        let link = try #require(EnrollLink("fleet://enroll?addr=100.64.0.1%3A7443&spki=abc_-&token=t0k"))
+
+        #expect(link.host == EnrollLink.Endpoint(address: "100.64.0.1:7443", spkiId: "abc_-", token: "t0k"))
+        #expect(link.watcher == nil)
+        #expect(EnrollLink("fleet://enroll?addr=100.64.0.1:7443&spki=abc&token=t&kind=host")?.host != nil)
+        #expect(EnrollLink("fleet://enroll?addr=100.64.0.1:7443&spki=abc") == nil)
+        #expect(EnrollLink("https://enroll?addr=100.64.0.1:7443&spki=abc&token=t") == nil)
+        #expect(EnrollLink("fleet://host/mainframe") == nil)
+        #expect(EnrollLink("fleet://enroll?addr=100.64.0.1:7444&spki=abc&token=t&kind=other") == nil)
+    }
+
+    @Test func enrollLinkReadsTheWatcherForm() throws {
+        let link = try #require(EnrollLink("fleet://enroll?addr=100.64.0.1:7444&spki=w1&token=wt&kind=watcher"))
+
+        #expect(link.host == nil)
+        #expect(link.watcher == EnrollLink.Endpoint(address: "100.64.0.1:7444", spkiId: "w1", token: "wt"))
+        #expect(EnrollLink("fleet://enroll?addr=100.64.0.1:7444&spki=w1&kind=watcher") == nil)
+        #expect(EnrollLink("fleet://enroll?addr=100.64.0.1:7444&spki=w1&token=wt&kind=watcher&waddr=100.64.0.1:7445&wspki=x&wtoken=y") == nil)
+    }
+
+    @Test func enrollLinkReadsTheCombinedForm() throws {
+        let link = try #require(EnrollLink(
+            "fleet://enroll?addr=100.64.0.1%3A7443&spki=a1&token=at&waddr=100.64.0.1%3A7444&wspki=w1&wtoken=wt"
+        ))
+
+        #expect(link.host == EnrollLink.Endpoint(address: "100.64.0.1:7443", spkiId: "a1", token: "at"))
+        #expect(link.watcher == EnrollLink.Endpoint(address: "100.64.0.1:7444", spkiId: "w1", token: "wt"))
+        #expect(EnrollLink("fleet://enroll?addr=100.64.0.1:7443&spki=a1&token=at&waddr=100.64.0.1:7444&wspki=w1") == nil)
+        #expect(EnrollLink("fleet://enroll?addr=100.64.0.1:7443&spki=a1&token=at&waddr=100.64.0.1:7444&wspki=&wtoken=wt") == nil)
+    }
+
+    @Test func joinLinkRoundTripsEveryWatcherAndHost() {
+        let link = JoinLink(
+            signers: ["a1", "a2"],
+            watchers: [.init(address: "100.64.0.1:7444", spkiId: "s1"), .init(address: "100.64.0.9:7444", spkiId: "s2")],
+            hosts: [Host(name: "mainframe", address: "100.64.0.1:7443", spkiId: "h1"), Host(name: "pi & co", address: "100.64.0.3:7443", spkiId: "h2")]
+        )
+
+        #expect(JoinLink(link.url) == link)
+        #expect(JoinLink("fleet://join?signer=a&addr=100.64.0.1:7444") == nil)
+        #expect(JoinLink("fleet://join?signer=a&addr=100.64.0.1:7444&spki=s&host=pi&haddr=100.64.0.3:7443") == nil)
+    }
+
+    @Test func deviceLinkCarriesEveryKeyOfTheNewDevice() throws {
+        let read = P256.Signing.PrivateKey().publicKey
+        let action = P256.Signing.PrivateKey().publicKey
+        let link = DeviceLink(read: read, action: action, label: "Gustaf's iPhone")
+
+        let scanned = try #require(DeviceLink(link.url))
+
+        #expect(scanned == link)
+        #expect(scanned.keys.map(\.role) == [.read, .action])
+        #expect(scanned.keys.allSatisfy { $0.isWellFormed && $0.label == "Gustaf's iPhone" })
+        #expect(DeviceLink(DeviceLink(read: read, action: nil, label: "iPad").url)?.keys.map(\.role) == [.read])
+        #expect(DeviceLink(link.url.replacingOccurrences(of: "action=", with: "action=x")) == nil)
+        #expect(DeviceLink(DeviceLink(read: read, action: read, label: "iPhone").url) == nil)
+        #expect(DeviceLink(DeviceLink(read: read, action: action, label: "a\nb").url) == nil)
+    }
+
+    @Test func notificationLinkOpensServiceOrHost() {
+        let service = NotificationLink("fleet://host/mainframe/service/glance%40web.service")
+
+        #expect(service?.host == "mainframe")
+        #expect(service?.service == "glance@web.service")
+        #expect(NotificationLink("fleet://host/winston")?.service == nil)
+        #expect(NotificationLink("fleet://host/winston/logs/x") == nil)
+    }
+
+    @Test func keySetIsTrustedOnlyWhenSignedByAKnownActionKey() throws {
+        let read = P256.Signing.PrivateKey()
+        let action = P256.Signing.PrivateKey()
+        let stranger = P256.Signing.PrivateKey()
+        let current = try KeySet.first(read: read, action: action, label: "iPhone")
+        let added = current.keys + [KeySet.Key(stranger.publicKey, role: .action, label: "Attacker")]
+
+        let next = try KeySet.signed(version: 2, keys: added, by: action)
+        let forged = try KeySet.signed(version: 2, keys: added, by: stranger)
+        let tampered = KeySet(version: 3, keys: next.keys, signedBy: next.signedBy, signature: next.signature)
+
+        #expect(next.isSigned(byActionKeyIn: current.keys))
+        #expect(!forged.isSigned(byActionKeyIn: current.keys))
+        #expect(!tampered.isSigned(byActionKeyIn: current.keys))
+        #expect(!next.isSigned(byActionKeyIn: current.keys.filter { $0.role == .read }))
+    }
+
+    private func signedRequestFixture() throws -> SignedRequestFixture {
+        let key = P256.Signing.PrivateKey()
+        let target = spkiId(of: P256.Signing.PrivateKey().publicKey.derRepresentation)
+        let requests = try [
+            ("GET", "/logs?service=glance.service&lines=200&follow=true", ""),
+            ("POST", "/restart", #"{"service":"glance.service"}"#),
+        ].map { method, path, body in
+            let headers = try RequestSigning.headers(method: method, path: path, body: Data(body.utf8), target: target, key: key)
+            let signed = RequestSigning.signedString(
+                target: target,
+                method: method,
+                path: path,
+                time: Int(headers["Fleet-Time"] ?? "") ?? 0,
+                nonce: headers["Fleet-Nonce"] ?? "",
+                body: Data(body.utf8)
+            )
+            return SignedRequestFixture.Request(target: target, method: method, path: path, body: body, signedString: signed, headers: headers)
+        }
+
+        return SignedRequestFixture(publicKey: key.publicKey.derRepresentation.base64EncodedString(), keyId: key.keyId, requests: requests)
+    }
+
+    private func write(_ value: some Encodable, to url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try (encoder.encode(value) + Data("\n".utf8)).write(to: url)
+    }
+}
+
+private struct SignedRequestFixture: Codable {
+    struct Request: Codable {
+        let target: String
+        let method: String
+        let path: String
+        let body: String
+        let signedString: String
+        let headers: [String: String]
+    }
+
+    let publicKey: String
+    let keyId: String
+    let requests: [Request]
+}
+
+private let mainframe = Host(name: "mainframe", address: "100.64.0.1:7443", spkiId: "cached-mainframe")
+
+private let sampleHosts = """
+[
+  {"name": "winston", "addr": "100.64.0.2:7443", "spki": "6mbwa9jTe79_dPzwZM0jr0qhBOrbCqE2hEhLiKfhwgI",
+   "state": "degraded", "lastSeen": "2027-01-15T08:02:00Z",
+   "alerts": [{"kind": "service-failed", "service": "backup.service", "since": "2027-01-15T08:00:00Z"}]}
+]
+"""
+
+private let sampleStatus = """
+{
+  "name": "mainframe", "os": "Fedora CoreOS 43", "version": "0.1.0",
+  "bootId": "b1", "bootTime": "2026-12-20T03:12:00Z", "load1": 0.4,
+  "memory": {"usedBytes": 1, "totalBytes": 2},
+  "disk": {"path": "/var", "usedBytes": 1, "totalBytes": 2},
+  "keysetVersion": 3,
+  "services": [
+    {"id": "glance.service", "kind": "quadlet", "state": "running",
+     "since": "2026-12-20T03:13:00Z", "restarts": 0, "image": "docker.io/glanceapp/glance:latest"},
+    {"id": "immich-server.service", "kind": "quadlet", "state": "running", "restarts": 1,
+     "image": "ghcr.io/immich-app/immich-server:release", "group": "containers", "pod": "immich"},
+    {"id": "backup.service", "kind": "systemd", "state": "failed", "restarts": 3},
+    {"id": "sshd.service", "kind": "systemd", "state": "running", "restarts": 0, "group": "system"}
+  ]
+}
+"""

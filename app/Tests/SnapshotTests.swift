@@ -1,0 +1,193 @@
+import CryptoKit
+import SwiftUI
+import Testing
+import UIKit
+@testable import Fleet
+
+@MainActor
+struct SnapshotTests {
+    private let directory = URL(filePath: #filePath)
+        .deletingLastPathComponent()
+        .appending(path: "../build/snapshots")
+        .standardized
+
+    @Test func rendersHostsAndHostDetail() async throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            try await render(hosts, name: "hosts", style: style)
+            try await render(detail(mainframe, status: mainframeStatus), name: "detail-ok", style: style, height: 1400)
+            try await render(detail(winston, status: winstonStatus), name: "detail-failing", style: style)
+            UserDefaults.standard.set(ServiceFilter.containers.rawValue, forKey: "serviceFilter.\(winstonFiltered.spkiId)")
+            try await render(detail(winstonFiltered, status: winstonStatus), name: "detail-filtered", style: style)
+            try await render(AddDeviceView().environment(try enrolledStore()), name: "add-device", style: style)
+        }
+    }
+
+    private func enrolledStore() throws -> HostStore {
+        let defaults = try #require(UserDefaults(suiteName: "snapshots-enrolled"))
+        let keySet = try KeySet.first(read: P256.Signing.PrivateKey(), action: P256.Signing.PrivateKey(), label: "iPhone")
+        defaults.set(try JSONEncoder().encode(keySet), forKey: "keyset")
+        defaults.set(try JSONEncoder().encode([Watcher(name: "mainframe", address: "192.0.2.1:7444", spkiId: "snapshot-watcher", isPrimary: true)]), forKey: "watchers")
+        defaults.set(try JSONEncoder().encode([mainframe, winston, pi]), forKey: "hosts")
+        return HostStore(defaults: defaults)
+    }
+
+    private var hosts: some View {
+        NavigationStack {
+            List {
+                Section {
+                    FleetSummary(
+                        hosts: [("mainframe", .ok), ("winston", .failing(2)), ("pi", .unreachable)],
+                        serviceCount: 42,
+                        checkedAt: .now - 15
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
+                }
+                Section {
+                    WatcherDelayRow(lastSeen: .now - 300)
+                }
+                Section {
+                    NavigationLink(value: 0) {
+                        HostCard(host: mainframe, health: .ok, status: mainframeStatus, alerts: [], lastSeen: .now - 20)
+                    }
+                }
+                Section {
+                    NavigationLink(value: 1) {
+                        HostCard(
+                            host: winston,
+                            health: .failing(2),
+                            status: winstonStatus,
+                            alerts: [
+                                HostAlert(kind: "service-failed", service: "backup.service", detail: nil, since: .now - 600),
+                                HostAlert(kind: "crash-loop", service: "nextcloud.service", detail: nil, since: .now - 300),
+                            ],
+                            lastSeen: .now - 30
+                        )
+                    }
+                }
+                Section {
+                    NavigationLink(value: 3) {
+                        HostCard(host: longHost, health: .failing(1), status: longStatus, alerts: [], lastSeen: .now - 10)
+                    }
+                }
+                Section {
+                    NavigationLink(value: 2) {
+                        HostCard(host: pi, health: .unreachable, status: piStatus, alerts: [], lastSeen: .now - 1_500)
+                    }
+                }
+            }
+            .listSectionSpacing(12)
+            .navigationTitle("Hosts")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Settings", systemImage: "gearshape") {}
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Enroll Host", systemImage: "plus") {}
+                }
+            }
+        }
+    }
+
+    private func detail(_ host: Host, status: HostStatus) -> some View {
+        NavigationStack {
+            HostDetailView(host: host, status: status)
+        }
+        .environment(HostStore(defaults: UserDefaults(suiteName: "snapshots") ?? .standard))
+    }
+
+    private func render(_ view: some View, name: String, style: UIUserInterfaceStyle, height: CGFloat = 874) async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: height)
+        window.overrideUserInterfaceStyle = style
+        window.rootViewController = UIHostingController(rootView: view)
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        try await Task.sleep(for: .seconds(1))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        try #require(image.pngData()).write(to: directory.appending(path: "\(name)-\(style == .dark ? "dark" : "light").png"))
+    }
+}
+
+private let mainframe = Host(name: "mainframe", address: "192.0.2.1:7443", spkiId: "snapshot-mainframe")
+private let winston = Host(name: "winston", address: "192.0.2.2:7443", spkiId: "snapshot-winston")
+private let winstonFiltered = Host(name: "winston", address: "192.0.2.2:7443", spkiId: "snapshot-winston-containers")
+private let pi = Host(name: "pi", address: "192.0.2.3:7443", spkiId: "snapshot-pi")
+
+private let longHost = Host(name: "living-room-media-server", address: "192.0.2.4:7443", spkiId: "snapshot-long")
+
+private let gigabyte: Int64 = 1_000_000_000
+
+private let longStatus = HostStatus(
+    name: "living-room-media-server", os: "Fedora CoreOS 45.20261201.3.2", version: "0.1.0", bootId: "b4",
+    bootTime: .now - 11_000_000, load1: 0.2, cpu: nil,
+    memory: HostStatus.Usage(usedBytes: 29 * gigabyte, totalBytes: 32 * gigabyte),
+    disk: HostStatus.Disk(path: "/var", usedBytes: 99 * gigabyte, totalBytes: 100 * gigabyte),
+    keysetVersion: 3,
+    services: (0..<115).map { service("app-\($0)", since: 3_600) }
+        + [service("photoprism-indexer", kind: .systemd, group: .services, state: .failed, since: 600)]
+)
+
+private let mainframeStatus = HostStatus(
+    name: "mainframe", os: "Fedora CoreOS 45.20261201.3.2", version: "0.1.0", bootId: "b1",
+    bootTime: .now - 150_000, load1: 0.54, cpu: HostStatus.CPU(percent: 12, cores: 4),
+    memory: HostStatus.Usage(usedBytes: 6 * gigabyte, totalBytes: 32 * gigabyte),
+    disk: HostStatus.Disk(path: "/var", usedBytes: 120 * gigabyte, totalBytes: 500 * gigabyte),
+    keysetVersion: 3,
+    services: [
+        service("glance", image: "docker.io/glanceapp/glance:latest", since: 150_000),
+        service("immich-server", image: "ghcr.io/immich-app/immich-server:release", pod: "immich", since: 150_000, restarts: 1),
+        service("immich-machine-learning", image: "ghcr.io/immich-app/immich-machine-learning:release", pod: "immich", since: 150_000),
+        service("immich-postgres", image: "docker.io/tensorchord/pgvecto-rs:pg16", pod: "immich", since: 150_000),
+        service("jellyfin", image: "docker.io/jellyfin/jellyfin:latest", since: 7_200),
+        service("backup", kind: .systemd, group: .services, since: 3_600),
+        service("tailscaled", kind: .systemd, group: .system, since: 150_000),
+        service("sshd", kind: .systemd, group: .system, since: 150_000),
+        service("systemd-resolved", kind: .systemd, group: .system, since: 150_000),
+    ]
+)
+
+private let winstonStatus = HostStatus(
+    name: "winston", os: "Debian GNU/Linux 13 (trixie)", version: "0.1.0", bootId: "b2",
+    bootTime: .now - 864_000, load1: 2.31, cpu: nil,
+    memory: HostStatus.Usage(usedBytes: 7 * gigabyte, totalBytes: 8 * gigabyte),
+    disk: HostStatus.Disk(path: "/", usedBytes: 230 * gigabyte, totalBytes: 250 * gigabyte),
+    keysetVersion: 3,
+    services: [
+        service("nextcloud", image: "docker.io/library/nextcloud:30", since: 300, restarts: 7),
+        service("backup", kind: .systemd, group: .services, state: .failed, since: 600, restarts: 3),
+        service("home-assistant", image: "ghcr.io/home-assistant/home-assistant:stable", since: 864_000),
+        service("sshd", kind: .systemd, group: .system, since: 864_000),
+        service("smartd", kind: .systemd, group: .system, state: .failed, since: 2_000),
+    ]
+)
+
+private let piStatus = HostStatus(
+    name: "pi", os: "macOS 27.2", version: "0.1.0", bootId: "b3",
+    bootTime: .now - 90_000, load1: 0.1, cpu: nil,
+    memory: HostStatus.Usage(usedBytes: 1 * gigabyte, totalBytes: 4 * gigabyte),
+    disk: HostStatus.Disk(path: "/", usedBytes: 10 * gigabyte, totalBytes: 64 * gigabyte),
+    keysetVersion: 3,
+    services: []
+)
+
+private func service(
+    _ name: String,
+    kind: Service.Kind = .quadlet,
+    group: Service.Group = .containers,
+    state: Service.State = .running,
+    image: String? = nil,
+    pod: String? = nil,
+    since: TimeInterval,
+    restarts: Int = 0
+) -> Service {
+    Service(id: "\(name).service", kind: kind, state: state, since: .now - since, restarts: restarts, image: image, group: group, pod: pod)
+}

@@ -1,0 +1,19 @@
+{
+  "keys" : [
+    {
+      "id" : "GuYB_ey2ey2aNdwLiRfY_M7yUhH2jahIxXyR5gh3CHg",
+      "label" : "iPhone",
+      "role" : "read",
+      "spki" : "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAECpXYVNw4wwomdQAqW4HN9KYCnKaWeUTpTig+LeqEjBJUR0gKoKOFiphFUXqbb/ahtK3gucx7I4avoQt7tw+HtQ=="
+    },
+    {
+      "id" : "kFowzLgEjFG7nCnYLnqSByv-k-olKeAALgQjToKGr88",
+      "label" : "iPhone",
+      "role" : "action",
+      "spki" : "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE8eFGYnmgzGnGd2JtgG+xZuoxcewwNFS+q16D0rlXWKBbuqRLmp4mCWByJ0eNlIWSXtrIhfMKOpd2t0aMYPfJ2Q=="
+    }
+  ],
+  "signature" : "MEUCIQDTAoxJ+7bN9MQF5xIv4wJOz5MtSMnf4z4onoK+xdze7AIgQgwpmUxy+hsE9moxFb2rD3Ch3PSv1rrP2ea/H9QmWv4=",
+  "signedBy" : "kFowzLgEjFG7nCnYLnqSByv-k-olKeAALgQjToKGr88",
+  "version" : 1
+}

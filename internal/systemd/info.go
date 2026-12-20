@@ -1,0 +1,159 @@
+package systemd
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/gustaferiksson/fleet/internal/agent"
+)
+
+func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
+	osRelease, err := os.ReadFile("/etc/os-release")
+	if err != nil {
+		return agent.HostInfo{}, err
+	}
+
+	bootID, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return agent.HostInfo{}, err
+	}
+
+	bootTime, err := procField("/proc/stat", "btime")
+	if err != nil {
+		return agent.HostInfo{}, err
+	}
+
+	loadavg, err := os.ReadFile("/proc/loadavg")
+	if err != nil {
+		return agent.HostInfo{}, err
+	}
+	load1, err := strconv.ParseFloat(strings.Fields(string(loadavg))[0], 64)
+	if err != nil {
+		return agent.HostInfo{}, fmt.Errorf("/proc/loadavg: %w", err)
+	}
+
+	memTotal, err := procField("/proc/meminfo", "MemTotal:")
+	if err != nil {
+		return agent.HostInfo{}, err
+	}
+	memAvailable, err := procField("/proc/meminfo", "MemAvailable:")
+	if err != nil {
+		return agent.HostInfo{}, err
+	}
+
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs("/var", &fs); err != nil {
+		return agent.HostInfo{}, fmt.Errorf("statfs /var: %w", err)
+	}
+
+	cpu, err := h.cpuBusy(ctx)
+	if err != nil {
+		return agent.HostInfo{}, err
+	}
+
+	return agent.HostInfo{
+		OS:       prettyName(string(osRelease)),
+		BootID:   strings.TrimSpace(string(bootID)),
+		BootTime: time.Unix(int64(bootTime), 0).UTC(),
+		Load1:    load1,
+		CPU:      agent.CPU{Percent: cpu, Cores: runtime.NumCPU()},
+		Memory:   agent.Usage{UsedBytes: (memTotal - memAvailable) * 1024, TotalBytes: memTotal * 1024},
+		Disk: agent.Disk{Path: "/var", Usage: agent.Usage{
+			UsedBytes:  (fs.Blocks - fs.Bfree) * uint64(fs.Bsize),
+			TotalBytes: fs.Blocks * uint64(fs.Bsize),
+		}},
+	}, nil
+}
+
+type cpuTicks struct {
+	busy  uint64
+	total uint64
+}
+
+func (h *Host) cpuBusy(ctx context.Context) (float64, error) {
+	h.cpuMu.Lock()
+	defer h.cpuMu.Unlock()
+
+	previous := h.cpuSample
+	if previous.total == 0 {
+		first, err := readCPUTicks()
+		if err != nil {
+			return 0, err
+		}
+		previous = first
+
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+
+	current, err := readCPUTicks()
+	if err != nil {
+		return 0, err
+	}
+	if current.total <= previous.total {
+		return h.cpuPercent, nil
+	}
+
+	h.cpuSample = current
+	h.cpuPercent = 100 * float64(current.busy-previous.busy) / float64(current.total-previous.total)
+	return h.cpuPercent, nil
+}
+
+func readCPUTicks() (cpuTicks, error) {
+	data, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return cpuTicks{}, err
+	}
+
+	line, _, _ := strings.Cut(string(data), "\n")
+	fields := strings.Fields(line)
+	if len(fields) < 5 || fields[0] != "cpu" {
+		return cpuTicks{}, fmt.Errorf("/proc/stat: unexpected cpu line %q", line)
+	}
+
+	var ticks cpuTicks
+	for i, field := range fields[1:min(len(fields), 9)] {
+		n, err := strconv.ParseUint(field, 10, 64)
+		if err != nil {
+			return cpuTicks{}, fmt.Errorf("/proc/stat: %w", err)
+		}
+		ticks.total += n
+		if i != 3 && i != 4 {
+			ticks.busy += n
+		}
+	}
+	return ticks, nil
+}
+
+func procField(path, name string) (uint64, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+
+	for line := range strings.Lines(string(data)) {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == name {
+			return strconv.ParseUint(fields[1], 10, 64)
+		}
+	}
+	return 0, fmt.Errorf("%s: no %s", path, name)
+}
+
+func prettyName(osRelease string) string {
+	for line := range strings.Lines(osRelease) {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "PRETTY_NAME="); ok {
+			return strings.Trim(value, `"'`)
+		}
+	}
+	return "Linux"
+}

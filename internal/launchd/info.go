@@ -1,0 +1,136 @@
+//go:build darwin
+
+package launchd
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/gustaferiksson/fleet/internal/agent"
+)
+
+const dataVolume = "/System/Volumes/Data"
+
+func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
+	version, err := output(ctx, "/usr/bin/sw_vers", "-productVersion")
+	if err != nil {
+		return agent.HostInfo{}, err
+	}
+
+	sysctl, err := output(ctx, "/usr/sbin/sysctl", "-n", "kern.bootsessionuuid", "kern.boottime", "vm.loadavg", "hw.memsize")
+	if err != nil {
+		return agent.HostInfo{}, err
+	}
+
+	vmStat, err := output(ctx, "/usr/bin/vm_stat")
+	if err != nil {
+		return agent.HostInfo{}, err
+	}
+
+	iostat, err := output(ctx, "/usr/sbin/iostat", "-n", "0", "-c", "2", "-w", "1")
+	if err != nil {
+		return agent.HostInfo{}, err
+	}
+
+	cpu, err := cpuBusy(iostat)
+	if err != nil {
+		return agent.HostInfo{}, err
+	}
+
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(dataVolume, &fs); err != nil {
+		return agent.HostInfo{}, fmt.Errorf("statfs %s: %w", dataVolume, err)
+	}
+
+	info, err := parseInfo(sysctl, vmStat)
+	if err != nil {
+		return agent.HostInfo{}, err
+	}
+
+	info.OS = "macOS " + strings.TrimSpace(version)
+	info.CPU = agent.CPU{Percent: cpu, Cores: runtime.NumCPU()}
+	info.Disk = agent.Disk{Path: dataVolume, Usage: agent.Usage{
+		UsedBytes:  (fs.Blocks - fs.Bfree) * uint64(fs.Bsize),
+		TotalBytes: fs.Blocks * uint64(fs.Bsize),
+	}}
+	return info, nil
+}
+
+func parseInfo(sysctl, vmStat string) (agent.HostInfo, error) {
+	values := strings.Split(strings.TrimSpace(sysctl), "\n")
+	if len(values) != 4 {
+		return agent.HostInfo{}, fmt.Errorf("sysctl: want 4 values, got %d", len(values))
+	}
+
+	var bootSeconds int64
+	if _, err := fmt.Sscanf(values[1], "{ sec = %d,", &bootSeconds); err != nil {
+		return agent.HostInfo{}, fmt.Errorf("kern.boottime %q: %w", values[1], err)
+	}
+
+	loads := strings.Fields(strings.Trim(values[2], "{ }"))
+	if len(loads) == 0 {
+		return agent.HostInfo{}, fmt.Errorf("vm.loadavg %q: empty", values[2])
+	}
+	load1, err := strconv.ParseFloat(loads[0], 64)
+	if err != nil {
+		return agent.HostInfo{}, fmt.Errorf("vm.loadavg: %w", err)
+	}
+
+	memTotal, err := strconv.ParseUint(strings.TrimSpace(values[3]), 10, 64)
+	if err != nil {
+		return agent.HostInfo{}, fmt.Errorf("hw.memsize: %w", err)
+	}
+
+	memUsed, err := usedMemory(vmStat)
+	if err != nil {
+		return agent.HostInfo{}, err
+	}
+
+	return agent.HostInfo{
+		BootID:   strings.TrimSpace(values[0]),
+		BootTime: time.Unix(bootSeconds, 0).UTC(),
+		Load1:    load1,
+		Memory:   agent.Usage{UsedBytes: memUsed, TotalBytes: memTotal},
+	}, nil
+}
+
+func cpuBusy(iostat string) (float64, error) {
+	lines := strings.Split(strings.TrimSpace(iostat), "\n")
+	fields := strings.Fields(lines[len(lines)-1])
+	if len(lines) < 4 || len(fields) < 3 {
+		return 0, fmt.Errorf("iostat: unexpected output %q", iostat)
+	}
+
+	idle, err := strconv.ParseFloat(fields[2], 64)
+	if err != nil {
+		return 0, fmt.Errorf("iostat idle: %w", err)
+	}
+	return 100 - idle, nil
+}
+
+func usedMemory(vmStat string) (uint64, error) {
+	var pageSize uint64
+	if _, err := fmt.Sscanf(vmStat, "Mach Virtual Memory Statistics: (page size of %d bytes)", &pageSize); err != nil {
+		return 0, fmt.Errorf("vm_stat page size: %w", err)
+	}
+
+	pages := map[string]uint64{}
+	for line := range strings.Lines(vmStat) {
+		name, value, ok := strings.Cut(line, ":")
+		count, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimSpace(value), "."), 10, 64)
+		if ok && err == nil {
+			pages[name] = count
+		}
+	}
+
+	used := pages["Pages active"] + pages["Pages wired down"] + pages["Pages occupied by compressor"]
+	if used == 0 {
+		return 0, fmt.Errorf("vm_stat: no page counts")
+	}
+	return used * pageSize, nil
+}

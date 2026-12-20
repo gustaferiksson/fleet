@@ -1,0 +1,102 @@
+{
+  "fill" : {
+    "automatic-gradient" : "display-p3:0.478,0.137,0.255,1.00000"
+  },
+  "fill-specializations" : [
+    {
+      "value" : {
+        "automatic-gradient" : "display-p3:0.478,0.137,0.255,1.00000"
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "automatic-gradient" : "display-p3:0.096,0.027,0.051,1.00000"
+      }
+    }
+  ],
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "fill-specializations" : [
+            {
+              "value" : {
+                "solid" : "display-p3:0.878,0.376,0.498,1.00000"
+              }
+            },
+            {
+              "appearance" : "dark",
+              "value" : {
+                "solid" : "display-p3:0.976,0.804,0.851,1.00000"
+              }
+            }
+          ],
+          "image-name" : "lights.svg",
+          "name" : "lights"
+        },
+        {
+          "fill-specializations" : [
+            {
+              "value" : {
+                "solid" : "display-p3:0.780,0.478,0.573,1.00000"
+              }
+            },
+            {
+              "appearance" : "dark",
+              "value" : {
+                "solid" : "display-p3:0.894,0.604,0.690,1.00000"
+              }
+            }
+          ],
+          "image-name" : "slots.svg",
+          "name" : "slots"
+        }
+      ],
+      "name" : "Signals",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.29999999999999999
+      },
+      "specular" : true,
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0
+      }
+    },
+    {
+      "layers" : [
+        {
+          "fill-specializations" : [
+            {
+              "value" : {
+                "solid" : "display-p3:1.000,1.000,1.000,1.00000"
+              }
+            },
+            {
+              "appearance" : "dark",
+              "value" : {
+                "solid" : "display-p3:0.478,0.137,0.255,1.00000"
+              }
+            }
+          ],
+          "image-name" : "bars.svg",
+          "name" : "bars"
+        }
+      ],
+      "name" : "Servers",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "specular" : true,
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.20000000000000001
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : "shared"
+  }
+}

@@ -1,0 +1,203 @@
+package watch_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gustaferiksson/fleet/internal/fleettest"
+	"github.com/gustaferiksson/fleet/internal/keys"
+	"github.com/gustaferiksson/fleet/internal/watch"
+)
+
+const watchSPKI = "watch-spki-id"
+
+type env struct {
+	t         *testing.T
+	state     string
+	now       time.Time
+	server    *watch.Server
+	read      fleettest.Signer
+	action    fleettest.Signer
+	secondary fleettest.Signer
+	statusKey keys.Key
+}
+
+func newEnv(t *testing.T) *env {
+	e := &env{
+		t:         t,
+		state:     t.TempDir(),
+		now:       time.Unix(1_800_000_000, 0),
+		read:      fleettest.NewSigner(keys.Read, "iPhone"),
+		action:    fleettest.NewSigner(keys.Action, "iPhone"),
+		secondary: fleettest.NewSigner(keys.Status, "macmini watcher"),
+	}
+	e.restart()
+	return e
+}
+
+func (e *env) restart() {
+	server, err := watch.NewServer(watch.Options{Name: "mainframe", Listen: "100.64.0.1:7444", StateDir: e.state, Now: func() time.Time { return e.now }}, watchSPKI, nil)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.server = server
+}
+
+func (e *env) enrolled() *env {
+	rec := httptest.NewRecorder()
+	e.server.ControlHandler().ServeHTTP(rec, httptest.NewRequest("POST", "/enroll", nil))
+
+	var opened struct{ URL string }
+	json.Unmarshal(rec.Body.Bytes(), &opened)
+	u, _ := url.Parse(opened.URL)
+	if u == nil || u.Query().Get("kind") != "watcher" || u.Query().Get("spki") != watchSPKI || u.Query().Get("addr") != "100.64.0.1:7444" {
+		e.t.Fatalf("enrollment url %q", opened.URL)
+	}
+
+	body, _ := json.Marshal(map[string]any{"token": u.Query().Get("token"), "keyset": e.action.SignSet(1, e.read, e.action, e.secondary)})
+	rec = httptest.NewRecorder()
+	e.server.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/enroll", bytes.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		e.t.Fatalf("enroll: %d %s", rec.Code, rec.Body)
+	}
+
+	var enrolled struct {
+		Name string
+		Key  keys.Key
+	}
+	json.Unmarshal(rec.Body.Bytes(), &enrolled)
+	if enrolled.Name != "mainframe" || enrolled.Key.Role != keys.Status {
+		e.t.Fatalf("enroll answer %s", rec.Body)
+	}
+	if _, err := enrolled.Key.PublicKey(); err != nil {
+		e.t.Fatal(err)
+	}
+	e.statusKey = enrolled.Key
+	return e
+}
+
+func (e *env) do(by *fleettest.Signer, method, path, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	if by != nil {
+		by.SignRequest(r, watchSPKI, e.now)
+	}
+	rec := httptest.NewRecorder()
+	e.server.Handler().ServeHTTP(rec, r)
+	return rec
+}
+
+func (e *env) keyset(version int, members ...keys.Key) string {
+	set := keys.Set{Version: version, Keys: members, SignedBy: e.action.Key.ID}
+	set.Signature = e.action.Sign(set.Message())
+	data, _ := json.Marshal(set)
+	return string(data)
+}
+
+func TestAPIAuthorization(t *testing.T) {
+	e := newEnv(t).enrolled()
+	outsider := fleettest.NewSigner(keys.Action, "outsider")
+	hosts := `[{"name":"winston","addr":"100.64.0.2:7443","spki":"` + strings.Repeat("A", 43) + `"}]`
+	device := `{"token":"` + strings.Repeat("ab", 32) + `","environment":"sandbox"}`
+
+	tests := []struct {
+		name   string
+		by     *fleettest.Signer
+		method string
+		path   string
+		body   string
+		code   int
+	}{
+		{"health by read", &e.read, "GET", "/health", "", http.StatusOK},
+		{"health by secondary watcher", &e.secondary, "GET", "/health", "", http.StatusOK},
+		{"health by action", &e.action, "GET", "/health", "", http.StatusForbidden},
+		{"health by outsider", &outsider, "GET", "/health", "", http.StatusUnauthorized},
+		{"health unsigned", nil, "GET", "/health", "", http.StatusUnauthorized},
+		{"hosts by read", &e.read, "GET", "/hosts", "", http.StatusOK},
+		{"hosts by watcher", &e.secondary, "GET", "/hosts", "", http.StatusForbidden},
+		{"put hosts by read", &e.read, "PUT", "/hosts", hosts, http.StatusForbidden},
+		{"put hosts by watcher", &e.secondary, "PUT", "/hosts", hosts, http.StatusForbidden},
+		{"put hosts by action", &e.action, "PUT", "/hosts", hosts, http.StatusNoContent},
+		{"put bad hosts", &e.action, "PUT", "/hosts", `[{"name":"a/b","addr":"x:1","spki":"x"}]`, http.StatusBadRequest},
+		{"keyset by read", &e.read, "GET", "/keyset", "", http.StatusOK},
+		{"keyset by watcher", &e.secondary, "GET", "/keyset", "", http.StatusForbidden},
+		{"put keyset by read", &e.read, "PUT", "/keyset", e.keyset(2, e.read.Key, e.action.Key), http.StatusForbidden},
+		{"put keyset by watcher", &e.secondary, "PUT", "/keyset", e.keyset(2, e.read.Key, e.action.Key), http.StatusForbidden},
+		{"device by watcher", &e.secondary, "POST", "/devices", device, http.StatusForbidden},
+		{"device by read", &e.read, "POST", "/devices", device, http.StatusNoContent},
+		{"bad device environment", &e.read, "POST", "/devices", strings.Replace(device, "sandbox", "staging", 1), http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if rec := e.do(tt.by, tt.method, tt.path, tt.body); rec.Code != tt.code {
+				t.Fatalf("got %d, want %d: %s", rec.Code, tt.code, rec.Body)
+			}
+		})
+	}
+}
+
+func TestWatcherEnrollmentClosed(t *testing.T) {
+	e := newEnv(t)
+	body, _ := json.Marshal(map[string]any{"token": "", "keyset": e.action.SignSet(1, e.read, e.action)})
+	rec := httptest.NewRecorder()
+	e.server.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/enroll", bytes.NewReader(body)))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("enroll without window: %d", rec.Code)
+	}
+}
+
+func TestKeysetAndHostsPersist(t *testing.T) {
+	e := newEnv(t).enrolled()
+	ipad := fleettest.NewSigner(keys.Read, "iPad")
+
+	if rec := e.do(&e.action, "PUT", "/keyset", e.keyset(2, e.read.Key, e.action.Key, ipad.Key)); rec.Code != http.StatusNoContent {
+		t.Fatalf("v2: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do(&e.action, "PUT", "/keyset", e.keyset(2, e.read.Key, e.action.Key)); rec.Code != http.StatusConflict {
+		t.Fatalf("same version again: %d", rec.Code)
+	}
+
+	hosts := `[{"name":"winston","addr":"100.64.0.2:7443","spki":"` + strings.Repeat("A", 43) + `"}]`
+	if rec := e.do(&e.action, "PUT", "/hosts", hosts); rec.Code != http.StatusNoContent {
+		t.Fatalf("hosts: %d %s", rec.Code, rec.Body)
+	}
+
+	e.restart()
+	if rec := e.do(&e.secondary, "GET", "/health", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("watcher dropped from v2 still accepted: %d", rec.Code)
+	}
+
+	rec := e.do(&ipad, "GET", "/hosts", "")
+	want := `[{"name":"winston","addr":"100.64.0.2:7443","spki":"` + strings.Repeat("A", 43) + `","state":"unknown","alerts":[]}]`
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+		t.Fatalf("hosts after restart: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestWatcherRefusesAnExposedAPNsKey(t *testing.T) {
+	private, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	der, _ := x509.MarshalPKCS8PrivateKey(private)
+	path := filepath.Join(t.TempDir(), "apns.p8")
+	os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o644)
+	os.Chmod(path, 0o644)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := watch.Run(ctx, watch.Options{Name: "mainframe", StateDir: t.TempDir(), APNsKeyPath: path, APNsKeyID: "ABC123DEFG"})
+	if err == nil || !strings.Contains(err.Error(), "readable by group or others") {
+		t.Fatalf("started with a world-readable APNs key: %v", err)
+	}
+}

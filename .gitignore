@@ -1,0 +1,7 @@
+.env
+*.p8
+*.pem
+.env.*
+*.p12
+build/
+DerivedData/

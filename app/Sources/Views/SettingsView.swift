@@ -1,0 +1,108 @@
+import LocalAuthentication
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(HostStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var ownKeyId: String?
+    @State private var revoking: KeySet.Device?
+    @State private var isAddingDevice = false
+    @State private var isEnrolling = false
+    @State private var message: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(store.keySet?.devices ?? []) { device in
+                        let isOwn = device.keys.contains { $0.id == ownKeyId }
+                        LabeledContent {
+                            if isOwn {
+                                Text("This Device")
+                            }
+                        } label: {
+                            Text(device.label)
+                            Text(device.canAct ? "Can restart and reboot" : "Read only")
+                        }
+                        .swipeActions {
+                            if !isOwn {
+                                Button("Revoke", role: .destructive) { revoking = device }
+                            }
+                        }
+                    }
+                    Button("Add Device") { isAddingDevice = true }
+                        .disabled(store.watchers.isEmpty || store.keySet == nil)
+                } header: {
+                    Text("Devices")
+                } footer: {
+                    if let message {
+                        Text(message)
+                    } else if store.watchers.isEmpty {
+                        Text("Adding a device needs a watcher.")
+                    }
+                }
+
+                Section {
+                    ForEach(store.watchers) { watcher in
+                        let sighting = store.sightings[watcher.id]
+                        LabeledContent {
+                            if sighting?.isReachable == false {
+                                Text("Unreachable")
+                                    .foregroundStyle(.red)
+                            } else if let lastSeen = sighting?.lastSeen {
+                                Text(lastSeen, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                            }
+                        } label: {
+                            if watcher.isPrimary {
+                                Text("\(watcher.name)  \(Text("Primary").font(.caption).foregroundStyle(.tertiary))")
+                            } else {
+                                Text(watcher.name)
+                            }
+                            Text(watcher.address)
+                        }
+                    }
+                    Button("Enroll Host or Watcher") { isEnrolling = true }
+                } header: {
+                    Text("Watchers")
+                } footer: {
+                    Text("Watchers check your hosts around the clock and notify this device when something fails.")
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .confirmationDialog(
+                "Revoke \(revoking?.label ?? "")?",
+                isPresented: .init(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
+                titleVisibility: .visible,
+                presenting: revoking
+            ) { device in
+                Button("Revoke", role: .destructive) { Task { await revoke(device) } }
+            } message: { _ in
+                Text("It can no longer read or control your servers.")
+            }
+            .sheet(isPresented: $isAddingDevice) { AddDeviceView() }
+            .sheet(isPresented: $isEnrolling) { EnrollView() }
+            .task {
+                ownKeyId = try? DeviceKeys.readKey().keyId
+                await store.syncKeySet()
+            }
+        }
+    }
+
+    private func revoke(_ device: KeySet.Device) async {
+        message = nil
+        do {
+            let unreached = try await store.revoke(device)
+            message = unreached.isEmpty ? nil : "Not reached yet: \(unreached.joined(separator: ", "))."
+        } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
+            return
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+}

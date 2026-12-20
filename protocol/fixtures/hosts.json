@@ -1,0 +1,28 @@
+[
+  {
+    "name": "winston",
+    "addr": "100.64.0.2:7443",
+    "spki": "6mbwa9jTe79_dPzwZM0jr0qhBOrbCqE2hEhLiKfhwgI",
+    "state": "degraded",
+    "lastSeen": "2027-01-15T08:02:00Z",
+    "alerts": [
+      {
+        "kind": "service-failed",
+        "service": "backup.service",
+        "since": "2027-01-15T08:00:00Z"
+      }
+    ]
+  },
+  {
+    "name": "pi",
+    "addr": "100.64.0.3:7443",
+    "spki": "hbQuFwKHfIUet0Ev6VjI-0R8Mge0eY-tq0LqhTkEbOE",
+    "state": "unreachable",
+    "alerts": [
+      {
+        "kind": "unreachable",
+        "since": "2027-01-15T08:02:00Z"
+      }
+    ]
+  }
+]

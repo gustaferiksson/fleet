@@ -1,0 +1,57 @@
+{
+  "name": "mainframe",
+  "version": "0.1.0",
+  "os": "Fedora CoreOS 43",
+  "bootId": "5f1e2c7a-8d0b-4c3e-9a61-2b7f04d9e3a1",
+  "bootTime": "2026-12-20T03:12:00Z",
+  "load1": 0.4,
+  "cpu": {
+    "percent": 12.5,
+    "cores": 4
+  },
+  "memory": {
+    "usedBytes": 3221225472,
+    "totalBytes": 16777216000
+  },
+  "disk": {
+    "path": "/var",
+    "usedBytes": 120000000000,
+    "totalBytes": 500000000000
+  },
+  "keysetVersion": 1,
+  "services": [
+    {
+      "id": "glance.service",
+      "kind": "quadlet",
+      "group": "containers",
+      "pod": "media",
+      "state": "running",
+      "since": "2026-12-20T03:13:00Z",
+      "restarts": 0,
+      "image": "docker.io/glanceapp/glance:latest"
+    },
+    {
+      "id": "backup.service",
+      "kind": "systemd",
+      "group": "services",
+      "state": "failed",
+      "since": "2026-12-20T04:00:00Z",
+      "restarts": 3
+    },
+    {
+      "id": "idle.service",
+      "kind": "systemd",
+      "group": "services",
+      "state": "stopped",
+      "restarts": 0
+    },
+    {
+      "id": "systemd-resolved.service",
+      "kind": "systemd",
+      "group": "system",
+      "state": "running",
+      "since": "2026-12-20T03:12:04Z",
+      "restarts": 0
+    }
+  ]
+}

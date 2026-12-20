@@ -1,0 +1,32 @@
+{
+  "keyId" : "l8Ucfo2KO4KECKo3SYMR64blckkrIS2Twe6eyLPmR70",
+  "publicKey" : "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE46Ab3Lc4apNSJK5XnOL1H38QRccz/suwq3RlpZXmldY1qUSaWPVXcr9VUb5Kt5b+DQosDGOilWcvF07r+VB8NA==",
+  "requests" : [
+    {
+      "body" : "",
+      "headers" : {
+        "Fleet-Key" : "l8Ucfo2KO4KECKo3SYMR64blckkrIS2Twe6eyLPmR70",
+        "Fleet-Nonce" : "skmgOWydMMnH51LuwYlskQ",
+        "Fleet-Signature" : "MEUCIBJdjt+gtCTf0qKsetggDOyReJ0eihI28pJw7MohJAqwAiEAnqpkQfR7wGwMx6SzzY8AVVmUBsPS8gjoT8B9Dy2VrRY=",
+        "Fleet-Time" : "1797772191"
+      },
+      "method" : "GET",
+      "path" : "/logs?service=glance.service&lines=200&follow=true",
+      "signedString" : "fleet-v1\najBV1DgjzFA_c0dhuT1to_BQFISjKflIBGxPh7Las-4\nGET\n/logs?service=glance.service&lines=200&follow=true\n1797772191\nskmgOWydMMnH51LuwYlskQ\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "target" : "ajBV1DgjzFA_c0dhuT1to_BQFISjKflIBGxPh7Las-4"
+    },
+    {
+      "body" : "{\"service\":\"glance.service\"}",
+      "headers" : {
+        "Fleet-Key" : "l8Ucfo2KO4KECKo3SYMR64blckkrIS2Twe6eyLPmR70",
+        "Fleet-Nonce" : "STSunudGuf5qJNMafd30iQ",
+        "Fleet-Signature" : "MEQCIGnTbZ+ojAnL5izvMnPWXvgj4bgYxcIc5fBS3Bbd2/hlAiAq+itgdozxoRGs9FMgcWgYq+SAaLMxpCbCsm1AY+q0uA==",
+        "Fleet-Time" : "1797772191"
+      },
+      "method" : "POST",
+      "path" : "/restart",
+      "signedString" : "fleet-v1\najBV1DgjzFA_c0dhuT1to_BQFISjKflIBGxPh7Las-4\nPOST\n/restart\n1797772191\nSTSunudGuf5qJNMafd30iQ\nf441deba2b5b2c040d32487ec3f9c6226c75c9a663f5c22c761885aaaf9046ab",
+      "target" : "ajBV1DgjzFA_c0dhuT1to_BQFISjKflIBGxPh7Las-4"
+    }
+  ]
+}
