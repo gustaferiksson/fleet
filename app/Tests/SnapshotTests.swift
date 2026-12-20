@@ -125,11 +125,12 @@ private let pi = Host(name: "pi", address: "192.0.2.3:7443", spkiId: "snapshot-p
 private let longHost = Host(name: "living-room-media-server", address: "192.0.2.4:7443", spkiId: "snapshot-long")
 
 private let gigabyte: Int64 = 1_000_000_000
+private let gibibyte: Int64 = 1 << 30
 
 private let longStatus = HostStatus(
     name: "living-room-media-server", os: "Fedora CoreOS 45.20261201.3.2", version: "0.1.0", bootId: "b4",
     bootTime: .now - 11_000_000, load1: 0.2, cpu: nil,
-    memory: HostStatus.Usage(usedBytes: 29 * gigabyte, totalBytes: 32 * gigabyte),
+    memory: HostStatus.Usage(usedBytes: 29 * gibibyte, totalBytes: 32 * gibibyte),
     disk: HostStatus.Disk(path: "/var", usedBytes: 99 * gigabyte, totalBytes: 100 * gigabyte),
     keysetVersion: 3,
     services: (0..<115).map { service("app-\($0)", since: 3_600) }
@@ -139,7 +140,7 @@ private let longStatus = HostStatus(
 private let mainframeStatus = HostStatus(
     name: "mainframe", os: "Fedora CoreOS 45.20261201.3.2", version: "0.1.0", bootId: "b1",
     bootTime: .now - 150_000, load1: 0.54, cpu: HostStatus.CPU(percent: 12, cores: 4),
-    memory: HostStatus.Usage(usedBytes: 6 * gigabyte, totalBytes: 32 * gigabyte),
+    memory: HostStatus.Usage(usedBytes: 6 * gibibyte, totalBytes: 32 * gibibyte),
     disk: HostStatus.Disk(path: "/var", usedBytes: 120 * gigabyte, totalBytes: 500 * gigabyte),
     keysetVersion: 3,
     services: [
@@ -158,7 +159,7 @@ private let mainframeStatus = HostStatus(
 private let winstonStatus = HostStatus(
     name: "winston", os: "Debian GNU/Linux 13 (trixie)", version: "0.1.0", bootId: "b2",
     bootTime: .now - 864_000, load1: 2.31, cpu: nil,
-    memory: HostStatus.Usage(usedBytes: 7 * gigabyte, totalBytes: 8 * gigabyte),
+    memory: HostStatus.Usage(usedBytes: 7 * gibibyte + 100 * (1 << 20), totalBytes: 8 * gibibyte),
     disk: HostStatus.Disk(path: "/", usedBytes: 230 * gigabyte, totalBytes: 250 * gigabyte),
     keysetVersion: 3,
     services: [
@@ -173,7 +174,7 @@ private let winstonStatus = HostStatus(
 private let piStatus = HostStatus(
     name: "pi", os: "macOS 27.2", version: "0.1.0", bootId: "b3",
     bootTime: .now - 90_000, load1: 0.1, cpu: nil,
-    memory: HostStatus.Usage(usedBytes: 1 * gigabyte, totalBytes: 4 * gigabyte),
+    memory: HostStatus.Usage(usedBytes: 1 * gibibyte, totalBytes: 4 * gibibyte),
     disk: HostStatus.Disk(path: "/", usedBytes: 10 * gigabyte, totalBytes: 64 * gigabyte),
     keysetVersion: 3,
     services: []
