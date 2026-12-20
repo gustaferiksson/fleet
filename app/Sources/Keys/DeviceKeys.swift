@@ -25,6 +25,7 @@ enum DeviceKeys {
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: "dev.gustaf.fleet.device-key",
             kSecAttrAccount: account,
+            kSecUseDataProtectionKeychain: true,
         ]
 
         var item: CFTypeRef?

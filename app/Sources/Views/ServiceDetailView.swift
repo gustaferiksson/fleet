@@ -14,7 +14,7 @@ struct ServiceDetailView: View {
     }
 
     var body: some View {
-        List {
+        Form {
             Section {
                 LabeledContent("State") {
                     ServiceStateLabel(state: service.state)
@@ -53,8 +53,9 @@ struct ServiceDetailView: View {
                 }
             }
         }
+        .formStyle(.grouped)
         .navigationTitle(service.id)
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbarTitleDisplayMode(.inline)
         .refreshable { await refresh() }
     }
 

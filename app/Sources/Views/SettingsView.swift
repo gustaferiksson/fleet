@@ -68,8 +68,12 @@ struct SettingsView: View {
                     Text("Watchers check your hosts around the clock and notify this device when something fails.")
                 }
             }
+            .formStyle(.grouped)
+            #if os(macOS)
+            .frame(minWidth: 420, idealWidth: 480, minHeight: 480, idealHeight: 640)
+            #endif
             .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

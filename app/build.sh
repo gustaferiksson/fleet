@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds Fleet for the iOS Simulator with zero warnings; `./build.sh test` also runs the unit tests, `./build.sh device` builds and installs on the paired iPhone.
-# Device builds need FLEET_DEVICE (UDID), ASC_KEY_ID and ASC_ISSUER_ID (environment or ../.env); the App Store Connect key is read from 1Password.
+# Builds Fleet for the iOS Simulator and macOS with zero warnings; `./build.sh test` also runs the unit tests, `./build.sh mac-test` runs them on macOS,
+# `./build.sh device` builds and installs on the paired iPhone, `./build.sh mac` builds and installs /Applications/Fleet.app.
+# Device and mac builds need ASC_KEY_ID and ASC_ISSUER_ID (device also FLEET_DEVICE, the UDID) in the environment or ../.env; the App Store Connect key is read from 1Password.
 set -euo pipefail
 cd "$(dirname "$0")"
 [[ -f ../.env ]] && { set -a; source ../.env; set +a; }
@@ -23,21 +24,45 @@ run() {
   fi
 }
 
-if [[ "$MODE" == device ]]; then
-  : "${FLEET_DEVICE:?set FLEET_DEVICE to the iPhone UDID}" "${ASC_KEY_ID:?set ASC_KEY_ID}" "${ASC_ISSUER_ID:?set ASC_ISSUER_ID}"
+signed() {
+  : "${ASC_KEY_ID:?set ASC_KEY_ID}" "${ASC_ISSUER_ID:?set ASC_ISSUER_ID}"
   ASC_KEY=$(mktemp)
   trap 'rm -f "$ASC_KEY"' EXIT
   op read --out-file "$ASC_KEY" --force "${ASC_KEY_OP:-op://Private/Apple ID/AuthKey_${ASC_KEY_ID}.p8}" >/dev/null
-  echo "▸ Building for device ${FLEET_DEVICE}…"
-  run -destination "generic/platform=iOS" -allowProvisioningUpdates \
+  run "$@" -allowProvisioningUpdates \
     -authenticationKeyPath "$ASC_KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" build
+}
+
+if [[ "$MODE" == device ]]; then
+  : "${FLEET_DEVICE:?set FLEET_DEVICE to the iPhone UDID}"
+  echo "▸ Building for device ${FLEET_DEVICE}…"
+  signed -destination "generic/platform=iOS"
   xcrun devicectl device install app --device "$FLEET_DEVICE" build/Build/Products/Debug-iphoneos/Fleet.app
+  exit 0
+fi
+
+if [[ "$MODE" == mac ]]; then
+  echo "▸ Building for macOS…"
+  signed -destination "platform=macOS,arch=arm64"
+  rm -rf /Applications/Fleet.app
+  ditto build/Build/Products/Debug/Fleet.app /Applications/Fleet.app
+  echo "✅ Installed /Applications/Fleet.app"
+  exit 0
+fi
+
+if [[ "$MODE" == mac-test ]]; then
+  echo "▸ Running unit tests on macOS…"
+  run -destination "platform=macOS,arch=arm64" CODE_SIGNING_ALLOWED=NO test
+  echo "✅ Tests passed, snapshots in build/snapshots/mac-*.png"
   exit 0
 fi
 
 echo "▸ Building iOS Simulator…"
 run -destination "$SIMULATOR" CODE_SIGNING_ALLOWED=NO build
 echo "✅ Built build/Build/Products/Debug-iphonesimulator/Fleet.app"
+echo "▸ Building macOS…"
+run -destination "platform=macOS,arch=arm64" CODE_SIGNING_ALLOWED=NO build
+echo "✅ Built build/Build/Products/Debug/Fleet.app"
 
 if [[ "$MODE" == test ]]; then
   echo "▸ Running unit tests…"

@@ -1,6 +1,8 @@
 import Foundation
 import Observation
+#if canImport(UIKit)
 import UIKit
+#endif
 
 struct Host: Codable, Hashable, Identifiable {
     let name: String
@@ -153,7 +155,7 @@ final class HostStore {
         let needsActionKey = keySet == nil || newWatcher != nil || !watchers.isEmpty
         let reason = keySet == nil ? "Create the key set that controls your servers." : "Add this server to your fleet."
         let actionKey: (any SigningKey)? = try await needsActionKey ? DeviceKeys.actionKey(reason: reason) : nil
-        guard let keySet = try self.keySet ?? actionKey.map({ try KeySet.first(read: DeviceKeys.readKey(), action: $0, label: UIDevice.current.name) }) else {
+        guard let keySet = try self.keySet ?? actionKey.map({ try KeySet.first(read: DeviceKeys.readKey(), action: $0, label: deviceName) }) else {
             throw StoreError("This device has no key set.")
         }
 
@@ -247,7 +249,7 @@ final class HostStore {
     }
 
     func deviceLink() throws -> DeviceLink {
-        DeviceLink(read: try DeviceKeys.readKey().publicKey, action: try? DeviceKeys.actionPublicKey(), label: UIDevice.current.name)
+        DeviceLink(read: try DeviceKeys.readKey().publicKey, action: try? DeviceKeys.actionPublicKey(), label: deviceName)
     }
 
     func join(_ link: JoinLink) async throws {
@@ -370,3 +372,9 @@ final class HostStore {
         defaults.set(try JSONEncoder().encode(watchers), forKey: "watchers")
     }
 }
+
+#if os(macOS)
+private let deviceName = Foundation.Host.current().localizedName ?? "Mac"
+#else
+private let deviceName = UIDevice.current.name
+#endif

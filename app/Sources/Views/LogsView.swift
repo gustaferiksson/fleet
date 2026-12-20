@@ -34,7 +34,7 @@ struct LogsView: View {
             }
         }
         .navigationTitle("Logs")
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbarTitleDisplayMode(.inline)
         .toolbar {
             Toggle("Follow", systemImage: "dot.radiowaves.left.and.right", isOn: $isFollowing)
         }

@@ -1,7 +1,6 @@
 import CryptoKit
 import SwiftUI
 import Testing
-import UIKit
 @testable import Fleet
 
 @MainActor
@@ -13,14 +12,19 @@ struct SnapshotTests {
 
     @Test func rendersHostsAndHostDetail() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        #if os(macOS)
+        try renderAppWindow()
+        #endif
 
-        for style in [UIUserInterfaceStyle.light, .dark] {
+        for style in [ColorScheme.light, .dark] {
             try await render(hosts, name: "hosts", style: style)
             try await render(detail(mainframe, status: mainframeStatus), name: "detail-ok", style: style, height: 1400)
             try await render(detail(winston, status: winstonStatus), name: "detail-failing", style: style)
             UserDefaults.standard.set(ServiceFilter.containers.rawValue, forKey: "serviceFilter.\(winstonFiltered.spkiId)")
             try await render(detail(winstonFiltered, status: winstonStatus), name: "detail-filtered", style: style)
             try await render(AddDeviceView().environment(try enrolledStore()), name: "add-device", style: style)
+            try await render(SettingsView().environment(try enrolledStore()), name: "settings", style: style)
+            try await render(EnrollView().environment(try enrolledStore()), name: "enroll", style: style)
         }
     }
 
@@ -35,7 +39,7 @@ struct SnapshotTests {
 
     private var hosts: some View {
         NavigationStack {
-            List {
+            Form {
                 Section {
                     FleetSummary(
                         hosts: [("mainframe", .ok), ("winston", .failing(2)), ("pi", .unreachable)],
@@ -44,6 +48,13 @@ struct SnapshotTests {
                     )
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
+                } header: {
+                    #if os(macOS)
+                    Text("Hosts")
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(.primary)
+                        .padding(.bottom, 8)
+                    #endif
                 }
                 Section {
                     WatcherDelayRow(lastSeen: .now - 300)
@@ -78,12 +89,21 @@ struct SnapshotTests {
                     }
                 }
             }
+            .formStyle(.grouped)
+            #if os(iOS)
             .listSectionSpacing(12)
+            #endif
             .navigationTitle("Hosts")
+            #if os(macOS)
+            .toolbar(removing: .title)
+            #endif
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigation) {
                     Button("Settings", systemImage: "gearshape") {}
                 }
+                #if os(macOS)
+                ToolbarSpacer(.flexible)
+                #endif
                 ToolbarItem(placement: .primaryAction) {
                     Button("Enroll Host", systemImage: "plus") {}
                 }
@@ -91,18 +111,19 @@ struct SnapshotTests {
         }
     }
 
-    private func detail(_ host: Host, status: HostStatus) -> some View {
+    private func detail(_ host: Fleet.Host, status: HostStatus) -> some View {
         NavigationStack {
             HostDetailView(host: host, status: status)
         }
         .environment(HostStore(defaults: UserDefaults(suiteName: "snapshots") ?? .standard))
     }
 
-    private func render(_ view: some View, name: String, style: UIUserInterfaceStyle, height: CGFloat = 874) async throws {
+    #if os(iOS)
+    private func render(_ view: some View, name: String, style: ColorScheme, height: CGFloat = 874) async throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 402, height: height)
-        window.overrideUserInterfaceStyle = style
+        window.overrideUserInterfaceStyle = style == .dark ? .dark : .light
         window.rootViewController = UIHostingController(rootView: view)
         window.isHidden = false
         defer { window.isHidden = true }
@@ -115,14 +136,45 @@ struct SnapshotTests {
         }
         try #require(image.pngData()).write(to: directory.appending(path: "\(name)-\(style == .dark ? "dark" : "light").png"))
     }
+    #else
+    private func render(_ view: some View, name: String, style: ColorScheme, height: CGFloat = 800) async throws {
+        let window = NSWindow(
+            contentRect: CGRect(x: -10_000, y: -10_000, width: 480, height: min(height, 1000)),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = NSAppearance(named: style == .dark ? .darkAqua : .aqua)
+        window.titlebarAppearsTransparent = true
+        let controller = NSHostingController(rootView: view.toolbarBackgroundVisibility(.hidden, for: .windowToolbar))
+        controller.sceneBridgingOptions = .all
+        window.contentViewController = controller
+        window.setContentSize(CGSize(width: 480, height: min(height, 1000)))
+        defer { window.close() }
+
+        try await Task.sleep(for: .seconds(1))
+        let frame = try #require(window.contentView?.superview)
+        let bitmap = try #require(frame.bitmapImageRepForCachingDisplay(in: frame.bounds))
+        frame.cacheDisplay(in: frame.bounds, to: bitmap)
+        try #require(bitmap.representation(using: .png, properties: [:])).write(to: directory.appending(path: "mac-\(name)-\(style == .dark ? "dark" : "light").png"))
+    }
+
+    private func renderAppWindow() throws {
+        let window = try #require(NSApp.windows.first { $0.toolbar != nil })
+        let frame = try #require(window.contentView?.superview)
+        let bitmap = try #require(frame.bitmapImageRepForCachingDisplay(in: frame.bounds))
+        frame.cacheDisplay(in: frame.bounds, to: bitmap)
+        try #require(bitmap.representation(using: .png, properties: [:])).write(to: directory.appending(path: "mac-app-window.png"))
+    }
+    #endif
 }
 
-private let mainframe = Host(name: "mainframe", address: "192.0.2.1:7443", spkiId: "snapshot-mainframe")
-private let winston = Host(name: "winston", address: "192.0.2.2:7443", spkiId: "snapshot-winston")
-private let winstonFiltered = Host(name: "winston", address: "192.0.2.2:7443", spkiId: "snapshot-winston-containers")
-private let pi = Host(name: "pi", address: "192.0.2.3:7443", spkiId: "snapshot-pi")
+private let mainframe = Fleet.Host(name: "mainframe", address: "192.0.2.1:7443", spkiId: "snapshot-mainframe")
+private let winston = Fleet.Host(name: "winston", address: "192.0.2.2:7443", spkiId: "snapshot-winston")
+private let winstonFiltered = Fleet.Host(name: "winston", address: "192.0.2.2:7443", spkiId: "snapshot-winston-containers")
+private let pi = Fleet.Host(name: "pi", address: "192.0.2.3:7443", spkiId: "snapshot-pi")
 
-private let longHost = Host(name: "living-room-media-server", address: "192.0.2.4:7443", spkiId: "snapshot-long")
+private let longHost = Fleet.Host(name: "living-room-media-server", address: "192.0.2.4:7443", spkiId: "snapshot-long")
 
 private let gigabyte: Int64 = 1_000_000_000
 private let gibibyte: Int64 = 1 << 30
