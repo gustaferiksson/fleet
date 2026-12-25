@@ -137,7 +137,12 @@ func (s *Server) pushKeyset(ctx context.Context, host Peer, reported int) {
 }
 
 func (s *Server) notify(ctx context.Context, events []Event) {
-	if len(events) == 0 || s.push == nil {
+	if len(events) == 0 {
+		return
+	}
+
+	s.record(events)
+	if s.push == nil {
 		return
 	}
 

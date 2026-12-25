@@ -3,6 +3,7 @@ import SwiftUI
 enum Route: Hashable {
     case host(Host)
     case logs(Host, service: String)
+    case history
 }
 
 struct HostsView: View {
@@ -92,6 +93,7 @@ struct HostsView: View {
                 switch route {
                 case .host(let host): HostDetailView(host: host)
                 case .logs(let host, let service): LogsView(host: host, service: service)
+                case .history: HistoryView()
                 }
             }
             .toolbar {
@@ -101,6 +103,9 @@ struct HostsView: View {
                 #if os(macOS)
                 ToolbarSpacer(.flexible)
                 #endif
+                ToolbarItem(placement: .primaryAction) {
+                    Button("History", systemImage: "clock.arrow.circlepath") { path.append(.history) }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button("Enroll Host", systemImage: "plus") { isEnrolling = true }
                 }

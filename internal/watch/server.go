@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -43,6 +44,7 @@ type Server struct {
 	primary    hostState
 	sending    bool
 	held       []Event
+	history    []HistoryEntry
 	enrollment window
 }
 
@@ -73,6 +75,12 @@ func NewServer(opts Options, spkiID string, push Pusher) (*Server, error) {
 		return nil, err
 	}
 
+	var history []HistoryEntry
+	if err := readState(filepath.Join(opts.StateDir, historyFile), &history); err != nil {
+		log.Printf("starting with an empty history: %v", err)
+		history = nil
+	}
+
 	return &Server{
 		opts:      opts,
 		spkiID:    spkiID,
@@ -83,6 +91,7 @@ func NewServer(opts Options, spkiID string, push Pusher) (*Server, error) {
 		state:     st,
 		primary:   hostState{LastSeen: opts.Now()},
 		sending:   opts.Primary == nil,
+		history:   history,
 
 		hostsChanged: make(chan struct{}, 1),
 	}, nil
@@ -93,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /health", s.handleHealth)
 	mux.HandleFunc("GET /hosts", s.handleHosts)
 	mux.HandleFunc("PUT /hosts", s.handlePutHosts)
+	mux.HandleFunc("GET /history", s.handleHistory)
 	mux.HandleFunc("GET /keyset", s.handleKeyset)
 	mux.HandleFunc("PUT /keyset", s.handlePutKeyset)
 	mux.HandleFunc("POST /devices", s.handleDevice)

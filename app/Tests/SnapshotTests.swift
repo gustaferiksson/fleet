@@ -22,6 +22,7 @@ struct SnapshotTests {
             try await render(detail(winston, status: winstonStatus), name: "detail-failing", style: style)
             UserDefaults.standard.set(ServiceFilter.containers.rawValue, forKey: "serviceFilter.\(winstonFiltered.spkiId)")
             try await render(detail(winstonFiltered, status: winstonStatus), name: "detail-filtered", style: style)
+            try await render(NavigationStack { HistoryView(history: history) }.environment(try enrolledStore()), name: "history", style: style)
             try await render(AddDeviceView().environment(try enrolledStore()), name: "add-device", style: style)
             try await render(SettingsView().environment(try enrolledStore()), name: "settings", style: style)
             try await render(EnrollView().environment(try enrolledStore()), name: "enroll", style: style)
@@ -35,6 +36,25 @@ struct SnapshotTests {
         defaults.set(try JSONEncoder().encode([Watcher(name: "mainframe", address: "192.0.2.1:7444", spkiId: "snapshot-watcher", isPrimary: true)]), forKey: "watchers")
         defaults.set(try JSONEncoder().encode([mainframe, winston, pi]), forKey: "hosts")
         return HostStore(defaults: defaults)
+    }
+
+    private var history: FleetHistory {
+        let event = { (age: TimeInterval, host: String, kind: String, service: String?, message: String, outage: TimeInterval?) in
+            HistoryEvent(time: .now - age, host: host, kind: kind, service: service, message: message, resolved: outage != nil, since: .now - age - (outage ?? 0))
+        }
+        return FleetHistory(
+            events: [
+                event(600, "winston", "service-failed", "backup.service", "backup.service failed", nil),
+                event(1_200, "pi", "unreachable", nil, "Unreachable", nil),
+                event(90_000, "mainframe", "service-failed", "transmission.service", "transmission.service recovered", 2),
+                event(90_002, "mainframe", "service-failed", "transmission.service", "transmission.service failed", nil),
+                event(200_000, "mainframe", "rebooted", nil, "Rebooted", nil),
+                event(200_100, "mainframe", "watcher-unreachable", nil, "Watcher reachable again", 4_300),
+                event(290_000, "winston", "crash-loop", "immich-machine-learning-worker.service", "immich-machine-learning-worker.service is crash looping", nil),
+                event(300_000, "old-host", "disk", nil, "Disk 91% full", nil),
+            ],
+            unreached: ["winston"]
+        )
     }
 
     private var hosts: some View {
@@ -104,6 +124,9 @@ struct SnapshotTests {
                 #if os(macOS)
                 ToolbarSpacer(.flexible)
                 #endif
+                ToolbarItem(placement: .primaryAction) {
+                    Button("History", systemImage: "clock.arrow.circlepath") {}
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button("Enroll Host", systemImage: "plus") {}
                 }

@@ -1,0 +1,28 @@
+[
+  {
+    "time": "2027-01-15T08:00:00Z",
+    "host": "winston",
+    "kind": "service-failed",
+    "service": "backup.service",
+    "message": "backup.service failed",
+    "resolved": false,
+    "since": "2027-01-15T08:00:00Z"
+  },
+  {
+    "time": "2027-01-15T08:01:00Z",
+    "host": "winston",
+    "kind": "service-failed",
+    "service": "backup.service",
+    "message": "backup.service recovered",
+    "resolved": true,
+    "since": "2027-01-15T08:00:00Z"
+  },
+  {
+    "time": "2027-01-15T08:02:00Z",
+    "host": "pi",
+    "kind": "unreachable",
+    "message": "Unreachable",
+    "resolved": false,
+    "since": "2027-01-15T08:02:00Z"
+  }
+]

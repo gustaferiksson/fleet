@@ -54,6 +54,14 @@ struct ProtocolFixtureTests {
         #expect(hosts.contains { !$0.alerts.isEmpty })
     }
 
+    @Test func decodesWatcherHistory() throws {
+        let history = try JSONDecoder.fleet.decode([HistoryEvent].self, from: Data(contentsOf: fixtures.appending(path: "history.json")))
+
+        #expect(history.map(\.message) == ["backup.service failed", "backup.service recovered", "Unreachable"])
+        #expect(history.map(\.resolved) == [false, true, false])
+        #expect(history[1].time.timeIntervalSince(history[1].since) == 60)
+    }
+
     @Test func unknownWatcherStatesDecodeAsUnknown() throws {
         let states = try JSONDecoder().decode([WatchedHost.State].self, from: Data(#"["rebooting", "sleeping"]"#.utf8))
 

@@ -268,6 +268,7 @@ Runs as a second service: on Linux `fleet-watch.service` (user `fleet-watch`, th
 | `watch-tls-key.pem` | its TLS key (pinned like an agent's) |
 | `watch-key.pem` | its P-256 software key, in the key set with role `status`: it can read `/status` and nothing else |
 | `watch.json` | hosts, key set, device tokens, open alerts, last boot id, last `shutdown` time and restart samples per host, so a restart does not re-alert |
+| `watch-history.json` | the last 500 events it pushed |
 
 `fleet watch` takes its settings from `config.json`: `name`, `watch.listen`, `watch.apnsKeyId` and, on the secondary only, `watch.primary` (`{name, addr, spki}` of the primary watcher). The APNs key is read from `$CREDENTIALS_DIRECTORY/apns.p8` under systemd, else from the APNs key path in Files.
 
@@ -285,6 +286,7 @@ Same TLS pinning and request signing. Enrolled with the agent's QR flow: `fleet 
 | `POST /enroll` `{token, keyset}` | one-time token | same rules as an agent; answers `{name, key}`, `key` being the watcher's status key, which the app then adds to the key set |
 | `GET /health` | status, read | `{name, primary, lastPoll}`; `lastPoll` is when it last heard from any agent |
 | `GET /hosts` | read | bare array: `{name, addr, spki, state, lastSeen, alerts}` per host |
+| `GET /history` | read | bare array, oldest first, of the last 500 events this watcher pushed: `{time, host, kind, service, message, resolved, since}`; `message` is the push body and `since` when the alert fired. Sample: `protocol/fixtures/history.json` |
 | `PUT /hosts` | action | bare array of `{name, addr, spki}`, the full list (the app writes it to every watcher); names unique, no `/` or control characters |
 | `GET /keyset`, `PUT /keyset` | read / action | latest key set |
 | `POST /devices` | read | register an APNs token: `{token, environment: "sandbox"|"production"}`; stored with the id of the key that signed the request. Accepting a key set drops every token whose key id is not in it (and tokens stored without one); the app re-registers on every launch |
@@ -321,6 +323,7 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 - Host: its services (fetched from the agent directly), reboot (Face ID plus confirmation).
 - Service: state, restart count, image, logs (tail and follow), restart (Face ID).
 - A notification tap opens that service's logs.
+- History: every pushed event, newest first. It merges `/history` from all watchers, which never overlap because only one sends at a time.
 - Settings: devices (add, revoke), watchers, enroll host (QR scanner).
 - Talks to agents and watchers directly over the overlay; pushes arrive without it.
 - Logs stay in memory, never in on-disk caches.

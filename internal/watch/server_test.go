@@ -128,6 +128,8 @@ func TestAPIAuthorization(t *testing.T) {
 		{"health unsigned", nil, "GET", "/health", "", http.StatusUnauthorized},
 		{"hosts by read", &e.read, "GET", "/hosts", "", http.StatusOK},
 		{"hosts by watcher", &e.secondary, "GET", "/hosts", "", http.StatusForbidden},
+		{"history by read", &e.read, "GET", "/history", "", http.StatusOK},
+		{"history by watcher", &e.secondary, "GET", "/history", "", http.StatusForbidden},
 		{"put hosts by read", &e.read, "PUT", "/hosts", hosts, http.StatusForbidden},
 		{"put hosts by watcher", &e.secondary, "PUT", "/hosts", hosts, http.StatusForbidden},
 		{"put hosts by action", &e.action, "PUT", "/hosts", hosts, http.StatusNoContent},
