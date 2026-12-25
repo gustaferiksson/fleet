@@ -39,7 +39,7 @@ struct HostDetailView: View {
     }
 
     var body: some View {
-        List {
+        Form {
             if let status {
                 Section {
                     if store.reboots[host.name] != nil {
@@ -67,6 +67,7 @@ struct HostDetailView: View {
                     }
                 }
 
+                #if os(iOS)
                 Section {
                     HStack(alignment: .firstTextBaseline) {
                         Text("Services")
@@ -90,12 +91,26 @@ struct HostDetailView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 0, trailing: 4))
                 }
+                #else
+                Section {
+                    Picker("Services", selection: $filter) {
+                        ForEach(ServiceFilter.allCases) { filter in
+                            Text(filter.title).tag(filter)
+                        }
+                    }
+                }
+                #endif
 
                 services(of: status)
             }
         }
+        .formStyle(.grouped)
+        #if os(iOS)
         .listSectionSpacing(12)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name or image")
+        #else
+        .searchable(text: $query, prompt: "Name or image")
+        #endif
         .toolbar {
             if status != nil {
                 ToolbarItem(placement: .primaryAction) {
@@ -103,6 +118,7 @@ struct HostDetailView: View {
                         Button("Reboot", systemImage: "restart", role: .destructive) { isConfirmingReboot = true }
                             .disabled(isRequestingReboot || store.reboots[host.name] != nil)
                     }
+                    .menuIndicator(.hidden)
                 }
             }
         }

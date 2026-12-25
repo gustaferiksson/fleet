@@ -37,7 +37,7 @@ One Go binary, `fleet`, built for linux/amd64, linux/arm64 and darwin/arm64 (sta
 | `fleet reset-keys` | root | clears the key set and reopens enrollment (lost devices) |
 | `fleet uninstall` | root | stops and removes the services and the update timer, the polkit rule, the config (APNs key included), state, both binaries and the users |
 
-One SwiftUI iOS app, which also runs on iPad and, as "Designed for iPad", on Apple silicon Macs. No Catalyst, no macOS target.
+One SwiftUI app target for iPhone, iPad and Mac (a native macOS 26 destination with the same views, not Catalyst). On the Mac the window hides its title bar so it looks like the iPhone app, and enrollment scans with the Mac's camera or takes a pasted link.
 
 ## Files
 

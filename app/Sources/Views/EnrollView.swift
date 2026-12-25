@@ -1,5 +1,4 @@
 import SwiftUI
-import VisionKit
 
 struct EnrollView: View {
     @Environment(HostStore.self) private var store
@@ -7,7 +6,8 @@ struct EnrollView: View {
     @State private var text = ""
     @State private var lastScanned: String?
     @State private var isEnrolling = false
-    @State private var deviceCode: UIImage?
+    @State private var device: DeviceLink?
+    @State private var deviceCode: Image?
     @State private var enrollment: Enrollment?
     @State private var error: String?
 
@@ -24,8 +24,11 @@ struct EnrollView: View {
                     form
                 }
             }
+            #if os(macOS)
+            .frame(minWidth: 420, idealWidth: 480, minHeight: 480, idealHeight: 640)
+            #endif
             .navigationTitle("Enroll")
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 if enrollment != nil {
                     ToolbarItem(placement: .confirmationAction) {
@@ -47,19 +50,20 @@ struct EnrollView: View {
 
     private var form: some View {
         Form {
-            if let deviceCode {
+            if let device, let deviceCode {
                 Section {
-                    Image(uiImage: deviceCode)
+                    deviceCode
                         .interpolation(.none)
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: 240)
                         .frame(maxWidth: .infinity)
+                    ShareLink("Share Link", item: device.url)
                 } footer: {
                     Text("On your other device, tap Scan New Device and scan this code.")
                 }
             } else {
-                if DataScannerViewController.isSupported {
+                if QRScanner.isSupported {
                     Section {
                         QRScanner { payload in
                             guard payload != lastScanned else { return }
@@ -74,9 +78,17 @@ struct EnrollView: View {
                 }
 
                 Section {
-                    TextField("fleet://enroll?…", text: $text, axis: .vertical)
+                    #if os(macOS)
+                    PasteButton(payloadType: String.self) { strings in
+                        Task { enroll(strings.first ?? "") }
+                    }
+                    #endif
+                    TextField("Enrollment Link", text: $text, prompt: Text("fleet://enroll?…"), axis: .vertical)
+                        .labelsHidden()
                         .font(.body.monospaced())
+                        #if os(iOS)
                         .textInputAutocapitalization(.never)
+                        #endif
                         .autocorrectionDisabled()
                     Button("Enroll") { enroll(text) }
                         .disabled((EnrollLink(text) == nil && JoinLink(text) == nil) || isEnrolling)
@@ -86,10 +98,15 @@ struct EnrollView: View {
                     if let error {
                         Text(error)
                             .foregroundStyle(.red)
+                    } else {
+                        #if os(macOS)
+                        Text("Or copy the link printed by fleet install or fleet enroll, or shared by Add Device on your iPhone, and paste it here.")
+                        #endif
                     }
                 }
             }
         }
+        .formStyle(.grouped)
     }
 
     private func summary(of enrollment: Enrollment) -> String {
@@ -112,57 +129,21 @@ struct EnrollView: View {
         Task {
             defer {
                 isEnrolling = false
+                device = nil
                 deviceCode = nil
             }
             do {
                 if let link {
                     enrollment = try await store.enroll(link)
                 } else if let join {
-                    deviceCode = UIImage(qrCode: try store.deviceLink().url)
+                    let device = try store.deviceLink()
+                    self.device = device
+                    deviceCode = Image(qrCode: device.url)
                     try await store.join(join)
                     dismiss()
                 }
             } catch {
                 self.error = error.localizedDescription
-            }
-        }
-    }
-}
-
-struct QRScanner: UIViewControllerRepresentable {
-    let onScan: (String) -> Void
-
-    func makeUIViewController(context: Context) -> DataScannerViewController {
-        let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])], isHighlightingEnabled: true)
-        scanner.delegate = context.coordinator
-        return scanner
-    }
-
-    func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
-        context.coordinator.onScan = onScan
-        guard !scanner.isScanning else { return }
-        try? scanner.startScanning()
-    }
-
-    static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {
-        scanner.stopScanning()
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onScan: onScan)
-    }
-
-    final class Coordinator: NSObject, DataScannerViewControllerDelegate {
-        var onScan: (String) -> Void
-
-        init(onScan: @escaping (String) -> Void) {
-            self.onScan = onScan
-        }
-
-        func dataScanner(_ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
-            for case .barcode(let code) in addedItems {
-                guard let payload = code.payloadStringValue else { continue }
-                onScan(payload)
             }
         }
     }

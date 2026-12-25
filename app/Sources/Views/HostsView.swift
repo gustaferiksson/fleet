@@ -14,7 +14,7 @@ struct HostsView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
+            Form {
                 if !store.hosts.isEmpty {
                     Section {
                         FleetSummary(
@@ -24,6 +24,13 @@ struct HostsView: View {
                         )
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
+                    } header: {
+                        #if os(macOS)
+                        Text("Hosts")
+                            .font(.largeTitle.bold())
+                            .foregroundStyle(.primary)
+                            .padding(.bottom, 8)
+                        #endif
                     }
                 }
 
@@ -61,7 +68,10 @@ struct HostsView: View {
                     }
                 }
             }
+            .formStyle(.grouped)
+            #if os(iOS)
             .listSectionSpacing(12)
+            #endif
             .overlay {
                 if store.hosts.isEmpty {
                     ContentUnavailableView {
@@ -75,6 +85,9 @@ struct HostsView: View {
                 }
             }
             .navigationTitle("Hosts")
+            #if os(macOS)
+            .toolbar(removing: .title)
+            #endif
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .host(let host): HostDetailView(host: host)
@@ -82,9 +95,12 @@ struct HostsView: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigation) {
                     Button("Settings", systemImage: "gearshape") { isShowingSettings = true }
                 }
+                #if os(macOS)
+                ToolbarSpacer(.flexible)
+                #endif
                 ToolbarItem(placement: .primaryAction) {
                     Button("Enroll Host", systemImage: "plus") { isEnrolling = true }
                 }

@@ -1,12 +1,12 @@
 import CoreImage.CIFilterBuiltins
 import LocalAuthentication
 import SwiftUI
-import VisionKit
 
 struct AddDeviceView: View {
     @Environment(HostStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var code: UIImage?
+    @State private var link: JoinLink?
+    @State private var code: Image?
     @State private var isScanning = false
     @State private var isApproving = false
     @State private var lastScanned: String?
@@ -29,19 +29,31 @@ struct AddDeviceView: View {
                     }
                 } else {
                     Section {
-                        if let code {
-                            Image(uiImage: code)
+                        if let link, let code {
+                            code
                                 .interpolation(.none)
                                 .resizable()
                                 .scaledToFit()
                                 .frame(maxWidth: 240)
                                 .frame(maxWidth: .infinity)
+                            ShareLink("Share Link", item: link.url)
                         }
                         Button("Scan New Device") { isScanning = true }
-                            .disabled(code == nil || !DataScannerViewController.isSupported)
+                            .disabled(link == nil || !QRScanner.isSupported)
                     } footer: {
-                        Text("In Fleet on the new device, tap Enroll Host and scan this code. Then scan the code it shows.")
+                        Text("In Fleet on the new device, tap Enroll Host and scan this code or paste its link. Then scan the code it shows.")
                     }
+
+                    #if os(macOS)
+                    Section {
+                        PasteButton(payloadType: String.self) { strings in
+                            Task { await approve(strings.first ?? "") }
+                        }
+                        .disabled(isApproving)
+                    } footer: {
+                        Text("Or paste the link the new device shares.")
+                    }
+                    #endif
                 }
 
                 if let error {
@@ -51,8 +63,12 @@ struct AddDeviceView: View {
                     }
                 }
             }
+            .formStyle(.grouped)
+            #if os(macOS)
+            .frame(minWidth: 420, idealWidth: 480, minHeight: 480, idealHeight: 640)
+            #endif
             .navigationTitle("Add Device")
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .cancel) { dismiss() }
@@ -65,7 +81,9 @@ struct AddDeviceView: View {
             }
             .task {
                 do {
-                    code = UIImage(qrCode: try store.joinLink().url)
+                    let link = try store.joinLink()
+                    self.link = link
+                    code = Image(qrCode: link.url)
                 } catch {
                     self.error = error.localizedDescription
                 }
@@ -99,14 +117,14 @@ struct AddDeviceView: View {
     }
 }
 
-extension UIImage {
-    convenience init?(qrCode text: String) {
+extension Image {
+    init?(qrCode text: String) {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)),
               let image = CIContext().createCGImage(output, from: output.extent)
         else { return nil }
-        self.init(cgImage: image)
+        self.init(decorative: image, scale: 1)
     }
 }

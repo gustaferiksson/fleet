@@ -4,6 +4,15 @@ import LocalAuthentication
 import Security
 
 enum DeviceKeys {
+    // A Mac with its lid closed has no Touch ID, so the action key also accepts the login password there.
+    #if os(macOS)
+    private static let actionPolicy = LAPolicy.deviceOwnerAuthentication
+    private static let actionFlags: SecAccessControlCreateFlags = [.privateKeyUsage, .userPresence]
+    #else
+    private static let actionPolicy = LAPolicy.deviceOwnerAuthenticationWithBiometrics
+    private static let actionFlags: SecAccessControlCreateFlags = [.privateKeyUsage, .biometryAny]
+    #endif
+
     static func readKey() throws -> any SigningKey {
         try loadOrCreate(account: "read", flags: .privateKeyUsage, context: nil)
     }
@@ -11,13 +20,13 @@ enum DeviceKeys {
     static func actionKey(reason: String) async throws -> any SigningKey {
         let context = LAContext()
         #if !targetEnvironment(simulator)
-        try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+        try await context.evaluatePolicy(actionPolicy, localizedReason: reason)
         #endif
-        return try loadOrCreate(account: "action", flags: [.privateKeyUsage, .biometryAny], context: context)
+        return try loadOrCreate(account: "action", flags: actionFlags, context: context)
     }
 
     static func actionPublicKey() throws -> P256.Signing.PublicKey {
-        try loadOrCreate(account: "action", flags: [.privateKeyUsage, .biometryAny], context: nil).publicKey
+        try loadOrCreate(account: "action", flags: actionFlags, context: nil).publicKey
     }
 
     private static func loadOrCreate(account: String, flags: SecAccessControlCreateFlags, context: LAContext?) throws -> any SigningKey {
@@ -25,6 +34,7 @@ enum DeviceKeys {
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: "dev.gustaf.fleet.device-key",
             kSecAttrAccount: account,
+            kSecUseDataProtectionKeychain: true,
         ]
 
         var item: CFTypeRef?
