@@ -19,6 +19,10 @@ struct WatcherClient {
         _ = try await transport.send(transport.request(method: "PUT", path: "/hosts", body: body, key: key))
     }
 
+    func history(signedBy key: any SigningKey) async throws -> [HistoryEvent] {
+        try await get("/history", signedBy: key)
+    }
+
     func keySet(signedBy key: any SigningKey) async throws -> KeySet {
         try await get("/keyset", signedBy: key)
     }

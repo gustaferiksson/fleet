@@ -32,18 +32,26 @@ type state struct {
 
 func loadState(path string) (state, error) {
 	var st state
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := readState(path, &st); err != nil {
 		return state{}, err
-	}
-	if err == nil {
-		if err := json.Unmarshal(data, &st); err != nil {
-			return state{}, fmt.Errorf("%s: %w", path, err)
-		}
 	}
 
 	st.syncHostStates()
 	return st, nil
+}
+
+func readState(path string, out any) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
 }
 
 func (st *state) syncHostStates() {
@@ -55,12 +63,16 @@ func (st *state) syncHostStates() {
 }
 
 func (s *Server) saveLocked() error {
-	data, err := json.Marshal(s.state)
+	return s.writeState("watch.json", s.state)
+}
+
+func (s *Server) writeState(name string, value any) error {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
 
-	path := filepath.Join(s.opts.StateDir, "watch.json")
+	path := filepath.Join(s.opts.StateDir, name)
 	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
 		return err
 	}

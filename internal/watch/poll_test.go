@@ -23,7 +23,7 @@ import (
 	"github.com/gustaferiksson/fleet/internal/watch"
 )
 
-var update = flag.Bool("update", false, "rewrite protocol/fixtures/hosts.json")
+var update = flag.Bool("update", false, "rewrite protocol/fixtures/hosts.json and history.json")
 
 type fakeAgent struct {
 	spki     string
@@ -222,6 +222,12 @@ func TestSecondaryTakesOverAfterThreeMinutes(t *testing.T) {
 			t.Fatalf("poll %d pushed %v, want %v", i+1, pushed[i], want[i])
 		}
 	}
+
+	var history []watch.HistoryEntry
+	json.Unmarshal(e.do(&e.read, "GET", "/history", "").Body.Bytes(), &history)
+	if len(history) != 2 || history[0].Kind != watch.WatcherUnreachable || history[1].Kind != watch.ServiceFailed {
+		t.Fatalf("history %v, want only what this watcher pushed", history)
+	}
 }
 
 func TestHostsGolden(t *testing.T) {
@@ -240,22 +246,44 @@ func TestHostsGolden(t *testing.T) {
 	winston.Addr, winston.SPKI, pi.Addr = "100.64.0.2:7443", keys.ID([]byte("winston")), "100.64.0.3:7443"
 	e.setHosts(winston, pi)
 
-	rec := e.do(&e.read, "GET", "/hosts", "")
+	e.checkGolden("/hosts", "hosts.json")
+}
+
+func TestHistoryKeepsPushedEventsAcrossARestart(t *testing.T) {
+	e := newPollEnv(t, nil)
+	e.now = e.now.UTC()
+	agent, addr := newFakeAgent(t, e.signedSet(1, e.read.Key, e.action.Key, e.statusKey), func() time.Time { return e.now })
+	e.setHosts(watch.Peer{Name: "winston", Addr: addr, SPKI: agent.spki}, watch.Peer{Name: "pi", Addr: "127.0.0.1:1", SPKI: keys.ID([]byte("pi"))})
+
+	e.server.Poll(context.Background())
+	agent.state = "running"
+	for range 2 {
+		e.now = e.now.Add(time.Minute)
+		e.server.Poll(context.Background())
+	}
+	e.restart()
+
+	e.checkGolden("/history", "history.json")
+}
+
+func (e *pollEnv) checkGolden(endpoint, fixture string) {
+	e.t.Helper()
+	rec := e.do(&e.read, "GET", endpoint, "")
 	var got bytes.Buffer
 	if err := json.Indent(&got, rec.Body.Bytes(), "", "  "); err != nil {
-		t.Fatalf("%d %s: %v", rec.Code, rec.Body, err)
+		e.t.Fatalf("%d %s: %v", rec.Code, rec.Body, err)
 	}
 
-	path := filepath.Join("..", "..", "protocol", "fixtures", "hosts.json")
+	path := filepath.Join("..", "..", "protocol", "fixtures", fixture)
 	if *update {
 		os.WriteFile(path, got.Bytes(), 0o644)
 	}
 	want, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatal(err)
+		e.t.Fatal(err)
 	}
 	if !bytes.Equal(got.Bytes(), want) {
-		t.Fatalf("hosts differ from %s (run with -update):\n%s", path, got.String())
+		e.t.Fatalf("%s differs from %s (run with -update):\n%s", endpoint, path, got.String())
 	}
 }
 

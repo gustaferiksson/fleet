@@ -42,6 +42,11 @@ enum HostHealth: Equatable {
     case ok, failing(Int), unreachable, rebooting, unknown
 }
 
+struct FleetHistory {
+    let events: [HistoryEvent]
+    let unreached: [String]
+}
+
 struct Enrollment {
     let host: String?
     let watcher: String?
@@ -142,6 +147,26 @@ final class HostStore {
             overviews = Dictionary(watched.map { ($0.spki, $0) }) { first, _ in first }
             return
         }
+    }
+
+    func history() async throws -> FleetHistory {
+        guard !watchers.isEmpty else { throw StoreError("Watchers keep the history, and none is enrolled.") }
+
+        let readKey = try DeviceKeys.readKey()
+        let reads = watchers.map { watcher in
+            Task { (watcher.name, try? await watcher.client.history(signedBy: readKey)) }
+        }
+
+        var events: [HistoryEvent] = []
+        var unreached: [String] = []
+        for read in reads {
+            let (name, pushed) = await read.value
+            events += pushed ?? []
+            if pushed == nil { unreached.append(name) }
+        }
+
+        guard unreached.count < watchers.count else { throw StoreError("No watcher answered.") }
+        return FleetHistory(events: events.sorted { $0.time > $1.time }, unreached: unreached)
     }
 
     func enroll(_ link: EnrollLink) async throws -> Enrollment {

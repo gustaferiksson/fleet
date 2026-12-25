@@ -37,6 +37,16 @@ struct HostAlert: Decodable, Hashable {
     }
 }
 
+struct HistoryEvent: Decodable, Hashable {
+    let time: Date
+    let host: String
+    let kind: String
+    let service: String?
+    let message: String
+    let resolved: Bool
+    let since: Date
+}
+
 struct WatcherHealth: Decodable {
     let name: String
     let primary: Bool
