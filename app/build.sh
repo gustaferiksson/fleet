@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Fleet for the iOS Simulator and macOS with zero warnings; `./build.sh test` also runs the unit tests, `./build.sh mac-test` runs them on macOS,
 # `./build.sh device` builds and installs on the paired iPhone, `./build.sh mac` builds and installs /Applications/Fleet.app,
-# `./build.sh ipa <version>` exports the Ad Hoc build/export/Fleet.ipa and manifest.plist for a release.
+# `./build.sh ipa <version>` exports build/export/Fleet.ipa and manifest.plist for a release, signed with the installed `Fleet Ad Hoc` profile.
 # Device, mac and ipa builds need ASC_KEY_ID and ASC_ISSUER_ID (device also FLEET_DEVICE, the UDID) in the environment or ../.env; the App Store Connect key is read from 1Password.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -30,8 +30,8 @@ signed() {
   ASC_KEY=$(mktemp)
   trap 'rm -f "$ASC_KEY"' EXIT
   op read --out-file "$ASC_KEY" --force "${ASC_KEY_OP:-op://Private/Apple ID/AuthKey_${ASC_KEY_ID}.p8}" >/dev/null
-  AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
-  run "$@" "${AUTH[@]}"
+  run "$@" -allowProvisioningUpdates \
+    -authenticationKeyPath "$ASC_KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 }
 
 if [[ "$MODE" == device ]]; then
@@ -56,7 +56,7 @@ if [[ "$MODE" == ipa ]]; then
   echo "▸ Archiving Fleet ${VERSION} for iOS…"
   rm -rf build/Fleet.xcarchive build/export
   CONFIGURATION=Release signed -destination "generic/platform=iOS" -archivePath build/Fleet.xcarchive MARKETING_VERSION="$VERSION" archive
-  xcodebuild -exportArchive -quiet -archivePath build/Fleet.xcarchive -exportPath build/export -exportOptionsPlist ExportOptions.plist "${AUTH[@]}"
+  xcodebuild -exportArchive -quiet -archivePath build/Fleet.xcarchive -exportPath build/export -exportOptionsPlist ExportOptions.plist
   unzip -q build/export/Fleet.ipa -d build/export
   codesign -d --entitlements - --xml build/export/Payload/Fleet.app 2>/dev/null | plutil -extract aps-environment raw - | grep -qx production \
     || { echo "✗ The IPA is not signed for production pushes"; exit 1; }

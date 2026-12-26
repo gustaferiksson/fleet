@@ -5,7 +5,14 @@
 	<key>method</key>
 	<string>release-testing</string>
 	<key>signingStyle</key>
-	<string>automatic</string>
+	<string>manual</string>
+	<key>signingCertificate</key>
+	<string>Apple Distribution</string>
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>dev.gustaf.fleet</key>
+		<string>Fleet Ad Hoc</string>
+	</dict>
 	<key>teamID</key>
 	<string>82K3YC8HVF</string>
 	<key>thinning</key>
