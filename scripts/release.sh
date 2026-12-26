@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Builds release v<version> into $TMPDIR/fleet-release/v<version>, signs manifest.json, and prints the gh command that publishes it.
+# The iOS app is exported by app/build.sh, which needs ASC_KEY_ID and ASC_ISSUER_ID.
 # Notarizing needs NOTARY_PROFILE, or NOTARY_KEY + NOTARY_KEY_ID + NOTARY_ISSUER (environment or .env); without them it is skipped.
 set -euo pipefail
 
@@ -18,6 +19,10 @@ openssl version | grep -q '^OpenSSL 3' || { echo "openssl 3 is needed for ed2551
 
 rm -rf "$dist"
 mkdir -p "$dist"
+
+app/build.sh ipa "$version"
+cp app/build/export/Fleet.ipa "$dist/Fleet.ipa"
+cp app/build/export/manifest.plist "$dist/Fleet.plist"
 
 for target in linux/amd64 linux/arm64 darwin/arm64; do
   os=${target%/*}
@@ -72,4 +77,4 @@ mise exec -- go run ./cmd/fleet verify-manifest "$dist/manifest.json" "$dist/man
 
 echo
 echo "Publish with:"
-echo "gh release create v$version --repo $repo --title v$version --generate-notes $(printf '%q ' "$dist"/fleet-* "$dist/manifest.json" "$dist/manifest.sig")"
+echo "gh release create v$version --repo $repo --title v$version --generate-notes $(printf '%q ' "$dist"/fleet-* "$dist/manifest.json" "$dist/manifest.sig" "$dist/Fleet.ipa" "$dist/Fleet.plist")"

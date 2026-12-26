@@ -20,6 +20,6 @@ Releases are signed. `fleet update` installs a new one once it is a day old (two
 
 ## App
 
-The iOS app (which also runs on iPad and Apple silicon Macs) is in `app/` and is installed from Xcode. It enrolls a host by scanning the install QR code, keeps its keys in the Secure Enclave, and asks for Face ID before a restart or reboot.
+The iOS app (which also runs on iPad and Apple silicon Macs) is in `app/` and is installed from Xcode. Releases also carry an Ad Hoc build for my own devices, which the app offers to install when it is newer. It enrolls a host by scanning the install QR code, keeps its keys in the Secure Enclave, and asks for Face ID before a restart or reboot.
 
 How it all works is in [docs/DESIGN.md](docs/DESIGN.md).
