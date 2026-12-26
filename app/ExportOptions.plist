@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>release-testing</string>
+	<key>signingStyle</key>
+	<string>manual</string>
+	<key>signingCertificate</key>
+	<string>Apple Distribution</string>
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>dev.gustaf.fleet</key>
+		<string>Fleet Ad Hoc</string>
+	</dict>
+	<key>teamID</key>
+	<string>82K3YC8HVF</string>
+	<key>thinning</key>
+	<string>&lt;none&gt;</string>
+	<key>manifest</key>
+	<dict>
+		<key>appURL</key>
+		<string>https://github.com/gustaferiksson/fleet/releases/latest/download/Fleet.ipa</string>
+		<key>displayImageURL</key>
+		<string>https://raw.githubusercontent.com/gustaferiksson/fleet/main/app/icon/icon-120.png</string>
+		<key>fullSizeImageURL</key>
+		<string>https://raw.githubusercontent.com/gustaferiksson/fleet/main/app/icon/icon-120.png</string>
+	</dict>
+</dict>
+</plist>

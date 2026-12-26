@@ -12,6 +12,10 @@ struct HostsView: View {
     @State private var isEnrolling = false
     @State private var isShowingSettings = false
     @State private var error: String?
+    #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var update: AppUpdate?
+    #endif
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -34,6 +38,16 @@ struct HostsView: View {
                         #endif
                     }
                 }
+
+                #if os(iOS)
+                if let update {
+                    Section {
+                        Link(destination: AppUpdate.installURL) {
+                            Label("Install Fleet \(update.version)", systemImage: "arrow.down.circle")
+                        }
+                    }
+                }
+                #endif
 
                 if let delayedWatcher {
                     Section {
@@ -123,6 +137,12 @@ struct HostsView: View {
                     try? await Task.sleep(for: .seconds(30))
                 }
             }
+            #if os(iOS)
+            .task(id: scenePhase) {
+                guard scenePhase == .active, let available = await AppUpdate.available() else { return }
+                update = available
+            }
+            #endif
             .refreshable { await store.refresh() }
             .onChange(of: store.openedLink, initial: true) { openLink() }
             .onChange(of: store.hosts) { openLink() }

@@ -327,7 +327,8 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 - Settings: devices (add, revoke), watchers, enroll host (QR scanner).
 - Talks to agents and watchers directly over the overlay; pushes arrive without it.
 - Logs stay in memory, never in on-disk caches.
-- Bundle id `dev.gustaf.fleet`, team 82K3YC8HVF. Installed locally from Xcode, so its tokens are sandbox.
+- Bundle id `dev.gustaf.fleet`, team 82K3YC8HVF. Debug builds from Xcode register sandbox tokens, the released Ad Hoc build production ones.
+- iOS update: each release carries `Fleet.ipa` and its install manifest `Fleet.plist`. When the app becomes active it reads `releases/latest/download/Fleet.plist`, and when that version is newer Hosts shows a row that opens the `itms-services` install. Debug builds never check. The Mac app does not update itself.
 
 ## Repo
 
@@ -341,8 +342,8 @@ protocol/fixtures/  golden JSON both ways: Go writes status/hosts, Swift decodes
                     (with signedString), Go verifies every *-keyset.json and
                     *-signed-request.json; go-* are Go's own samples
 app/                Xcode project
-scripts/release.sh  cross-compile, sign macOS binary, write and sign manifest,
-                    print the gh command that publishes them
+scripts/release.sh  export the iOS app, cross-compile, sign macOS binary, write and
+                    sign manifest, print the gh command that publishes them
 docs/DESIGN.md
 ```
 
