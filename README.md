@@ -12,12 +12,6 @@ See what runs where, get a push when something fails, and restart or reboot with
 
 </div>
 
-<p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/hosts-dark.webp"><img src="docs/images/hosts-light.webp" width="300" alt="Fleet's Hosts screen: servers as tiles in the groups Home, Laptops and Off-site"></picture>
-  &nbsp;&nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/host-dark.webp"><img src="docs/images/host-light.webp" width="300" alt="A host in Fleet with CPU, memory and disk gauges and its failing services on top"></picture>
-</p>
-
 ## What it does
 
 Fleet keeps an eye on a handful of personal servers. One small Go binary runs on every host as an agent, and one or two of them also run the watcher that sends the pushes. The app for iPhone, iPad and Mac talks to them directly over your private network (Tailscale, NetBird or ZeroTier). Fleet never listens on the LAN, and there is no account.
