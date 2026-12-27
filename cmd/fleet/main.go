@@ -27,7 +27,7 @@ import (
 
 var version = "dev"
 
-const usage = "usage: fleet agent | watch | update [--now] [--check] | enroll [--watch] | reset-keys | install [--listen addr:port] [--watch --apns-key-id id] | uninstall"
+const usage = "usage: fleet agent | watch | update [--now] [--check] | enroll [--watch] | reset-keys | install [--listen addr:port] [--watch [--apns-key-id id]] | uninstall"
 
 type paths struct {
 	binary      string
@@ -113,8 +113,8 @@ func runWatch(ctx context.Context, p paths) error {
 	if err != nil {
 		return err
 	}
-	if cfg.Watch == nil || cfg.Watch.Listen == "" || cfg.Watch.APNsKeyID == "" {
-		return errors.New(p.config + ": watch needs listen and apnsKeyId")
+	if cfg.Watch == nil || cfg.Watch.Listen == "" {
+		return errors.New(p.config + ": watch needs listen")
 	}
 
 	// systemd sets it; a fleet-watch.service from before the fleet-watch user still points at /var/lib/fleet.
@@ -137,7 +137,7 @@ func runInstall(ctx context.Context, args []string, p paths) error {
 	flags := flag.NewFlagSet("install", flag.ContinueOnError)
 	listen := flags.String("listen", "", "overlay address and port to listen on (default: the one address in 100.64.0.0/10, port 7443)")
 	withWatch := flags.Bool("watch", false, "also install the watcher (listens on the agent's address, port 7444)")
-	apnsKeyID := flags.String("apns-key-id", "", "id of the APNs key at "+p.apnsKey+" (needed with the first --watch)")
+	apnsKeyID := flags.String("apns-key-id", "", "id of the APNs key at "+p.apnsKey+" (only needed to send pushes)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}

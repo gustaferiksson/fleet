@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+
+	"github.com/gustaferiksson/fleet/internal/agent"
 )
 
 const polkitd = "/usr/lib/polkit-1/polkitd"
@@ -74,6 +76,13 @@ func Install(ctx context.Context, opts Options) error {
 
 	if err := run(ctx, "systemctl", "enable", watchUnit); err != nil {
 		return err
+	}
+	config, err := agent.LoadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	if config.Watch.APNsKeyID == "" {
+		return run(ctx, "systemctl", "restart", watchUnit)
 	}
 	if _, err := os.Stat(apnsKeyPath); errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%s is installed but needs the APNs key: copy it to %s (root, 0600) and run fleet install --watch again", watchUnit, apnsKeyPath)

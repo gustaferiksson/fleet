@@ -60,6 +60,7 @@ type unitData struct {
 	User    string
 	Binary  string
 	APNsKey string
+	Push    bool
 	Label   string
 	Command string
 	LogDir  string
@@ -69,7 +70,6 @@ type unitData struct {
 
 var (
 	linuxData = unitData{User: fleetUser, Binary: Binary, APNsKey: apnsKeyPath}
-	watchData = unitData{User: watchUser, Binary: Binary, APNsKey: apnsKeyPath}
 	ruleData  = struct {
 		User                                             string
 		ProtectedNames, ProtectedPrefixes, ProtectedVPNs []string
@@ -91,6 +91,11 @@ func WriteFiles(opts Options) error {
 		return err
 	}
 	if opts.Watch {
+		config, err := agent.LoadConfig(filepath.Join(opts.Root, configPath))
+		if err != nil {
+			return err
+		}
+		watchData := unitData{User: watchUser, Binary: Binary, APNsKey: apnsKeyPath, Push: config.Watch.APNsKeyID != ""}
 		if err := render(filepath.Join(opts.Root, watchUnitPath), "fleet-watch.service.tmpl", watchData); err != nil {
 			return err
 		}
@@ -199,9 +204,6 @@ func writeNewConfig(path string, opts Options) error {
 
 	config := agent.Config{Name: opts.Name, Listen: listen, Include: []string{}, Exclude: []string{}}
 	if opts.Watch {
-		if opts.APNsKeyID == "" {
-			return errors.New("--watch needs --apns-key-id the first time")
-		}
 		config.Watch = &watch.Config{Listen: watchListen(listen), APNsKeyID: opts.APNsKeyID}
 	}
 
@@ -243,10 +245,6 @@ func updateConfig(path string, existing []byte, opts Options) error {
 }
 
 func watchSection(raw json.RawMessage, current agent.Config, apnsKeyID string) (json.RawMessage, error) {
-	if apnsKeyID == "" && (current.Watch == nil || current.Watch.APNsKeyID == "") {
-		return nil, errors.New("--watch needs --apns-key-id the first time")
-	}
-
 	section := map[string]json.RawMessage{}
 	if current.Watch != nil {
 		if err := json.Unmarshal(raw, &section); err != nil {
