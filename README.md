@@ -4,7 +4,7 @@
 
 # Fleet
 
-**Your servers, on your iPhone.**
+**Status, logs and restarts for your servers.**
 
 See what runs where, get a push when something fails, and restart or reboot with Face ID.
 
