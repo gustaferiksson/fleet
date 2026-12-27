@@ -20,14 +20,14 @@ struct SnapshotTests {
             try await render(HostsView().environment(try enrolledStore()), name: "hosts", style: style)
             UserDefaults.standard.set(Backdrop.goldenGate.rawValue, forKey: "backdrop")
             try await render(HostsView().environment(try enrolledStore()), name: "hosts-golden-gate", style: style)
-            try await render(detail(mainframe, status: mainframeStatus), name: "detail-golden-gate", style: style)
+            try await render(detail(atlas, status: atlasStatus), name: "detail-golden-gate", style: style)
             UserDefaults.standard.removeObject(forKey: "backdrop")
             try await render(HostsView().environment(HostStore(defaults: UserDefaults(suiteName: "snapshots-empty") ?? .standard)), name: "hosts-empty", style: style)
             try await render(HostEditView(host: macbook).environment(try enrolledStore()), name: "host-edit", style: style)
-            try await render(detail(mainframe, status: mainframeStatus), name: "detail-ok", style: style, height: 1400)
-            try await render(detail(winston, status: winstonStatus), name: "detail-failing", style: style)
-            UserDefaults.standard.set(ServiceFilter.containers.rawValue, forKey: "serviceFilter.\(winstonFiltered.spkiId)")
-            try await render(detail(winstonFiltered, status: winstonStatus), name: "detail-filtered", style: style)
+            try await render(detail(atlas, status: atlasStatus), name: "detail-ok", style: style, height: 1400)
+            try await render(detail(juno, status: junoStatus), name: "detail-failing", style: style)
+            UserDefaults.standard.set(ServiceFilter.containers.rawValue, forKey: "serviceFilter.\(junoFiltered.spkiId)")
+            try await render(detail(junoFiltered, status: junoStatus), name: "detail-filtered", style: style)
             try await render(NavigationStack { HistoryView(history: history) }.environment(try enrolledStore()), name: "history", style: style)
             try await render(AddDeviceView().environment(try enrolledStore()), name: "add-device", style: style)
             try await render(SettingsView().environment(try enrolledStore()), name: "settings", style: style)
@@ -39,13 +39,13 @@ struct SnapshotTests {
         let defaults = try #require(UserDefaults(suiteName: "snapshots-enrolled"))
         let keySet = try KeySet.first(read: P256.Signing.PrivateKey(), action: P256.Signing.PrivateKey(), label: "iPhone")
         defaults.set(try JSONEncoder().encode(keySet), forKey: "keyset")
-        defaults.set(try JSONEncoder().encode([Watcher(name: "mainframe", address: "192.0.2.1:7444", spkiId: "snapshot-watcher", isPrimary: true)]), forKey: "watchers")
-        defaults.set(try JSONEncoder().encode([mainframe, pi, winston, longHost, macbook]), forKey: "hosts")
+        defaults.set(try JSONEncoder().encode([Watcher(name: "atlas", address: "192.0.2.1:7444", spkiId: "snapshot-watcher", isPrimary: true)]), forKey: "watchers")
+        defaults.set(try JSONEncoder().encode([atlas, pi, juno, longHost, macbook]), forKey: "hosts")
         defaults.set(
             try JSONEncoder().encode([
-                mainframe.name: HostReading(status: mainframeStatus, reachedAt: .now, isReachable: true),
+                atlas.name: HostReading(status: atlasStatus, reachedAt: .now, isReachable: true),
                 pi.name: HostReading(status: piStatus, reachedAt: .now - 1_500, isReachable: false),
-                winston.name: HostReading(status: winstonStatus, reachedAt: .now, isReachable: true),
+                juno.name: HostReading(status: junoStatus, reachedAt: .now, isReachable: true),
                 longHost.name: HostReading(status: longStatus, reachedAt: .now, isReachable: true),
                 macbook.name: HostReading(status: macbookStatus, reachedAt: .now - 7_200, isReachable: false),
             ]),
@@ -61,16 +61,16 @@ struct SnapshotTests {
         }
         return FleetHistory(
             events: [
-                event(600, "winston", "service-failed", "backup.service", "backup.service failed", nil),
+                event(600, "juno", "service-failed", "backup.service", "backup.service failed", nil),
                 event(1_200, "pi", "unreachable", nil, "Unreachable", nil),
-                event(90_000, "mainframe", "service-failed", "transmission.service", "transmission.service recovered", 2),
-                event(90_002, "mainframe", "service-failed", "transmission.service", "transmission.service failed", nil),
-                event(200_000, "mainframe", "rebooted", nil, "Rebooted", nil),
-                event(200_100, "mainframe", "watcher-unreachable", nil, "Watcher reachable again", 4_300),
-                event(290_000, "winston", "crash-loop", "immich-machine-learning-worker.service", "immich-machine-learning-worker.service is crash looping", nil),
+                event(90_000, "atlas", "service-failed", "freshrss.service", "freshrss.service recovered", 2),
+                event(90_002, "atlas", "service-failed", "freshrss.service", "freshrss.service failed", nil),
+                event(200_000, "atlas", "rebooted", nil, "Rebooted", nil),
+                event(200_100, "atlas", "watcher-unreachable", nil, "Watcher reachable again", 4_300),
+                event(290_000, "juno", "crash-loop", "immich-machine-learning-worker.service", "immich-machine-learning-worker.service is crash looping", nil),
                 event(300_000, "old-host", "disk", nil, "Disk 91% full", nil),
             ],
-            unreached: ["winston"]
+            unreached: ["juno"]
         )
     }
 
@@ -132,9 +132,9 @@ struct SnapshotTests {
     #endif
 }
 
-private let mainframe = Fleet.Host(name: "mainframe", address: "192.0.2.1:7443", spkiId: "snapshot-mainframe", group: "Home")
-private let winston = Fleet.Host(name: "winston", address: "192.0.2.2:7443", spkiId: "snapshot-winston", group: "Off-site")
-private let winstonFiltered = Fleet.Host(name: "winston", address: "192.0.2.2:7443", spkiId: "snapshot-winston-containers")
+private let atlas = Fleet.Host(name: "atlas", address: "192.0.2.1:7443", spkiId: "snapshot-atlas", group: "Home")
+private let juno = Fleet.Host(name: "juno", address: "192.0.2.2:7443", spkiId: "snapshot-juno", group: "Off-site")
+private let junoFiltered = Fleet.Host(name: "juno", address: "192.0.2.2:7443", spkiId: "snapshot-juno-containers")
 private let pi = Fleet.Host(name: "pi", address: "192.0.2.3:7443", spkiId: "snapshot-pi", group: "Home")
 private let macbook = Fleet.Host(name: "macbook", address: "192.0.2.5:7443", spkiId: "snapshot-macbook", group: "Laptops", quiet: true)
 
@@ -144,7 +144,7 @@ private let gigabyte: Int64 = 1_000_000_000
 private let gibibyte: Int64 = 1 << 30
 
 private let longStatus = HostStatus(
-    name: "living-room-media-server", os: "Fedora CoreOS 45.20261201.3.2", model: "NUC11PAHi5", version: "0.1.0", bootId: "b4",
+    name: "living-room-media-server", os: "Fedora IoT 45.20261201.0", model: "NUC11PAHi5", version: "0.1.0", bootId: "b4",
     bootTime: .now - 11_000_000, load1: 0.2, cpu: nil,
     memory: HostStatus.Usage(usedBytes: 29 * gibibyte, totalBytes: 32 * gibibyte),
     disk: HostStatus.Disk(path: "/var", usedBytes: 99 * gigabyte, totalBytes: 100 * gigabyte),
@@ -153,18 +153,18 @@ private let longStatus = HostStatus(
         + [service("photoprism-indexer", kind: .systemd, group: .services, state: .failed, since: 600)]
 )
 
-private let mainframeStatus = HostStatus(
-    name: "mainframe", os: "Fedora CoreOS 45.20261201.3.2", model: "ThinkCentre M720q", version: "0.1.0", bootId: "b1",
+private let atlasStatus = HostStatus(
+    name: "atlas", os: "Ubuntu 26.04 LTS", model: "ThinkCentre M720q", version: "0.1.0", bootId: "b1",
     bootTime: .now - 150_000, load1: 0.54, cpu: HostStatus.CPU(percent: 12, cores: 4),
     memory: HostStatus.Usage(usedBytes: 6 * gibibyte, totalBytes: 32 * gibibyte),
     disk: HostStatus.Disk(path: "/var", usedBytes: 120 * gigabyte, totalBytes: 500 * gigabyte),
     keysetVersion: 3,
     services: [
-        service("glance", image: "docker.io/glanceapp/glance:latest", since: 150_000),
+        service("caddy", image: "docker.io/library/caddy:latest", since: 150_000),
         service("immich-server", image: "ghcr.io/immich-app/immich-server:release", pod: "immich", since: 150_000, restarts: 1),
         service("immich-machine-learning", image: "ghcr.io/immich-app/immich-machine-learning:release", pod: "immich", since: 150_000),
         service("immich-postgres", image: "docker.io/tensorchord/pgvecto-rs:pg16", pod: "immich", since: 150_000),
-        service("jellyfin", image: "docker.io/jellyfin/jellyfin:latest", since: 7_200),
+        service("paperless", image: "docker.io/paperlessngx/paperless-ngx:latest", since: 7_200),
         service("backup", kind: .systemd, group: .services, since: 3_600),
         service("tailscaled", kind: .systemd, group: .system, since: 150_000),
         service("sshd", kind: .systemd, group: .system, since: 150_000),
@@ -172,8 +172,8 @@ private let mainframeStatus = HostStatus(
     ]
 )
 
-private let winstonStatus = HostStatus(
-    name: "winston", os: "Debian GNU/Linux 13 (trixie)", model: "ThinkCentre M720q", version: "0.1.0", bootId: "b2",
+private let junoStatus = HostStatus(
+    name: "juno", os: "openSUSE Leap 16.0", model: "NUC11PAHi5", version: "0.1.0", bootId: "b2",
     bootTime: .now - 864_000, load1: 2.31, cpu: nil,
     memory: HostStatus.Usage(usedBytes: 7 * gibibyte + 100 * (1 << 20), totalBytes: 8 * gibibyte),
     disk: HostStatus.Disk(path: "/", usedBytes: 230 * gigabyte, totalBytes: 250 * gigabyte),
@@ -181,7 +181,7 @@ private let winstonStatus = HostStatus(
     services: [
         service("nextcloud", image: "docker.io/library/nextcloud:30", since: 300, restarts: 7),
         service("backup", kind: .systemd, group: .services, state: .failed, since: 600, restarts: 3),
-        service("home-assistant", image: "ghcr.io/home-assistant/home-assistant:stable", since: 864_000),
+        service("gitea", image: "docker.io/gitea/gitea:latest", since: 864_000),
         service("sshd", kind: .systemd, group: .system, since: 864_000),
         service("smartd", kind: .systemd, group: .system, state: .failed, since: 2_000),
     ]

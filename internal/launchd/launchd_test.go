@@ -29,22 +29,22 @@ func TestPrintFixtures(t *testing.T) {
 			files:   []logFile{},
 		},
 		{
-			label:   "com.logi.optionsplus.updater",
+			label:   "com.example.updater",
 			want:    agent.Service{State: "running", Restarts: 0},
-			program: "/Library/Application Support/Logitech.localized/LogiOptionsPlus/logioptionsplus_agent.app/Contents/Frameworks/logioptionsplus_updater.app/Contents/MacOS/logioptionsplus_updater",
-			files:   []logFile{{path: "/tmp/logi.optionsplus.updater.log", priority: 3}},
+			program: "/Library/Application Support/Example.localized/Updater/updater",
+			files:   []logFile{{path: "/tmp/example.updater.log", priority: 3}},
 		},
 		{
-			label:   "org.wireshark.ChmodBPF",
+			label:   "com.example.oneshot",
 			want:    agent.Service{State: "stopped", Restarts: 0},
-			program: "/Library/Application Support/Wireshark/ChmodBPF/ChmodBPF",
+			program: "/Library/Application Support/Example/oneshot",
 			files:   []logFile{},
 		},
 		{
-			label:   "com.microsoft.OneDriveUpdaterDaemon",
+			label:   "com.sample.daemon",
 			want:    agent.Service{State: "stopped", Restarts: 1},
-			program: "/Applications/OneDrive.app/Contents/OneDriveUpdaterDaemon.xpc/Contents/MacOS/OneDriveUpdaterDaemon",
-			files:   []logFile{{path: "/Library/Logs/Microsoft/OneDrive/OneDriveUpdaterDaemon.log", priority: 6}},
+			program: "/Applications/Sample.app/Contents/Daemon.xpc/Contents/MacOS/Daemon",
+			files:   []logFile{{path: "/Library/Logs/Sample/Daemon.log", priority: 6}},
 		},
 		{
 			label:   "com.apple.wifiFirmwareLoader",
@@ -89,7 +89,7 @@ func TestAppleJobs(t *testing.T) {
 		"\t\t       0     -9 \tcom.apple.idled\n" +
 		"\t\t       0     -6 \tcom.apple.aborted\n" +
 		"\t\t       0   (pe) \tcom.apple.lskdd\n" +
-		"\t\t       0      0 \tcom.microsoft.office.licensingV3.helper\n" +
+		"\t\t       0      0 \tcom.sample.licensing.helper\n" +
 		"\t}\n\n\tendpoints = {\n\t\t0x0 M A com.apple.endpoint\n\t}\n}\n"
 
 	got := map[string]string{}
@@ -127,7 +127,7 @@ func TestLabels(t *testing.T) {
 	h := &Host{
 		dir:     filepath.Join("testdata", "LaunchDaemons"),
 		include: []string{"com.apple.mDNSResponder.reloaded"},
-		exclude: []string{"org.wireshark.ChmodBPF"},
+		exclude: []string{"com.example.oneshot"},
 	}
 
 	got, err := h.labels(t.Context())
@@ -135,7 +135,7 @@ func TestLabels(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []string{"com.apple.mDNSResponder.reloaded", "com.logi.optionsplus.updater", "com.microsoft.autoupdate.helper"}
+	want := []string{"com.apple.mDNSResponder.reloaded", "com.example.updater", "com.sample.helper"}
 	if !slices.Equal(got, want) {
 		t.Errorf("labels = %v, want %v", got, want)
 	}

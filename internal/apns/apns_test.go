@@ -109,11 +109,11 @@ func newEnv(t *testing.T) *env {
 }
 
 var failed = apns.Notification{
-	Title:      "mainframe",
-	Body:       "glance.service failed",
+	Title:      "atlas",
+	Body:       "caddy.service failed",
 	Level:      apns.TimeSensitive,
-	CollapseID: "mainframe/glance.service/service-failed",
-	Data:       map[string]string{"host": "mainframe", "service": "glance.service", "alert": "service-failed", "state": "firing", "link": "fleet://host/mainframe/service/glance.service"},
+	CollapseID: "atlas/caddy.service/service-failed",
+	Data:       map[string]string{"host": "atlas", "service": "caddy.service", "alert": "service-failed", "state": "firing", "link": "fleet://host/atlas/service/caddy.service"},
 }
 
 func TestSendHeadersAndPayload(t *testing.T) {
@@ -135,7 +135,7 @@ func TestSendHeadersAndPayload(t *testing.T) {
 		"apns-topic":       "dev.gustaf.fleet",
 		"apns-push-type":   "alert",
 		"apns-priority":    "10",
-		"apns-collapse-id": "mainframe/glance.service/service-failed",
+		"apns-collapse-id": "atlas/caddy.service/service-failed",
 	}
 	for name, value := range want {
 		if got.header.Get(name) != value {
@@ -144,12 +144,12 @@ func TestSendHeadersAndPayload(t *testing.T) {
 	}
 
 	body, _ := json.Marshal(got.body)
-	wantBody := `{"alert":"service-failed","aps":{"alert":{"body":"glance.service failed","title":"mainframe"},"interruption-level":"time-sensitive","sound":"default"},"host":"mainframe","link":"fleet://host/mainframe/service/glance.service","service":"glance.service","state":"firing"}`
+	wantBody := `{"alert":"service-failed","aps":{"alert":{"body":"caddy.service failed","title":"atlas"},"interruption-level":"time-sensitive","sound":"default"},"host":"atlas","link":"fleet://host/atlas/service/caddy.service","service":"caddy.service","state":"firing"}`
 	if string(body) != wantBody {
 		t.Fatalf("payload\n%s\nwant\n%s", body, wantBody)
 	}
 
-	if err := e.client.Send(context.Background(), apns.Production, "abcd02", apns.Notification{Title: "mainframe", Body: "Rebooted", Level: apns.Passive, CollapseID: strings.Repeat("x", 65)}); err != nil {
+	if err := e.client.Send(context.Background(), apns.Production, "abcd02", apns.Notification{Title: "atlas", Body: "Rebooted", Level: apns.Passive, CollapseID: strings.Repeat("x", 65)}); err != nil {
 		t.Fatal(err)
 	}
 	got = e.fake.last()

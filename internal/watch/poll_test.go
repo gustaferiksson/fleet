@@ -72,7 +72,7 @@ func (a *fakeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status := fmt.Sprintf(`{"name":"winston","bootId":"b1","keysetVersion":%d,"disk":{"usedBytes":1,"totalBytes":10},"services":[{"id":"backup.service","kind":"systemd","group":"services","state":%q,"restarts":0}]}`, keyset.Version, a.state)
+	status := fmt.Sprintf(`{"name":"juno","bootId":"b1","keysetVersion":%d,"disk":{"usedBytes":1,"totalBytes":10},"services":[{"id":"backup.service","kind":"systemd","group":"services","state":%q,"restarts":0}]}`, keyset.Version, a.state)
 	if r.URL.Path != "/events" {
 		fmt.Fprint(w, status)
 		return
@@ -132,7 +132,7 @@ type pollEnv struct {
 
 func newPollEnv(t *testing.T, primary *watch.Peer) *pollEnv {
 	e := &pollEnv{env: newEnv(t), push: &fakePusher{}}
-	server, err := watch.NewServer(watch.Options{Name: "mainframe", Listen: "100.64.0.1:7444", StateDir: e.state, Primary: primary, Now: func() time.Time { return e.now }}, watchSPKI, e.push)
+	server, err := watch.NewServer(watch.Options{Name: "atlas", Listen: "100.64.0.1:7444", StateDir: e.state, Primary: primary, Now: func() time.Time { return e.now }}, watchSPKI, e.push)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestPollPinsSignsPushesKeysetAndAlerts(t *testing.T) {
 		t.Fatalf("watcher keyset: %d %s", rec.Code, rec.Body)
 	}
 	e.setHosts(
-		watch.Peer{Name: "winston", Addr: addr, SPKI: agent.spki},
+		watch.Peer{Name: "juno", Addr: addr, SPKI: agent.spki},
 		watch.Peer{Name: "imposter", Addr: addr, SPKI: strings.Repeat("A", 43)},
 	)
 
@@ -178,7 +178,7 @@ func TestPollPinsSignsPushesKeysetAndAlerts(t *testing.T) {
 	if agent.keyset.Version != 2 {
 		t.Fatalf("agent key set v%d, want v2 pushed", agent.keyset.Version)
 	}
-	want := []sent{{"dead", "winston: backup.service failed"}, {"beef", "winston: backup.service failed"}}
+	want := []sent{{"dead", "juno: backup.service failed"}, {"beef", "juno: backup.service failed"}}
 	if got := e.push.take(); !slices.Equal(got, want) {
 		t.Fatalf("first poll pushed %v", got)
 	}
@@ -192,16 +192,16 @@ func TestPollPinsSignsPushesKeysetAndAlerts(t *testing.T) {
 	}
 
 	rec := e.do(&e.read, "GET", "/hosts", "")
-	if !strings.Contains(rec.Body.String(), `"name":"winston"`) || !strings.Contains(rec.Body.String(), `"state":"unreachable"`) {
+	if !strings.Contains(rec.Body.String(), `"name":"juno"`) || !strings.Contains(rec.Body.String(), `"state":"unreachable"`) {
 		t.Fatalf("hosts: %s", rec.Body)
 	}
 }
 
 func TestSecondaryTakesOverAfterThreeMinutes(t *testing.T) {
-	primary := &watch.Peer{Name: "mainframe", Addr: "127.0.0.1:1", SPKI: strings.Repeat("A", 43)}
+	primary := &watch.Peer{Name: "atlas", Addr: "127.0.0.1:1", SPKI: strings.Repeat("A", 43)}
 	e := newPollEnv(t, primary)
 	agent, addr := newFakeAgent(t, e.signedSet(1, e.read.Key, e.action.Key, e.statusKey), func() time.Time { return e.now })
-	e.setHosts(watch.Peer{Name: "winston", Addr: addr, SPKI: agent.spki})
+	e.setHosts(watch.Peer{Name: "juno", Addr: addr, SPKI: agent.spki})
 
 	var pushed [][]sent
 	for range 4 {
@@ -214,8 +214,8 @@ func TestSecondaryTakesOverAfterThreeMinutes(t *testing.T) {
 	want := [][]sent{
 		nil,
 		nil,
-		{{"dead", "mainframe: Watcher unreachable"}, {"beef", "mainframe: Watcher unreachable"}},
-		{{"beef", "winston: backup.service failed"}},
+		{{"dead", "atlas: Watcher unreachable"}, {"beef", "atlas: Watcher unreachable"}},
+		{{"beef", "juno: backup.service failed"}},
 	}
 	for i := range want {
 		if !slices.Equal(pushed[i], want[i]) {
@@ -234,23 +234,23 @@ func TestHostsGolden(t *testing.T) {
 	e := newPollEnv(t, nil)
 	e.now = e.now.UTC()
 	agent, addr := newFakeAgent(t, e.signedSet(1, e.read.Key, e.action.Key, e.statusKey), func() time.Time { return e.now })
-	winston := watch.Peer{Name: "winston", Addr: addr, SPKI: agent.spki}
+	juno := watch.Peer{Name: "juno", Addr: addr, SPKI: agent.spki}
 	pi := watch.Peer{Name: "pi", Addr: "127.0.0.1:1", SPKI: keys.ID([]byte("pi")), Group: "Home", Device: "pi-zero-2-w"}
 	macbook := watch.Peer{Name: "macbook", Addr: "127.0.0.1:1", SPKI: keys.ID([]byte("macbook")), Quiet: true}
 
-	e.setHosts(winston, pi, macbook)
+	e.setHosts(juno, pi, macbook)
 	for range 3 {
 		e.server.Poll(context.Background())
 		e.now = e.now.Add(time.Minute)
 	}
 
-	want := []sent{{"dead", "winston: backup.service failed"}, {"beef", "winston: backup.service failed"}, {"beef", "pi: Unreachable"}}
+	want := []sent{{"dead", "juno: backup.service failed"}, {"beef", "juno: backup.service failed"}, {"beef", "pi: Unreachable"}}
 	if got := e.push.take(); !slices.Equal(got, want) {
 		t.Fatalf("pushed %v, want nothing about the quiet macbook", got)
 	}
 
-	winston.Addr, winston.SPKI, pi.Addr, macbook.Addr = "100.64.0.2:7443", keys.ID([]byte("winston")), "100.64.0.3:7443", "100.64.0.4:7443"
-	e.setHosts(winston, pi, macbook)
+	juno.Addr, juno.SPKI, pi.Addr, macbook.Addr = "100.64.0.2:7443", keys.ID([]byte("juno")), "100.64.0.3:7443", "100.64.0.4:7443"
+	e.setHosts(juno, pi, macbook)
 
 	e.checkGolden("/hosts", "hosts.json")
 }
@@ -259,7 +259,7 @@ func TestHistoryKeepsPushedEventsAcrossARestart(t *testing.T) {
 	e := newPollEnv(t, nil)
 	e.now = e.now.UTC()
 	agent, addr := newFakeAgent(t, e.signedSet(1, e.read.Key, e.action.Key, e.statusKey), func() time.Time { return e.now })
-	e.setHosts(watch.Peer{Name: "winston", Addr: addr, SPKI: agent.spki}, watch.Peer{Name: "pi", Addr: "127.0.0.1:1", SPKI: keys.ID([]byte("pi"))})
+	e.setHosts(watch.Peer{Name: "juno", Addr: addr, SPKI: agent.spki}, watch.Peer{Name: "pi", Addr: "127.0.0.1:1", SPKI: keys.ID([]byte("pi"))})
 
 	e.server.Poll(context.Background())
 	agent.state = "running"
@@ -326,17 +326,17 @@ func TestStreamAlertsAndDrop(t *testing.T) {
 	e := newPollEnv(t, nil)
 	agent, addr := newFakeAgent(t, e.signedSet(1, e.read.Key, e.action.Key, e.statusKey), func() time.Time { return e.now })
 	agent.state = "running"
-	e.setHosts(watch.Peer{Name: "winston", Addr: addr, SPKI: agent.spki})
+	e.setHosts(watch.Peer{Name: "juno", Addr: addr, SPKI: agent.spki})
 	e.monitor(time.Minute, 50*time.Millisecond)
 
 	agent.events <- `{"event":"heartbeat","time":"2027-01-15T08:00:00Z"}`
 	agent.events <- `{"event":"service","time":"2027-01-15T08:00:00Z","service":{"id":"backup.service","kind":"systemd","group":"services","state":"failed","restarts":0}}`
-	e.awaitPush("winston: backup.service failed")
+	e.awaitPush("juno: backup.service failed")
 
 	dropped := time.Now()
 	agent.server.CloseClientConnections()
 	agent.server.Close()
-	e.awaitPush("winston: Unreachable")
+	e.awaitPush("juno: Unreachable")
 	if elapsed := time.Since(dropped); elapsed < 150*time.Millisecond {
 		t.Fatalf("unreachable %s after the drop, before three reconnects", elapsed)
 	}
@@ -346,10 +346,10 @@ func TestStreamSilenceIsUnreachable(t *testing.T) {
 	e := newPollEnv(t, nil)
 	agent, addr := newFakeAgent(t, e.signedSet(1, e.read.Key, e.action.Key, e.statusKey), func() time.Time { return e.now })
 	agent.state = "running"
-	e.setHosts(watch.Peer{Name: "winston", Addr: addr, SPKI: agent.spki})
+	e.setHosts(watch.Peer{Name: "juno", Addr: addr, SPKI: agent.spki})
 	e.monitor(100*time.Millisecond, time.Minute)
 
-	e.awaitPush("winston: Unreachable")
+	e.awaitPush("juno: Unreachable")
 	rec := e.do(&e.read, "GET", "/hosts", "")
 	if !strings.Contains(rec.Body.String(), `"state":"unreachable"`) {
 		t.Fatalf("hosts: %s", rec.Body)
@@ -371,10 +371,10 @@ func TestRevokedDeviceGetsNoPushes(t *testing.T) {
 	}
 
 	agent, addr := newFakeAgent(t, e.signedSet(3, e.read.Key, e.action.Key, e.statusKey), func() time.Time { return e.now })
-	e.setHosts(watch.Peer{Name: "winston", Addr: addr, SPKI: agent.spki})
+	e.setHosts(watch.Peer{Name: "juno", Addr: addr, SPKI: agent.spki})
 	e.server.Poll(context.Background())
 
-	want := []sent{{"dead", "winston: backup.service failed"}, {"beef", "winston: backup.service failed"}}
+	want := []sent{{"dead", "juno: backup.service failed"}, {"beef", "juno: backup.service failed"}}
 	if got := e.push.take(); !slices.Equal(got, want) {
 		t.Fatalf("pushed %v, want none to the revoked iPad", got)
 	}

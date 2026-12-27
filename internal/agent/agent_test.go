@@ -36,8 +36,8 @@ type fakeHost struct {
 
 func (h *fakeHost) Info(context.Context) (agent.HostInfo, error) {
 	return agent.HostInfo{
-		OS:       "Fedora CoreOS 43",
-		Model:    "ThinkCentre M720q",
+		OS:       "Ubuntu 26.04 LTS",
+		Model:    "NUC11PAHi5",
 		BootID:   "5f1e2c7a-8d0b-4c3e-9a61-2b7f04d9e3a1",
 		BootTime: time.Date(2026, 12, 20, 3, 12, 0, 0, time.UTC),
 		Load1:    0.4,
@@ -49,7 +49,7 @@ func (h *fakeHost) Info(context.Context) (agent.HostInfo, error) {
 
 func (h *fakeHost) Services(context.Context) ([]agent.Service, error) {
 	return append([]agent.Service{
-		{ID: "glance.service", Kind: "quadlet", Group: "containers", Pod: "media", State: "running", Since: time.Date(2026, 12, 20, 3, 13, 0, 0, time.UTC), Image: "docker.io/glanceapp/glance:latest"},
+		{ID: "caddy.service", Kind: "quadlet", Group: "containers", Pod: "media", State: "running", Since: time.Date(2026, 12, 20, 3, 13, 0, 0, time.UTC), Image: "docker.io/library/caddy:latest"},
 		{ID: "backup.service", Kind: "systemd", Group: "services", State: "failed", Since: time.Date(2026, 12, 20, 4, 0, 0, 0, time.UTC), Restarts: 3},
 		{ID: "idle.service", Kind: "systemd", Group: "services", State: "stopped"},
 		{ID: "systemd-resolved.service", Kind: "systemd", Group: "system", State: "running", Since: time.Date(2026, 12, 20, 3, 12, 4, 0, time.UTC)},
@@ -132,7 +132,7 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) restart() {
 	server, err := agent.NewServer(agent.Options{
-		Name:           "mainframe",
+		Name:           "atlas",
 		Listen:         "100.64.0.1:7443",
 		Version:        "0.1.0",
 		StateDir:       e.state,
@@ -255,7 +255,7 @@ func TestStatusAccess(t *testing.T) {
 func TestLogsTail(t *testing.T) {
 	e := newEnv(t).enrolled()
 
-	rec := e.do(e.read, "GET", "/logs?service=glance.service", "")
+	rec := e.do(e.read, "GET", "/logs?service=caddy.service", "")
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/x-ndjson" {
 		t.Fatalf("%d %s %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
 	}
@@ -269,7 +269,7 @@ func TestLogsTail(t *testing.T) {
 		t.Fatalf("default lines %d", e.host.requestedLines)
 	}
 
-	e.do(e.read, "GET", "/logs?service=glance.service&lines=5000", "")
+	e.do(e.read, "GET", "/logs?service=caddy.service&lines=5000", "")
 	if e.host.requestedLines != 2000 {
 		t.Fatalf("lines not capped: %d", e.host.requestedLines)
 	}
@@ -285,8 +285,8 @@ func TestLogsRejects(t *testing.T) {
 		code int
 	}{
 		{"unknown service", e.read, "/logs?service=sshd.service", http.StatusNotFound},
-		{"bad lines", e.read, "/logs?service=glance.service&lines=-1", http.StatusBadRequest},
-		{"watcher key", e.watcher, "/logs?service=glance.service", http.StatusForbidden},
+		{"bad lines", e.read, "/logs?service=caddy.service&lines=-1", http.StatusBadRequest},
+		{"watcher key", e.watcher, "/logs?service=caddy.service", http.StatusForbidden},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -303,7 +303,7 @@ func TestLogsFollowLimit(t *testing.T) {
 	defer ts.Close()
 
 	follow := func() *http.Response {
-		r, _ := http.NewRequest("GET", ts.URL+"/logs?service=glance.service&follow=true", nil)
+		r, _ := http.NewRequest("GET", ts.URL+"/logs?service=caddy.service&follow=true", nil)
 		e.read.SignRequest(r, spkiID, e.now)
 		resp, err := http.DefaultClient.Do(r)
 		if err != nil {
@@ -375,7 +375,7 @@ func TestEnrollmentSucceedsOnce(t *testing.T) {
 	set := e.action.SignSet(1, e.read, e.action)
 
 	rec := e.enroll(token, set)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"mainframe"`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"atlas"`) {
 		t.Fatalf("enroll: %d %s", rec.Code, rec.Body)
 	}
 	if rec := e.do(e.read, "GET", "/status", ""); rec.Code != http.StatusOK {
@@ -448,10 +448,10 @@ func TestReenrollmentReplacesKeyset(t *testing.T) {
 func TestRestart(t *testing.T) {
 	e := newEnv(t).enrolled()
 
-	if rec := e.do(e.action, "POST", "/restart", `{"service":"glance.service"}`); rec.Code != http.StatusNoContent {
+	if rec := e.do(e.action, "POST", "/restart", `{"service":"caddy.service"}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	if !slices.Equal(e.host.restarted, []string{"glance.service"}) {
+	if !slices.Equal(e.host.restarted, []string{"caddy.service"}) {
 		t.Fatalf("restarted %v", e.host.restarted)
 	}
 }
@@ -474,9 +474,9 @@ func TestRestartRejects(t *testing.T) {
 		body string
 		code int
 	}{
-		{"read key", e.read, `{"service":"glance.service"}`, http.StatusForbidden},
-		{"watcher key", e.watcher, `{"service":"glance.service"}`, http.StatusForbidden},
-		{"outsider", fleettest.NewSigner(keys.Action, "outsider"), `{"service":"glance.service"}`, http.StatusUnauthorized},
+		{"read key", e.read, `{"service":"caddy.service"}`, http.StatusForbidden},
+		{"watcher key", e.watcher, `{"service":"caddy.service"}`, http.StatusForbidden},
+		{"outsider", fleettest.NewSigner(keys.Action, "outsider"), `{"service":"caddy.service"}`, http.StatusUnauthorized},
 		{"undiscovered service", e.action, `{"service":"nginx.service"}`, http.StatusNotFound},
 		{"protected service", e.action, `{"service":"tailscaled.service"}`, http.StatusForbidden},
 		{"fleet service", e.action, `{"service":"fleet-watch.service"}`, http.StatusForbidden},
@@ -678,7 +678,7 @@ func TestRevokedKeyLosesOpenStreams(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	t.Cleanup(cancel)
-	r, _ := http.NewRequestWithContext(ctx, "GET", ts.URL+"/logs?service=glance.service&follow=true", nil)
+	r, _ := http.NewRequestWithContext(ctx, "GET", ts.URL+"/logs?service=caddy.service&follow=true", nil)
 	e.read.SignRequest(r, spkiID, e.now)
 	resp, err := http.DefaultClient.Do(r)
 	if err != nil {

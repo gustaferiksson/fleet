@@ -1,17 +1,17 @@
-system/org.wireshark.ChmodBPF = {
+system/com.example.oneshot = {
 	active count = 0
-	path = /Library/LaunchDaemons/org.wireshark.ChmodBPF.plist
+	path = /Library/LaunchDaemons/com.example.oneshot.plist
 	type = LaunchDaemon
 	state = not running
 
-	program = /Library/Application Support/Wireshark/ChmodBPF/ChmodBPF
+	program = /Library/Application Support/Example/oneshot
 	default environment = {
 		PATH => /usr/bin:/bin:/usr/sbin:/sbin
 	}
 
 	environment = {
 		OSLogRateLimit => 64
-		XPC_SERVICE_NAME => org.wireshark.ChmodBPF
+		XPC_SERVICE_NAME => com.example.oneshot
 	}
 
 	domain = system
@@ -25,7 +25,7 @@ system/org.wireshark.ChmodBPF = {
 		type = resource
 		state = active
 		active count = 1
-		name = org.wireshark.ChmodBPF
+		name = com.example.oneshot
 	}
 
 	jetsam coalition = {
@@ -33,7 +33,7 @@ system/org.wireshark.ChmodBPF = {
 		type = jetsam
 		state = active
 		active count = 1
-		name = org.wireshark.ChmodBPF
+		name = com.example.oneshot
 	}
 
 	spawn type = daemon (3)

@@ -50,7 +50,7 @@ func newEnv(t *testing.T) *env {
 }
 
 func (e *env) restart() {
-	server, err := watch.NewServer(watch.Options{Name: "mainframe", Listen: "100.64.0.1:7444", StateDir: e.state, Now: func() time.Time { return e.now }}, watchSPKI, nil)
+	server, err := watch.NewServer(watch.Options{Name: "atlas", Listen: "100.64.0.1:7444", StateDir: e.state, Now: func() time.Time { return e.now }}, watchSPKI, nil)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func (e *env) enrolled() *env {
 		Key  keys.Key
 	}
 	json.Unmarshal(rec.Body.Bytes(), &enrolled)
-	if enrolled.Name != "mainframe" || enrolled.Key.Role != keys.Status {
+	if enrolled.Name != "atlas" || enrolled.Key.Role != keys.Status {
 		e.t.Fatalf("enroll answer %s", rec.Body)
 	}
 	if _, err := enrolled.Key.PublicKey(); err != nil {
@@ -110,7 +110,7 @@ func (e *env) keyset(version int, members ...keys.Key) string {
 func TestAPIAuthorization(t *testing.T) {
 	e := newEnv(t).enrolled()
 	outsider := fleettest.NewSigner(keys.Action, "outsider")
-	hosts := `[{"name":"winston","addr":"100.64.0.2:7443","spki":"` + strings.Repeat("A", 43) + `"}]`
+	hosts := `[{"name":"juno","addr":"100.64.0.2:7443","spki":"` + strings.Repeat("A", 43) + `"}]`
 	device := `{"token":"` + strings.Repeat("ab", 32) + `","environment":"sandbox"}`
 
 	tests := []struct {
@@ -172,7 +172,7 @@ func TestKeysetAndHostsPersist(t *testing.T) {
 		t.Fatalf("same version again: %d", rec.Code)
 	}
 
-	hosts := `[{"name":"winston","addr":"100.64.0.2:7443","spki":"` + strings.Repeat("A", 43) + `"}]`
+	hosts := `[{"name":"juno","addr":"100.64.0.2:7443","spki":"` + strings.Repeat("A", 43) + `"}]`
 	if rec := e.do(&e.action, "PUT", "/hosts", hosts); rec.Code != http.StatusNoContent {
 		t.Fatalf("hosts: %d %s", rec.Code, rec.Body)
 	}
@@ -183,7 +183,7 @@ func TestKeysetAndHostsPersist(t *testing.T) {
 	}
 
 	rec := e.do(&ipad, "GET", "/hosts", "")
-	want := `[{"name":"winston","addr":"100.64.0.2:7443","spki":"` + strings.Repeat("A", 43) + `","quiet":false,"state":"unknown","alerts":[]}]`
+	want := `[{"name":"juno","addr":"100.64.0.2:7443","spki":"` + strings.Repeat("A", 43) + `","quiet":false,"state":"unknown","alerts":[]}]`
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatalf("hosts after restart: %d %s", rec.Code, rec.Body)
 	}
@@ -198,7 +198,7 @@ func TestWatcherRefusesAnExposedAPNsKey(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	err := watch.Run(ctx, watch.Options{Name: "mainframe", StateDir: t.TempDir(), APNsKeyPath: path, APNsKeyID: "ABC123DEFG"})
+	err := watch.Run(ctx, watch.Options{Name: "atlas", StateDir: t.TempDir(), APNsKeyPath: path, APNsKeyID: "ABC123DEFG"})
 	if err == nil || !strings.Contains(err.Error(), "readable by group or others") {
 		t.Fatalf("started with a world-readable APNs key: %v", err)
 	}

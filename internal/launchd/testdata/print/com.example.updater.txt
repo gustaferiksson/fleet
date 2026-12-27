@@ -1,15 +1,15 @@
-system/com.logi.optionsplus.updater = {
+system/com.example.updater = {
 	active count = 1
-	path = /Library/LaunchDaemons/com.logi.optionsplus.updater.plist
+	path = /Library/LaunchDaemons/com.example.updater.plist
 	type = LaunchDaemon
 	state = running
 
-	program = /Library/Application Support/Logitech.localized/LogiOptionsPlus/logioptionsplus_agent.app/Contents/Frameworks/logioptionsplus_updater.app/Contents/MacOS/logioptionsplus_updater
+	program = /Library/Application Support/Example.localized/Updater/updater
 	arguments = {
-		/Library/Application Support/Logitech.localized/LogiOptionsPlus/logioptionsplus_agent.app/Contents/Frameworks/logioptionsplus_updater.app/Contents/MacOS/logioptionsplus_updater
+		/Library/Application Support/Example.localized/Updater/updater
 	}
 
-	stderr path = /tmp/logi.optionsplus.updater.log
+	stderr path = /tmp/example.updater.log
 	default environment = {
 		PATH => /usr/bin:/bin:/usr/sbin:/sbin
 	}
@@ -17,7 +17,7 @@ system/com.logi.optionsplus.updater = {
 	environment = {
 		OSLogRateLimit => 64
 		SYSTEM_VERSION_COMPAT => 0
-		XPC_SERVICE_NAME => com.logi.optionsplus.updater
+		XPC_SERVICE_NAME => com.example.updater
 	}
 
 	domain = system
@@ -42,7 +42,7 @@ system/com.logi.optionsplus.updater = {
 		type = resource
 		state = active
 		active count = 1
-		name = com.logi.optionsplus.updater
+		name = com.example.updater
 	}
 
 	jetsam coalition = {
@@ -50,7 +50,7 @@ system/com.logi.optionsplus.updater = {
 		type = jetsam
 		state = active
 		active count = 1
-		name = com.logi.optionsplus.updater
+		name = com.example.updater
 	}
 
 	spawn type = daemon (3)

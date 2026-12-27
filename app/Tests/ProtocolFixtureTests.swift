@@ -24,7 +24,7 @@ struct ProtocolFixtureTests {
         let status = try JSONDecoder.fleet.decode(HostStatus.self, from: Data(sampleStatus.utf8))
         let groups = Dictionary(uniqueKeysWithValues: status.services.map { ($0.id, $0.resolvedGroup) })
 
-        #expect(groups == ["glance.service": .containers, "immich-server.service": .containers, "backup.service": .services, "sshd.service": .system])
+        #expect(groups == ["caddy.service": .containers, "immich-server.service": .containers, "backup.service": .services, "sshd.service": .system])
         #expect(status.services.first { $0.id == "immich-server.service" }?.pod == "immich")
     }
 
@@ -32,14 +32,14 @@ struct ProtocolFixtureTests {
         let defaults = try #require(UserDefaults(suiteName: "cached-readings"))
         let status = try JSONDecoder.fleet.decode(HostStatus.self, from: Data(sampleStatus.utf8))
         let checkedAt = Date(timeIntervalSince1970: 1_800_000_000)
-        defaults.set(try JSONEncoder().encode([mainframe]), forKey: "hosts")
-        defaults.set(try JSONEncoder().encode(["mainframe": HostReading(status: status, reachedAt: checkedAt, isReachable: true)]), forKey: "readings")
+        defaults.set(try JSONEncoder().encode([atlas]), forKey: "hosts")
+        defaults.set(try JSONEncoder().encode(["atlas": HostReading(status: status, reachedAt: checkedAt, isReachable: true)]), forKey: "readings")
         defaults.set(checkedAt, forKey: "refreshedAt")
 
         let store = HostStore(defaults: defaults)
 
-        #expect(store.readings["mainframe"]?.status?.services.count == 4)
-        #expect(store.health(of: mainframe) == .failing(1))
+        #expect(store.readings["atlas"]?.status?.services.count == 4)
+        #expect(store.health(of: atlas) == .failing(1))
         #expect(store.refreshedAt == checkedAt)
     }
 
@@ -133,7 +133,7 @@ struct ProtocolFixtureTests {
         #expect(EnrollLink("fleet://enroll?addr=100.64.0.1:7443&spki=abc&token=t&kind=host")?.host != nil)
         #expect(EnrollLink("fleet://enroll?addr=100.64.0.1:7443&spki=abc") == nil)
         #expect(EnrollLink("https://enroll?addr=100.64.0.1:7443&spki=abc&token=t") == nil)
-        #expect(EnrollLink("fleet://host/mainframe") == nil)
+        #expect(EnrollLink("fleet://host/atlas") == nil)
         #expect(EnrollLink("fleet://enroll?addr=100.64.0.1:7444&spki=abc&token=t&kind=other") == nil)
     }
 
@@ -161,7 +161,7 @@ struct ProtocolFixtureTests {
         let link = JoinLink(
             signers: ["a1", "a2"],
             watchers: [.init(address: "100.64.0.1:7444", spkiId: "s1"), .init(address: "100.64.0.9:7444", spkiId: "s2")],
-            hosts: [Host(name: "mainframe", address: "100.64.0.1:7443", spkiId: "h1"), Host(name: "pi & co", address: "100.64.0.3:7443", spkiId: "h2")]
+            hosts: [Host(name: "atlas", address: "100.64.0.1:7443", spkiId: "h1"), Host(name: "pi & co", address: "100.64.0.3:7443", spkiId: "h2")]
         )
 
         #expect(JoinLink(link.url) == link)
@@ -186,12 +186,12 @@ struct ProtocolFixtureTests {
     }
 
     @Test func notificationLinkOpensServiceOrHost() {
-        let service = NotificationLink("fleet://host/mainframe/service/glance%40web.service")
+        let service = NotificationLink("fleet://host/atlas/service/caddy%40web.service")
 
-        #expect(service?.host == "mainframe")
-        #expect(service?.service == "glance@web.service")
-        #expect(NotificationLink("fleet://host/winston")?.service == nil)
-        #expect(NotificationLink("fleet://host/winston/logs/x") == nil)
+        #expect(service?.host == "atlas")
+        #expect(service?.service == "caddy@web.service")
+        #expect(NotificationLink("fleet://host/juno")?.service == nil)
+        #expect(NotificationLink("fleet://host/juno/logs/x") == nil)
     }
 
     @Test func keySetIsTrustedOnlyWhenSignedByAKnownActionKey() throws {
@@ -215,8 +215,8 @@ struct ProtocolFixtureTests {
         let key = P256.Signing.PrivateKey()
         let target = spkiId(of: P256.Signing.PrivateKey().publicKey.derRepresentation)
         let requests = try [
-            ("GET", "/logs?service=glance.service&lines=200&follow=true", ""),
-            ("POST", "/restart", #"{"service":"glance.service"}"#),
+            ("GET", "/logs?service=caddy.service&lines=200&follow=true", ""),
+            ("POST", "/restart", #"{"service":"caddy.service"}"#),
         ].map { method, path, body in
             let headers = try RequestSigning.headers(method: method, path: path, body: Data(body.utf8), target: target, key: key)
             let signed = RequestSigning.signedString(
@@ -256,11 +256,11 @@ private struct SignedRequestFixture: Codable {
     let requests: [Request]
 }
 
-private let mainframe = Host(name: "mainframe", address: "100.64.0.1:7443", spkiId: "cached-mainframe")
+private let atlas = Host(name: "atlas", address: "100.64.0.1:7443", spkiId: "cached-atlas")
 
 private let sampleHosts = """
 [
-  {"name": "winston", "addr": "100.64.0.2:7443", "spki": "6mbwa9jTe79_dPzwZM0jr0qhBOrbCqE2hEhLiKfhwgI",
+  {"name": "juno", "addr": "100.64.0.2:7443", "spki": "pQEo1Z9IKoYXE5Trei0YJN98XSeIxLLLxWAOrXV9X9k",
    "state": "degraded", "lastSeen": "2027-01-15T08:02:00Z",
    "alerts": [{"kind": "service-failed", "service": "backup.service", "since": "2027-01-15T08:00:00Z"}]}
 ]
@@ -268,14 +268,14 @@ private let sampleHosts = """
 
 private let sampleStatus = """
 {
-  "name": "mainframe", "os": "Fedora CoreOS 43", "version": "0.1.0",
+  "name": "atlas", "os": "Ubuntu 26.04 LTS", "version": "0.1.0",
   "bootId": "b1", "bootTime": "2026-12-20T03:12:00Z", "load1": 0.4,
   "memory": {"usedBytes": 1, "totalBytes": 2},
   "disk": {"path": "/var", "usedBytes": 1, "totalBytes": 2},
   "keysetVersion": 3,
   "services": [
-    {"id": "glance.service", "kind": "quadlet", "state": "running",
-     "since": "2026-12-20T03:13:00Z", "restarts": 0, "image": "docker.io/glanceapp/glance:latest"},
+    {"id": "caddy.service", "kind": "quadlet", "state": "running",
+     "since": "2026-12-20T03:13:00Z", "restarts": 0, "image": "docker.io/library/caddy:latest"},
     {"id": "immich-server.service", "kind": "quadlet", "state": "running", "restarts": 1,
      "image": "ghcr.io/immich-app/immich-server:release", "group": "containers", "pod": "immich"},
     {"id": "backup.service", "kind": "systemd", "state": "failed", "restarts": 3},

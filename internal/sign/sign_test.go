@@ -224,8 +224,8 @@ func writeFixtures(t *testing.T, dir string) {
 
 	f := requestFixture{KeyID: action.Key.ID, PublicKey: action.Key.SPKI}
 	for _, req := range []struct{ method, path, body string }{
-		{"GET", "/logs?service=glance.service&lines=200&follow=true", ""},
-		{"POST", "/restart", `{"service":"glance.service"}`},
+		{"GET", "/logs?service=caddy.service&lines=200&follow=true", ""},
+		{"POST", "/restart", `{"service":"caddy.service"}`},
 	} {
 		r := httptest.NewRequest(req.method, req.path, strings.NewReader(req.body))
 		action.SignRequest(r, target, at)

@@ -2,16 +2,9 @@
 
 Native monitoring and control for a handful of personal servers, iPhone first: see what runs where and how, get a push when something breaks, read logs, restart services and reboot hosts.
 
-## Machines
+## Hosts
 
-| Host | OS | Services | Overlay |
-|---|---|---|---|
-| a home server | Fedora CoreOS, Zincati auto-updates and reboots | rootful podman quadlets in `/etc/containers/systemd` | Tailscale |
-| an off-site server | Debian 13 | rootful podman quadlets | Tailscale |
-| a Raspberry Pi (Zero 2 W, arm64) | Raspberry Pi OS 64-bit | a Bun service under systemd | Tailscale |
-| a Mac mini | macOS | launchd daemons | Tailscale |
-
-Clients: iPhone (main), iPad, MacBook Pro (Touch ID), all on the overlay.
+Linux with systemd (amd64 or arm64), with its containers as rootful podman quadlets in `/etc/containers/systemd`, or macOS on Apple silicon with launchd daemons. Every host is on an overlay network (Tailscale, NetBird or ZeroTier), and so are the clients: iPhone (main), iPad and Mac.
 
 ## Goals and non-goals
 
@@ -21,7 +14,7 @@ Non-goals: metrics history and graphs, deploying or editing services (quadlets s
 
 ## Threat model
 
-The overlay only provides a private network. Anyone on the overlay, a compromised VPN account or coordination server, or a compromised watcher host must not be able to restart, reboot or read logs. Only the user's enrolled devices can, and restart/reboot additionally need biometrics. Root on a host is trusted: it is the recovery path. Tailnet Lock is on, so the coordination server cannot add nodes, but fleet does not depend on it.
+The overlay only provides a private network. Anyone on the overlay, a compromised VPN account or coordination server, or a compromised watcher host must not be able to restart, reboot or read logs. Only the user's enrolled devices can, and restart/reboot additionally need biometrics. Root on a host is trusted: it is the recovery path. fleet does not depend on Tailnet Lock or similar protections.
 
 ## Components
 
@@ -99,15 +92,15 @@ Protected services are checked by the agent, so every adapter gets the same rule
 
 ```json
 {
-  "name": "server", "os": "Fedora CoreOS 43", "model": "ThinkCentre M720q", "version": "0.1.0",
+  "name": "server", "os": "Ubuntu 26.04 LTS", "model": "NUC11PAHi5", "version": "0.1.0",
   "bootId": "…", "bootTime": "2026-12-20T03:12:00Z", "load1": 0.4,
   "cpu": {"percent": 12.5, "cores": 4},
   "memory": {"usedBytes": 0, "totalBytes": 0},
   "disk": {"path": "/var", "usedBytes": 0, "totalBytes": 0},
   "keysetVersion": 3,
   "services": [
-    {"id": "glance.service", "kind": "quadlet", "group": "containers", "pod": "media", "state": "running",
-     "since": "2026-12-20T03:13:00Z", "restarts": 0, "image": "docker.io/glanceapp/glance:latest"}
+    {"id": "caddy.service", "kind": "quadlet", "group": "containers", "pod": "media", "state": "running",
+     "since": "2026-12-20T03:13:00Z", "restarts": 0, "image": "docker.io/library/caddy:latest"}
   ]
 }
 ```
@@ -364,6 +357,6 @@ Tests sit where modules meet: agent and watcher HTTP handlers against fixture ho
 
 ## Open questions
 
-- Raspberry Pi: needs the 64-bit OS (`uname -m` says `aarch64`); the Zero 2 W runs it.
+- Raspberry Pi: needs the 64-bit OS (`uname -m` says `aarch64`).
 - Mac hosts need the open-source `tailscaled` as a system daemon (the App Store and Standalone apps don't run before login), and FileVault either off or with automatic unlock, or they stay offline after a power cut until someone logs in.
 - Secondary watcher placement: a secondary that shares power and internet with the primary goes silent with it, so off-site is better when that matters.
