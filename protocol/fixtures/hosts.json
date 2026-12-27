@@ -3,6 +3,7 @@
     "name": "winston",
     "addr": "100.64.0.2:7443",
     "spki": "6mbwa9jTe79_dPzwZM0jr0qhBOrbCqE2hEhLiKfhwgI",
+    "quiet": false,
     "state": "degraded",
     "lastSeen": "2027-01-15T08:02:00Z",
     "alerts": [
@@ -17,6 +18,9 @@
     "name": "pi",
     "addr": "100.64.0.3:7443",
     "spki": "hbQuFwKHfIUet0Ev6VjI-0R8Mge0eY-tq0LqhTkEbOE",
+    "group": "Home",
+    "device": "pi-zero-2-w",
+    "quiet": false,
     "state": "unreachable",
     "alerts": [
       {
@@ -24,5 +28,13 @@
         "since": "2027-01-15T08:02:00Z"
       }
     ]
+  },
+  {
+    "name": "macbook",
+    "addr": "100.64.0.4:7443",
+    "spki": "JrRyCUE-V3a4oyue-Ju0cxKnWHW_R105p45a5NzAlfM",
+    "quiet": true,
+    "state": "asleep",
+    "alerts": []
   }
 ]

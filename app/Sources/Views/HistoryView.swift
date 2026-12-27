@@ -36,6 +36,7 @@ struct HistoryView: View {
             }
         }
         .formStyle(.grouped)
+        .backdrop()
         .overlay {
             if let error, history == nil {
                 ContentUnavailableView {
@@ -85,17 +86,10 @@ struct HistoryRow: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(message)
-                HStack(spacing: 12) {
-                    Text(event.host)
-                    if event.resolved {
-                        Label("After \(outage)", systemImage: "timer")
-                            .labelStyle(.titleAndIcon)
-                            .labelIconToTitleSpacing(4)
-                    }
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+                Text(event.resolved ? "\(event.host), after \(outage)" : event.host)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
 
             Spacer(minLength: 0)

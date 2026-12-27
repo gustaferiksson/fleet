@@ -154,7 +154,12 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	views := []hostView{}
 	for _, h := range s.state.Hosts {
 		st := s.state.HostStates[h.Name]
-		views = append(views, hostView{Peer: h, State: st.overall(now), LastSeen: st.LastSeen, Alerts: append([]Alert{}, st.Alerts...)})
+		view := hostView{Peer: h, State: st.overall(now), LastSeen: st.LastSeen, Alerts: append([]Alert{}, st.Alerts...)}
+		if h.Quiet && view.State == "unreachable" {
+			view.State = "asleep"
+			view.Alerts = slices.DeleteFunc(view.Alerts, func(a Alert) bool { return a.Kind == Unreachable })
+		}
+		views = append(views, view)
 	}
 	s.mu.Unlock()
 
@@ -204,6 +209,10 @@ func validateHosts(hosts []Peer) error {
 			return fmt.Errorf("host %s is listed twice", h.Name)
 		}
 		seen[h.Name] = true
+
+		if strings.ContainsFunc(h.Group+h.Device, unicode.IsControl) {
+			return fmt.Errorf("host %s: group and device must not have control characters", h.Name)
+		}
 
 		if _, _, err := net.SplitHostPort(h.Addr); err != nil {
 			return fmt.Errorf("host %s: %w", h.Name, err)

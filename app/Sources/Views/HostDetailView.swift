@@ -26,6 +26,7 @@ struct HostDetailView: View {
     let host: Host
     @State private var status: HostStatus?
     @State private var error: String?
+    @State private var isEditing = false
     @State private var isConfirmingReboot = false
     @State private var isRequestingReboot = false
     @State private var rebootError: String?
@@ -40,31 +41,46 @@ struct HostDetailView: View {
 
     var body: some View {
         Form {
+            Section {
+                VStack(spacing: 4) {
+                    DevicePhoto(model: store.model(of: current), health: store.health(of: current))
+                        .frame(width: 220, height: 112)
+                        .padding(.bottom, 8)
+                    Text(host.name)
+                        .font(.title.bold())
+                    if let status {
+                        Text("\(status.shortOS), up \(Duration.seconds(Date.now.timeIntervalSince(status.bootTime)).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1)))")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+            }
+
             if let status {
+                if store.reboots[host.name] != nil || rebootError != nil {
+                    Section {
+                        if store.reboots[host.name] != nil {
+                            LabeledContent {
+                                ProgressView()
+                            } label: {
+                                Text("Rebooting")
+                                Text("Waiting for \(host.name) to come back.")
+                            }
+                        }
+                        if let rebootError {
+                            Text(rebootError)
+                                .foregroundStyle(.red)
+                        }
+                    }
+                }
+
                 Section {
-                    if store.reboots[host.name] != nil {
-                        LabeledContent {
-                            ProgressView()
-                        } label: {
-                            Text("Rebooting")
-                            Text("Waiting for \(host.name) to come back.")
-                        }
-                    }
-                    if let rebootError {
-                        Text(rebootError)
-                            .foregroundStyle(.red)
-                    }
-                    HostMetricsHeader(status: status)
-                    DisclosureGroup("Details") {
-                        LabeledContent("OS", value: status.os)
-                        LabeledContent("Fleet Agent", value: status.version)
-                        LabeledContent("Booted", value: status.bootTime.formatted(date: .abbreviated, time: .shortened))
-                        LabeledContent("Address") {
-                            Text(host.address)
-                                .textSelection(.enabled)
-                        }
-                        LabeledContent("Key Set", value: "Version \(status.keysetVersion)")
-                    }
+                    HostGauges(status: status)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
                 }
 
                 #if os(iOS)
@@ -102,26 +118,46 @@ struct HostDetailView: View {
                 #endif
 
                 services(of: status)
-            }
-        }
-        .formStyle(.grouped)
-        #if os(iOS)
-        .listSectionSpacing(12)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name or image")
-        #else
-        .searchable(text: $query, prompt: "Name or image")
-        #endif
-        .toolbar {
-            if status != nil {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu("More", systemImage: "ellipsis") {
-                        Button("Reboot", systemImage: "restart", role: .destructive) { isConfirmingReboot = true }
-                            .disabled(isRequestingReboot || store.reboots[host.name] != nil)
+
+                Section {
+                    DisclosureGroup("Details") {
+                        LabeledContent("OS", value: status.os)
+                        if let model = store.model(of: current)?.title ?? status.model {
+                            LabeledContent("Device", value: model)
+                        }
+                        LabeledContent("Load", value: status.load1.formatted(.number.precision(.fractionLength(2))))
+                        LabeledContent("Fleet Agent", value: status.version)
+                        LabeledContent("Booted", value: status.bootTime.formatted(date: .abbreviated, time: .shortened))
+                        LabeledContent("Address") {
+                            Text(host.address)
+                                .textSelection(.enabled)
+                        }
+                        LabeledContent("Key Set", value: "Version \(status.keysetVersion)")
                     }
-                    .menuIndicator(.hidden)
                 }
             }
         }
+        .formStyle(.grouped)
+        .backdrop()
+        .searchable(text: $query, prompt: "Name or image")
+        #if os(iOS)
+        .listSectionSpacing(12)
+        .searchToolbarBehavior(.minimize)
+        #endif
+        .toolbar {
+            #if os(iOS)
+            DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
+            #endif
+            ToolbarItem(placement: .primaryAction) {
+                Menu("More", systemImage: "ellipsis") {
+                    Button("Edit", systemImage: "slider.horizontal.3") { isEditing = true }
+                    Button("Reboot", systemImage: "restart", role: .destructive) { isConfirmingReboot = true }
+                        .disabled(status == nil || isRequestingReboot || store.reboots[host.name] != nil)
+                }
+                .menuIndicator(.hidden)
+            }
+        }
+        .sheet(isPresented: $isEditing) { HostEditView(host: current) }
         .confirmationDialog("Reboot \(host.name)?", isPresented: $isConfirmingReboot, titleVisibility: .visible) {
             Button("Reboot", role: .destructive) { Task { await reboot() } }
         } message: {
@@ -131,7 +167,7 @@ struct HostDetailView: View {
             if status == nil {
                 if let error {
                     ContentUnavailableView {
-                        Label("Unreachable", systemImage: "network.slash")
+                        Label(current.quiet == true ? "Asleep" : "Unreachable", systemImage: current.quiet == true ? "moon.zzz" : "network.slash")
                     } description: {
                         Text(error)
                     } actions: {
@@ -143,6 +179,8 @@ struct HostDetailView: View {
             }
         }
         .navigationTitle(host.name)
+        .toolbarTitleDisplayMode(.inline)
+        .toolbar(removing: .title)
         .task(id: store.reboots[host.name]?.bootId) {
             guard let bootId = store.reboots[host.name]?.bootId else {
                 await load()
@@ -151,6 +189,10 @@ struct HostDetailView: View {
             await waitForBoot(after: bootId)
         }
         .refreshable { await load() }
+    }
+
+    private var current: Host {
+        store.hosts.first { $0.id == host.id } ?? host
     }
 
     @ViewBuilder
@@ -283,90 +325,83 @@ struct HostDetailView: View {
     }
 }
 
-struct HostMetricsHeader: View {
+struct HostGauges: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .title3) private var diameter = 60
     let status: HostStatus
 
-    private struct Metric: Identifiable {
-        let id: String
-        let value: String
-        let detail: String?
-        let fraction: Double?
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(status.shortOS)
-                    .font(.subheadline.weight(.medium))
-                Spacer()
-                Text("Up \(Duration.seconds(Date.now.timeIntervalSince(status.bootTime)).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 2)))")
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            .lineLimit(1)
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
 
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 24), GridItem(.flexible())], alignment: .leading, spacing: 16) {
-                ForEach(metrics) { metric in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(metric.id)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Text(metric.value)
-                                .monospacedDigit()
-                                .foregroundStyle(metric.fraction.map(UsageBar.tint(for:)) ?? .primary)
-                        }
-                        .font(.footnote)
-
-                        if let fraction = metric.fraction {
-                            UsageBar(fraction: fraction)
-                        }
-
-                        if let detail = metric.detail {
-                            Text(detail)
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
+        layout {
+            ForEach(metrics, id: \.name) { metric in
+                Gauge(value: min(max(metric.fraction, 0), 1)) {
+                    VStack(spacing: 2) {
+                        Text(metric.name)
+                            .font(.footnote.weight(.semibold))
+                        Text(metric.detail)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .minimumScaleFactor(0.8)
                     }
-                    .accessibilityElement(children: .combine)
+                    .lineLimit(1)
+                } currentValueLabel: {
+                    Text((metric.fraction * 100).formatted(.number.precision(.fractionLength(0))))
+                        .font(.title3.bold())
                 }
+                .gaugeStyle(ArcGaugeStyle(diameter: diameter))
+                .tint(Color.usage(metric.fraction))
+                .monospacedDigit()
+                .padding(.vertical, 16)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity)
+                #if os(iOS)
+                .background(Color.card, in: .rect(cornerRadius: 26))
+                #endif
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(metric.name), \(metric.detail)")
+                .accessibilityValue(metric.fraction.formatted(.percent.precision(.fractionLength(0))))
             }
         }
-        .padding(.vertical, 4)
     }
 
-    private var metrics: [Metric] {
-        let memory = Double(status.memory.usedBytes) / Double(max(status.memory.totalBytes, 1))
-        let disk = Double(status.disk.usedBytes) / Double(max(status.disk.totalBytes, 1))
-        let load = status.load1.formatted(.number.precision(.fractionLength(2)))
-        let percent = FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0))
-        let memoryMetric = Metric(
-            id: "Memory",
-            value: memory.formatted(percent),
-            detail: "\(status.memory.usedBytes.formatted(.byteCount(style: .memory))) of \(status.memory.totalBytes.formatted(.byteCount(style: .memory)))",
-            fraction: memory
-        )
-        let diskMetric = Metric(
-            id: "Disk",
-            value: disk.formatted(percent),
-            detail: "\(status.disk.usedBytes.formatted(.byteCount(style: .file))) of \(status.disk.totalBytes.formatted(.byteCount(style: .file)))",
-            fraction: disk
-        )
-
-        guard let cpu = status.cpu else {
-            return [memoryMetric, diskMetric, Metric(id: "Load", value: load, detail: nil, fraction: nil)]
-        }
-
-        let perCore = status.load1 / Double(max(cpu.cores, 1))
-        return [
-            Metric(id: "CPU", value: (cpu.percent / 100).formatted(percent), detail: "\(cpu.cores) \(cpu.cores == 1 ? "core" : "cores")", fraction: cpu.percent / 100),
-            memoryMetric,
-            Metric(id: "Load", value: load, detail: "\(perCore.formatted(.number.precision(.fractionLength(2)))) per core", fraction: perCore),
-            diskMetric,
+    private var metrics: [(name: String, detail: String, fraction: Double)] {
+        let cpu = status.cpu.map { ("CPU", "\($0.cores) \($0.cores == 1 ? "core" : "cores")", $0.percent / 100) }
+        return [cpu].compactMap(\.self) + [
+            ("Memory", amount(status.memory.usedBytes, of: status.memory.totalBytes, style: .memory), Double(status.memory.usedBytes) / Double(max(status.memory.totalBytes, 1))),
+            ("Disk", amount(status.disk.usedBytes, of: status.disk.totalBytes, style: .file), Double(status.disk.usedBytes) / Double(max(status.disk.totalBytes, 1))),
         ]
+    }
+
+    private func amount(_ used: Int64, of total: Int64, style: ByteCountFormatStyle.Style) -> String {
+        let used = used.formatted(.byteCount(style: style))
+        let total = total.formatted(.byteCount(style: style))
+        guard let unit = total.split(whereSeparator: \.isWhitespace).last, used.hasSuffix(unit) else { return "\(used) of \(total)" }
+        return "\(used.dropLast(unit.count).trimmingCharacters(in: .whitespaces)) of \(total)"
+    }
+}
+
+struct ArcGaugeStyle: GaugeStyle {
+    let diameter: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        let stroke = StrokeStyle(lineWidth: 7, lineCap: .round)
+
+        VStack(spacing: 8) {
+            ZStack {
+                Circle()
+                    .trim(from: 0, to: 0.75)
+                    .stroke(.quaternary, style: stroke)
+                Circle()
+                    .trim(from: 0, to: 0.75 * configuration.value)
+                    .stroke(.tint, style: stroke)
+            }
+            .rotationEffect(.degrees(135))
+            .frame(width: diameter, height: diameter)
+            .overlay { configuration.currentValueLabel }
+
+            configuration.label
+        }
     }
 }
 

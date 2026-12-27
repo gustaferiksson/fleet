@@ -52,6 +52,8 @@ struct ProtocolFixtureTests {
         #expect(!hosts.isEmpty)
         #expect(hosts.allSatisfy { !$0.host.name.isEmpty && !$0.host.spkiId.isEmpty })
         #expect(hosts.contains { !$0.alerts.isEmpty })
+        #expect(hosts.contains { $0.host.group == "Home" && $0.host.device == DeviceModel.piZero2W.rawValue })
+        #expect(hosts.last?.host.quiet == true && hosts.last?.state == .asleep)
     }
 
     @Test func decodesWatcherHistory() throws {

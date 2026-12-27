@@ -1,3 +1,4 @@
 build/
 *.xcodeproj
 xcuserdata/
+Sources/Photos.xcassets/

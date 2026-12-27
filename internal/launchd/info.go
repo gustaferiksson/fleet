@@ -22,7 +22,7 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 		return agent.HostInfo{}, err
 	}
 
-	sysctl, err := output(ctx, "/usr/sbin/sysctl", "-n", "kern.bootsessionuuid", "kern.boottime", "vm.loadavg", "hw.memsize")
+	sysctl, err := output(ctx, "/usr/sbin/sysctl", "-n", "kern.bootsessionuuid", "kern.boottime", "vm.loadavg", "hw.memsize", "hw.model")
 	if err != nil {
 		return agent.HostInfo{}, err
 	}
@@ -63,8 +63,8 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 
 func parseInfo(sysctl, vmStat string) (agent.HostInfo, error) {
 	values := strings.Split(strings.TrimSpace(sysctl), "\n")
-	if len(values) != 4 {
-		return agent.HostInfo{}, fmt.Errorf("sysctl: want 4 values, got %d", len(values))
+	if len(values) != 5 {
+		return agent.HostInfo{}, fmt.Errorf("sysctl: want 5 values, got %d", len(values))
 	}
 
 	var bootSeconds int64
@@ -92,6 +92,7 @@ func parseInfo(sysctl, vmStat string) (agent.HostInfo, error) {
 	}
 
 	return agent.HostInfo{
+		Model:    strings.TrimSpace(values[4]),
 		BootID:   strings.TrimSpace(values[0]),
 		BootTime: time.Unix(bootSeconds, 0).UTC(),
 		Load1:    load1,

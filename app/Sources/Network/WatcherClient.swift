@@ -15,7 +15,7 @@ struct WatcherClient {
     }
 
     func putHosts(_ hosts: [Host], signedBy key: any SigningKey) async throws {
-        let body = try JSONEncoder().encode(hosts.map { Peer(name: $0.name, addr: $0.address, spki: $0.spkiId) })
+        let body = try JSONEncoder().encode(hosts.map { Peer(name: $0.name, addr: $0.address, spki: $0.spkiId, group: $0.group, device: $0.device, quiet: $0.quiet == true) })
         _ = try await transport.send(transport.request(method: "PUT", path: "/hosts", body: body, key: key))
     }
 
@@ -47,4 +47,7 @@ private struct Peer: Encodable {
     let name: String
     let addr: String
     let spki: String
+    let group: String?
+    let device: String?
+    let quiet: Bool
 }

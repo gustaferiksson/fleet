@@ -235,16 +235,22 @@ func TestHostsGolden(t *testing.T) {
 	e.now = e.now.UTC()
 	agent, addr := newFakeAgent(t, e.signedSet(1, e.read.Key, e.action.Key, e.statusKey), func() time.Time { return e.now })
 	winston := watch.Peer{Name: "winston", Addr: addr, SPKI: agent.spki}
-	pi := watch.Peer{Name: "pi", Addr: "127.0.0.1:1", SPKI: keys.ID([]byte("pi"))}
+	pi := watch.Peer{Name: "pi", Addr: "127.0.0.1:1", SPKI: keys.ID([]byte("pi")), Group: "Home", Device: "pi-zero-2-w"}
+	macbook := watch.Peer{Name: "macbook", Addr: "127.0.0.1:1", SPKI: keys.ID([]byte("macbook")), Quiet: true}
 
-	e.setHosts(winston, pi)
+	e.setHosts(winston, pi, macbook)
 	for range 3 {
 		e.server.Poll(context.Background())
 		e.now = e.now.Add(time.Minute)
 	}
 
-	winston.Addr, winston.SPKI, pi.Addr = "100.64.0.2:7443", keys.ID([]byte("winston")), "100.64.0.3:7443"
-	e.setHosts(winston, pi)
+	want := []sent{{"dead", "winston: backup.service failed"}, {"beef", "winston: backup.service failed"}, {"beef", "pi: Unreachable"}}
+	if got := e.push.take(); !slices.Equal(got, want) {
+		t.Fatalf("pushed %v, want nothing about the quiet macbook", got)
+	}
+
+	winston.Addr, winston.SPKI, pi.Addr, macbook.Addr = "100.64.0.2:7443", keys.ID([]byte("winston")), "100.64.0.3:7443", "100.64.0.4:7443"
+	e.setHosts(winston, pi, macbook)
 
 	e.checkGolden("/hosts", "hosts.json")
 }

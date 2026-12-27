@@ -8,6 +8,9 @@ struct Host: Codable, Hashable, Identifiable {
     let name: String
     let address: String
     let spkiId: String
+    var group: String?
+    var device: String?
+    var quiet: Bool?
 
     var id: String { spkiId }
 }
@@ -39,7 +42,7 @@ struct PendingReboot {
 }
 
 enum HostHealth: Equatable {
-    case ok, failing(Int), unreachable, rebooting, unknown
+    case ok, failing(Int), unreachable, asleep, rebooting, unknown
 }
 
 struct FleetHistory {
@@ -121,16 +124,21 @@ final class HostStore {
         if let reboot = reboots[host.name], reboot.deadline > .now { return .rebooting }
 
         if let overview = overviews[host.spkiId] {
-            if overview.state == .unreachable { return .unreachable }
+            if overview.state == .asleep { return .asleep }
+            if overview.state == .unreachable { return host.quiet == true ? .asleep : .unreachable }
             if overview.state == .rebooting { return .rebooting }
             if overview.state == .unknown { return .unknown }
             return overview.alerts.isEmpty ? .ok : .failing(overview.alerts.count)
         }
 
         guard let reading = readings[host.name] else { return .unknown }
-        guard reading.isReachable, let status = reading.status else { return .unreachable }
+        guard reading.isReachable, let status = reading.status else { return host.quiet == true ? .asleep : .unreachable }
         let failed = status.services.count { $0.state == .failed }
         return failed == 0 ? .ok : .failing(failed)
+    }
+
+    func model(of host: Host) -> DeviceModel? {
+        host.device.flatMap(DeviceModel.init(rawValue:)) ?? readings[host.name]?.status?.model.flatMap(DeviceModel.init(hardware:))
     }
 
     private func refreshWatchers(signedBy readKey: any SigningKey) async {
@@ -145,8 +153,22 @@ final class HostStore {
         for watcher in watchers {
             guard let watched = try? await watcher.client.hosts(signedBy: readKey) else { continue }
             overviews = Dictionary(watched.map { ($0.spki, $0) }) { first, _ in first }
+            adoptSharedSettings()
             return
         }
+    }
+
+    private func adoptSharedSettings() {
+        guard !needsHostPush else { return }
+
+        let shared = hosts.map { host in
+            guard let watched = overviews[host.id], let quiet = watched.quiet else { return host }
+            return Host(name: host.name, address: host.address, spkiId: host.spkiId, group: watched.group, device: watched.device, quiet: quiet)
+        }
+        guard shared != hosts else { return }
+
+        hosts = shared
+        try? saveHosts()
     }
 
     func history() async throws -> FleetHistory {
@@ -203,11 +225,19 @@ final class HostStore {
         }
     }
 
-    func remove(atOffsets offsets: IndexSet) async throws {
-        let removed = offsets.map { hosts[$0] }
-        hosts.remove(atOffsets: offsets)
+    func update(_ host: Host) async throws {
+        let actionKey: (any SigningKey)? = try await watchers.isEmpty ? nil : DeviceKeys.actionKey(reason: "Change \(host.name) on your watchers.")
+        guard let index = hosts.firstIndex(where: { $0.id == host.id }) else { return }
+
+        hosts[index] = host
         try saveHosts()
-        try await pushHosts(dropping: removed)
+        if let actionKey { try await pushHosts(signedBy: actionKey) }
+    }
+
+    func remove(_ host: Host) async throws {
+        hosts.removeAll { $0.id == host.id }
+        try saveHosts()
+        try await pushHosts(dropping: [host])
     }
 
     func pushHosts(dropping removed: [Host] = []) async throws {
@@ -317,8 +347,9 @@ final class HostStore {
         let name = try await AgentClient(address: endpoint.address, spkiId: endpoint.spkiId).enrollHost(token: endpoint.token, keySet: keySet)
         try save(keySet)
 
+        let previous = hosts.first { $0.spkiId == endpoint.spkiId || $0.name == name }
         hosts.removeAll { $0.spkiId == endpoint.spkiId || $0.name == name }
-        hosts.append(Host(name: name, address: endpoint.address, spkiId: endpoint.spkiId))
+        hosts.append(Host(name: name, address: endpoint.address, spkiId: endpoint.spkiId, group: previous?.group, device: previous?.device, quiet: previous?.quiet))
         try saveHosts()
         return name
     }
@@ -367,16 +398,18 @@ final class HostStore {
         defaults.set(true, forKey: "hostsNeedPush")
 
         let readKey = try DeviceKeys.readKey()
+        var allKeepSettings = true
         for watcher in watchers {
             let held = try await watcher.client.hosts(signedBy: readKey).map(\.host)
+            allKeepSettings = allKeepSettings && held.allSatisfy { $0.quiet != nil }
             let unknown = held.filter { other in
                 !removed.contains { $0.spkiId == other.spkiId } && !hosts.contains { $0.spkiId == other.spkiId || $0.name == other.name }
             }
             try await watcher.client.putHosts(hosts + unknown, signedBy: actionKey)
         }
 
-        needsHostPush = false
-        defaults.set(false, forKey: "hostsNeedPush")
+        needsHostPush = !allKeepSettings && hosts.contains { $0.group != nil || $0.device != nil || $0.quiet == true }
+        defaults.set(needsHostPush, forKey: "hostsNeedPush")
     }
 
     private func register(deviceToken: String, with watcher: Watcher?) async {

@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var isAddingDevice = false
     @State private var isEnrolling = false
     @State private var message: String?
+    @AppStorage("backdrop") private var backdrop = Backdrop.none
 
     var body: some View {
         NavigationStack {
@@ -66,6 +67,16 @@ struct SettingsView: View {
                     Text("Watchers")
                 } footer: {
                     Text("Watchers check your hosts around the clock and notify this device when something fails.")
+                }
+
+                if Image(photo: Backdrop.goldenGate.rawValue) != nil {
+                    Section("Appearance") {
+                        Picker("Background", selection: $backdrop) {
+                            ForEach(Backdrop.allCases) { backdrop in
+                                Text(backdrop.title).tag(backdrop)
+                            }
+                        }
+                    }
                 }
             }
             .formStyle(.grouped)
