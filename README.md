@@ -4,7 +4,7 @@
 
 # Fleet
 
-**Monitor and control your servers from your iPhone or iPad.**
+**Monitor and control your servers from your iPhone, iPad or Mac.**
 
 Services, logs, CPU, memory and disk for Linux servers and Macs. Restart and reboot with Face ID, directly over your VPN.
 
