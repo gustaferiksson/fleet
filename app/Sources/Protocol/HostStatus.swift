@@ -19,6 +19,7 @@ struct HostStatus: Codable {
 
     let name: String
     let os: String
+    let model: String?
     let version: String
     let bootId: String
     let bootTime: Date

@@ -99,7 +99,7 @@ Protected services are checked by the agent, so every adapter gets the same rule
 
 ```json
 {
-  "name": "server", "os": "Fedora CoreOS 43", "version": "0.1.0",
+  "name": "server", "os": "Fedora CoreOS 43", "model": "ThinkCentre M720q", "version": "0.1.0",
   "bootId": "…", "bootTime": "2026-12-20T03:12:00Z", "load1": 0.4,
   "cpu": {"percent": 12.5, "cores": 4},
   "memory": {"usedBytes": 0, "totalBytes": 0},
@@ -112,7 +112,7 @@ Protected services are checked by the agent, so every adapter gets the same rule
 }
 ```
 
-`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
+`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `model` is the hardware: `/proc/device-tree/model` on a Raspberry Pi, the DMI `product_name` on a PC (`product_version` on a Lenovo, which keeps the model name there), `hw.model` on macOS (`Mac15,6`); absent when the host reports none. `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
 
 ### Events
 
@@ -285,13 +285,13 @@ Same TLS pinning and request signing. Enrolled with the agent's QR flow: `fleet 
 |---|---|---|
 | `POST /enroll` `{token, keyset}` | one-time token | same rules as an agent; answers `{name, key}`, `key` being the watcher's status key, which the app then adds to the key set |
 | `GET /health` | status, read | `{name, primary, lastPoll}`; `lastPoll` is when it last heard from any agent |
-| `GET /hosts` | read | bare array: `{name, addr, spki, state, lastSeen, alerts}` per host |
+| `GET /hosts` | read | bare array: `{name, addr, spki, group, device, quiet, state, lastSeen, alerts}` per host |
 | `GET /history` | read | bare array, oldest first, of the last 500 events this watcher pushed: `{time, host, kind, service, message, resolved, since}`; `message` is the push body and `since` when the alert fired. Sample: `protocol/fixtures/history.json` |
-| `PUT /hosts` | action | bare array of `{name, addr, spki}`, the full list (the app writes it to every watcher); names unique, no `/` or control characters |
+| `PUT /hosts` | action | bare array of `{name, addr, spki, group, device, quiet}`, the full list (the app writes it to every watcher); names unique, no `/` or control characters. `group` and `device` (the picture the user chose) are optional and only shown by the app; `quiet` hosts are expected to go away (a laptop) |
 | `GET /keyset`, `PUT /keyset` | read / action | latest key set |
 | `POST /devices` | read | register an APNs token: `{token, environment: "sandbox"|"production"}`; stored with the id of the key that signed the request. Accepting a key set drops every token whose key id is not in it (and tokens stored without one); the app re-registers on every launch |
 
-Host `state`: `ok`, `degraded` (any open alert), `unreachable`, `rebooting` (sent `shutdown` less than 10 min ago and has not come back with a new boot id; takes precedence over `degraded`) or `unknown` (never heard from). `alerts` are `{kind, service, detail, since}`. Sample: `protocol/fixtures/hosts.json`.
+Host `state`: `ok`, `degraded` (any open alert), `unreachable`, `rebooting` (sent `shutdown` less than 10 min ago and has not come back with a new boot id; takes precedence over `degraded`), `asleep` (a `quiet` host that is unreachable) or `unknown` (never heard from). `alerts` are `{kind, service, detail, since}`. Sample: `protocol/fixtures/hosts.json`.
 
 ### Alerts
 
@@ -307,6 +307,8 @@ The watcher keeps one `GET /events` stream open per agent, signed with its statu
 | `disk` | 90% used | below 85% | active |
 | `update-failed` | `/status` reports a rolled-back version | next successful update | active |
 
+A `quiet` host never sends `unreachable` or its recovery, and neither reaches the history; its other alerts are sent as usual.
+
 Recoveries are always passive. A planned reboot (Zincati, `systemctl reboot`, or the app) sends `shutdown` first, so the host shows `rebooting` and only the passive "rebooted" arrives when it returns with a new boot id within 10 min; past that, the next failed attempt (within 60 s) gives "unreachable", and the return "reachable again" plus "rebooted". A reboot without `shutdown` (power cut, crash, a Mac rebooted outside the app) that brings the agent back within about 90 s only gives "rebooted"; a slower one also gives "unreachable" and "reachable again".
 
 Crash-loop caveat: systemd's `NRestarts` counts only automatic restarts, so restarts from the app never count there. launchd's `runs` counts every launch, `kickstart` included, so on macOS three app restarts of one daemon within 10 min fire a crash-loop alert. The watcher cannot tell them apart (the app talks to the agent directly) and does not try.
@@ -319,7 +321,8 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 
 ## App
 
-- Hosts: the device's own list (from enrollment or the join code), with state and alerts from the primary watcher's `/hosts` (secondary if the primary is down) matched by SPKI id, showing each watcher's last-seen time. Addresses and SPKI ids from `/hosts` are never used.
+- Hosts: the device's own list (from enrollment or the join code), with state and alerts from the primary watcher's `/hosts` (secondary if the primary is down) matched by SPKI id, showing each watcher's last-seen time. Addresses and SPKI ids from `/hosts` are never used. Group, device picture and `quiet` are edited per host and kept on the watchers, so every device shows the same; a device with an unsent host list keeps its own until it is sent.
+- Pictures: chosen from `model`, or by hand. The photos and the Golden Gate background are not ours, so `app/Sources/Photos.xcassets` is not in the repo; without it the app shows a server symbol and no background setting.
 - Host: its services (fetched from the agent directly), reboot (Face ID plus confirmation).
 - Service: state, restart count, image, logs (tail and follow), restart (Face ID).
 - A notification tap opens that service's logs.

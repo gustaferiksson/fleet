@@ -17,7 +17,13 @@ struct SnapshotTests {
         #endif
 
         for style in [ColorScheme.light, .dark] {
-            try await render(hosts, name: "hosts", style: style)
+            try await render(HostsView().environment(try enrolledStore()), name: "hosts", style: style)
+            UserDefaults.standard.set(Backdrop.goldenGate.rawValue, forKey: "backdrop")
+            try await render(HostsView().environment(try enrolledStore()), name: "hosts-golden-gate", style: style)
+            try await render(detail(mainframe, status: mainframeStatus), name: "detail-golden-gate", style: style)
+            UserDefaults.standard.removeObject(forKey: "backdrop")
+            try await render(HostsView().environment(HostStore(defaults: UserDefaults(suiteName: "snapshots-empty") ?? .standard)), name: "hosts-empty", style: style)
+            try await render(HostEditView(host: macbook).environment(try enrolledStore()), name: "host-edit", style: style)
             try await render(detail(mainframe, status: mainframeStatus), name: "detail-ok", style: style, height: 1400)
             try await render(detail(winston, status: winstonStatus), name: "detail-failing", style: style)
             UserDefaults.standard.set(ServiceFilter.containers.rawValue, forKey: "serviceFilter.\(winstonFiltered.spkiId)")
@@ -34,7 +40,18 @@ struct SnapshotTests {
         let keySet = try KeySet.first(read: P256.Signing.PrivateKey(), action: P256.Signing.PrivateKey(), label: "iPhone")
         defaults.set(try JSONEncoder().encode(keySet), forKey: "keyset")
         defaults.set(try JSONEncoder().encode([Watcher(name: "mainframe", address: "192.0.2.1:7444", spkiId: "snapshot-watcher", isPrimary: true)]), forKey: "watchers")
-        defaults.set(try JSONEncoder().encode([mainframe, winston, pi]), forKey: "hosts")
+        defaults.set(try JSONEncoder().encode([mainframe, pi, winston, longHost, macbook]), forKey: "hosts")
+        defaults.set(
+            try JSONEncoder().encode([
+                mainframe.name: HostReading(status: mainframeStatus, reachedAt: .now, isReachable: true),
+                pi.name: HostReading(status: piStatus, reachedAt: .now - 1_500, isReachable: false),
+                winston.name: HostReading(status: winstonStatus, reachedAt: .now, isReachable: true),
+                longHost.name: HostReading(status: longStatus, reachedAt: .now, isReachable: true),
+                macbook.name: HostReading(status: macbookStatus, reachedAt: .now - 7_200, isReachable: false),
+            ]),
+            forKey: "readings"
+        )
+        defaults.set(Date.now - 15, forKey: "refreshedAt")
         return HostStore(defaults: defaults)
     }
 
@@ -57,88 +74,11 @@ struct SnapshotTests {
         )
     }
 
-    private var hosts: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    FleetSummary(
-                        hosts: [("mainframe", .ok), ("winston", .failing(2)), ("pi", .unreachable)],
-                        serviceCount: 42,
-                        checkedAt: .now - 15
-                    )
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
-                } header: {
-                    #if os(macOS)
-                    Text("Hosts")
-                        .font(.largeTitle.bold())
-                        .foregroundStyle(.primary)
-                        .padding(.bottom, 8)
-                    #endif
-                }
-                Section {
-                    WatcherDelayRow(lastSeen: .now - 300)
-                }
-                Section {
-                    NavigationLink(value: 0) {
-                        HostCard(host: mainframe, health: .ok, status: mainframeStatus, alerts: [], lastSeen: .now - 20)
-                    }
-                }
-                Section {
-                    NavigationLink(value: 1) {
-                        HostCard(
-                            host: winston,
-                            health: .failing(2),
-                            status: winstonStatus,
-                            alerts: [
-                                HostAlert(kind: "service-failed", service: "backup.service", detail: nil, since: .now - 600),
-                                HostAlert(kind: "crash-loop", service: "nextcloud.service", detail: nil, since: .now - 300),
-                            ],
-                            lastSeen: .now - 30
-                        )
-                    }
-                }
-                Section {
-                    NavigationLink(value: 3) {
-                        HostCard(host: longHost, health: .failing(1), status: longStatus, alerts: [], lastSeen: .now - 10)
-                    }
-                }
-                Section {
-                    NavigationLink(value: 2) {
-                        HostCard(host: pi, health: .unreachable, status: piStatus, alerts: [], lastSeen: .now - 1_500)
-                    }
-                }
-            }
-            .formStyle(.grouped)
-            #if os(iOS)
-            .listSectionSpacing(12)
-            #endif
-            .navigationTitle("Hosts")
-            #if os(macOS)
-            .toolbar(removing: .title)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    Button("Settings", systemImage: "gearshape") {}
-                }
-                #if os(macOS)
-                ToolbarSpacer(.flexible)
-                #endif
-                ToolbarItem(placement: .primaryAction) {
-                    Button("History", systemImage: "clock.arrow.circlepath") {}
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Enroll Host", systemImage: "plus") {}
-                }
-            }
-        }
-    }
-
     private func detail(_ host: Fleet.Host, status: HostStatus) -> some View {
         NavigationStack {
             HostDetailView(host: host, status: status)
         }
-        .environment(HostStore(defaults: UserDefaults(suiteName: "snapshots") ?? .standard))
+        .environment((try? enrolledStore()) ?? HostStore())
     }
 
     #if os(iOS)
@@ -192,18 +132,19 @@ struct SnapshotTests {
     #endif
 }
 
-private let mainframe = Fleet.Host(name: "mainframe", address: "192.0.2.1:7443", spkiId: "snapshot-mainframe")
-private let winston = Fleet.Host(name: "winston", address: "192.0.2.2:7443", spkiId: "snapshot-winston")
+private let mainframe = Fleet.Host(name: "mainframe", address: "192.0.2.1:7443", spkiId: "snapshot-mainframe", group: "Home")
+private let winston = Fleet.Host(name: "winston", address: "192.0.2.2:7443", spkiId: "snapshot-winston", group: "Off-site")
 private let winstonFiltered = Fleet.Host(name: "winston", address: "192.0.2.2:7443", spkiId: "snapshot-winston-containers")
-private let pi = Fleet.Host(name: "pi", address: "192.0.2.3:7443", spkiId: "snapshot-pi")
+private let pi = Fleet.Host(name: "pi", address: "192.0.2.3:7443", spkiId: "snapshot-pi", group: "Home")
+private let macbook = Fleet.Host(name: "macbook", address: "192.0.2.5:7443", spkiId: "snapshot-macbook", group: "Laptops", quiet: true)
 
-private let longHost = Fleet.Host(name: "living-room-media-server", address: "192.0.2.4:7443", spkiId: "snapshot-long")
+private let longHost = Fleet.Host(name: "living-room-media-server", address: "192.0.2.4:7443", spkiId: "snapshot-long", group: "Off-site")
 
 private let gigabyte: Int64 = 1_000_000_000
 private let gibibyte: Int64 = 1 << 30
 
 private let longStatus = HostStatus(
-    name: "living-room-media-server", os: "Fedora CoreOS 45.20261201.3.2", version: "0.1.0", bootId: "b4",
+    name: "living-room-media-server", os: "Fedora CoreOS 45.20261201.3.2", model: "NUC11PAHi5", version: "0.1.0", bootId: "b4",
     bootTime: .now - 11_000_000, load1: 0.2, cpu: nil,
     memory: HostStatus.Usage(usedBytes: 29 * gibibyte, totalBytes: 32 * gibibyte),
     disk: HostStatus.Disk(path: "/var", usedBytes: 99 * gigabyte, totalBytes: 100 * gigabyte),
@@ -213,7 +154,7 @@ private let longStatus = HostStatus(
 )
 
 private let mainframeStatus = HostStatus(
-    name: "mainframe", os: "Fedora CoreOS 45.20261201.3.2", version: "0.1.0", bootId: "b1",
+    name: "mainframe", os: "Fedora CoreOS 45.20261201.3.2", model: "ThinkCentre M720q", version: "0.1.0", bootId: "b1",
     bootTime: .now - 150_000, load1: 0.54, cpu: HostStatus.CPU(percent: 12, cores: 4),
     memory: HostStatus.Usage(usedBytes: 6 * gibibyte, totalBytes: 32 * gibibyte),
     disk: HostStatus.Disk(path: "/var", usedBytes: 120 * gigabyte, totalBytes: 500 * gigabyte),
@@ -232,7 +173,7 @@ private let mainframeStatus = HostStatus(
 )
 
 private let winstonStatus = HostStatus(
-    name: "winston", os: "Debian GNU/Linux 13 (trixie)", version: "0.1.0", bootId: "b2",
+    name: "winston", os: "Debian GNU/Linux 13 (trixie)", model: "ThinkCentre M720q", version: "0.1.0", bootId: "b2",
     bootTime: .now - 864_000, load1: 2.31, cpu: nil,
     memory: HostStatus.Usage(usedBytes: 7 * gibibyte + 100 * (1 << 20), totalBytes: 8 * gibibyte),
     disk: HostStatus.Disk(path: "/", usedBytes: 230 * gigabyte, totalBytes: 250 * gigabyte),
@@ -247,10 +188,19 @@ private let winstonStatus = HostStatus(
 )
 
 private let piStatus = HostStatus(
-    name: "pi", os: "macOS 27.2", version: "0.1.0", bootId: "b3",
+    name: "pi", os: "Debian GNU/Linux 13 (trixie)", model: "Raspberry Pi Zero 2 W Rev 1.0", version: "0.1.0", bootId: "b3",
     bootTime: .now - 90_000, load1: 0.1, cpu: nil,
     memory: HostStatus.Usage(usedBytes: 1 * gibibyte, totalBytes: 4 * gibibyte),
     disk: HostStatus.Disk(path: "/", usedBytes: 10 * gigabyte, totalBytes: 64 * gigabyte),
+    keysetVersion: 3,
+    services: []
+)
+
+private let macbookStatus = HostStatus(
+    name: "macbook", os: "macOS 27.2", model: "Mac15,6", version: "0.1.0", bootId: "b5",
+    bootTime: .now - 400_000, load1: 1.8, cpu: HostStatus.CPU(percent: 9, cores: 11),
+    memory: HostStatus.Usage(usedBytes: 14 * gibibyte, totalBytes: 18 * gibibyte),
+    disk: HostStatus.Disk(path: "/System/Volumes/Data", usedBytes: 300 * gigabyte, totalBytes: 494 * gigabyte),
     keysetVersion: 3,
     services: []
 )

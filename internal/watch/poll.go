@@ -47,7 +47,7 @@ func (s *Server) Poll(ctx context.Context) {
 	wg.Wait()
 
 	for i, host := range hosts {
-		s.notify(ctx, s.observeHost(host.Name, func(st *hostState, now time.Time) []Event { return st.observe(host.Name, statuses[i], now) }))
+		s.notify(ctx, s.observeHost(host, func(st *hostState, now time.Time) []Event { return st.observe(host.Name, statuses[i], now) }))
 		if statuses[i] != nil {
 			s.pushKeyset(ctx, host, statuses[i].KeysetVersion)
 		}
@@ -94,17 +94,20 @@ func (s *Server) fetchStatus(ctx context.Context, host Peer) *agentStatus {
 	return &status
 }
 
-func (s *Server) observeHost(host string, observe func(st *hostState, now time.Time) []Event) []Event {
+func (s *Server) observeHost(host Peer, observe func(st *hostState, now time.Time) []Event) []Event {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	st := s.state.HostStates[host]
+	st := s.state.HostStates[host.Name]
 	if st == nil {
 		return nil
 	}
 
 	now := s.opts.Now()
 	events := observe(st, now)
+	if host.Quiet {
+		events = slices.DeleteFunc(events, func(e Event) bool { return e.Alert.Kind == Unreachable })
+	}
 	s.lastPoll = now
 	if err := s.saveLocked(); err != nil {
 		log.Printf("saving watch state: %v", err)

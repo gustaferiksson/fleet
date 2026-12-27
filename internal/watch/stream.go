@@ -89,9 +89,9 @@ func (s *Server) follow(ctx context.Context, host Peer) {
 			attempt = 0
 		}
 		if errors.Is(err, errSilent) {
-			s.notify(ctx, s.observeHost(host.Name, func(st *hostState, now time.Time) []Event { return st.silent(host.Name, now) }))
+			s.notify(ctx, s.observeHost(host, func(st *hostState, now time.Time) []Event { return st.silent(host.Name, now) }))
 		} else if !delivered {
-			s.notify(ctx, s.observeHost(host.Name, func(st *hostState, now time.Time) []Event { return st.observe(host.Name, nil, now) }))
+			s.notify(ctx, s.observeHost(host, func(st *hostState, now time.Time) []Event { return st.observe(host.Name, nil, now) }))
 		}
 
 		delay := reconnectDelays[min(attempt, len(reconnectDelays)-1)]
@@ -142,7 +142,7 @@ func (s *Server) stream(ctx context.Context, host Peer) (bool, error) {
 		}
 		delivered = true
 
-		s.notify(ctx, s.observeHost(host.Name, func(st *hostState, now time.Time) []Event { return st.observeEvent(host.Name, event, now) }))
+		s.notify(ctx, s.observeHost(host, func(st *hostState, now time.Time) []Event { return st.observeEvent(host.Name, event, now) }))
 		if event.Status != nil {
 			s.pushKeyset(ctx, host, event.Status.KeysetVersion)
 		}

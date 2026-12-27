@@ -59,6 +59,7 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 
 	return agent.HostInfo{
 		OS:       prettyName(string(osRelease)),
+		Model:    hardwareModel(),
 		BootID:   strings.TrimSpace(string(bootID)),
 		BootTime: time.Unix(int64(bootTime), 0).UTC(),
 		Load1:    load1,
@@ -69,6 +70,20 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 			TotalBytes: fs.Blocks * uint64(fs.Bsize),
 		}},
 	}, nil
+}
+
+func hardwareModel() string {
+	if model, err := os.ReadFile("/proc/device-tree/model"); err == nil {
+		return strings.TrimRight(string(model), "\x00\n")
+	}
+
+	field := "product_name"
+	// Lenovo keeps its machine type in product_name and the model name in product_version.
+	if vendor, _ := os.ReadFile("/sys/class/dmi/id/sys_vendor"); strings.TrimSpace(string(vendor)) == "LENOVO" {
+		field = "product_version"
+	}
+	model, _ := os.ReadFile("/sys/class/dmi/id/" + field)
+	return strings.TrimSpace(string(model))
 }
 
 type cpuTicks struct {

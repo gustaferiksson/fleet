@@ -2,7 +2,7 @@ import Foundation
 
 struct WatchedHost: Decodable {
     enum State: String, Decodable {
-        case ok, degraded, unreachable, rebooting, unknown
+        case ok, degraded, unreachable, asleep, rebooting, unknown
 
         init(from decoder: any Decoder) throws {
             self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
@@ -12,11 +12,14 @@ struct WatchedHost: Decodable {
     let name: String
     let addr: String
     let spki: String
+    let group: String?
+    let device: String?
+    let quiet: Bool?
     let state: State
     let lastSeen: Date?
     let alerts: [HostAlert]
 
-    var host: Host { Host(name: name, address: addr, spkiId: spki) }
+    var host: Host { Host(name: name, address: addr, spkiId: spki, group: group, device: device, quiet: quiet) }
 }
 
 struct HostAlert: Decodable, Hashable {

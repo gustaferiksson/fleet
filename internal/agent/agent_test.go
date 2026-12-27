@@ -37,6 +37,7 @@ type fakeHost struct {
 func (h *fakeHost) Info(context.Context) (agent.HostInfo, error) {
 	return agent.HostInfo{
 		OS:       "Fedora CoreOS 43",
+		Model:    "ThinkCentre M720q",
 		BootID:   "5f1e2c7a-8d0b-4c3e-9a61-2b7f04d9e3a1",
 		BootTime: time.Date(2026, 12, 20, 3, 12, 0, 0, time.UTC),
 		Load1:    0.4,

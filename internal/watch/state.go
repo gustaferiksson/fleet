@@ -15,6 +15,10 @@ type Peer struct {
 	Name string `json:"name"`
 	Addr string `json:"addr"`
 	SPKI string `json:"spki"`
+
+	Group  string `json:"group,omitempty"`
+	Device string `json:"device,omitempty"`
+	Quiet  bool   `json:"quiet"`
 }
 
 type Device struct {

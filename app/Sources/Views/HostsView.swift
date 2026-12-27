@@ -11,7 +11,10 @@ struct HostsView: View {
     @State private var path: [Route] = []
     @State private var isEnrolling = false
     @State private var isShowingSettings = false
+    @State private var editing: Host?
+    @State private var columns = 2
     @State private var error: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
     #if os(iOS)
     @Environment(\.scenePhase) private var scenePhase
     @State private var update: AppUpdate?
@@ -19,74 +22,45 @@ struct HostsView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            Form {
+            ScrollView {
                 if !store.hosts.isEmpty {
-                    Section {
-                        FleetSummary(
-                            hosts: store.hosts.map { ($0.name, store.health(of: $0)) },
-                            serviceCount: store.hosts.compactMap { store.readings[$0.name]?.status?.services.count }.reduce(0, +),
-                            checkedAt: store.refreshedAt
-                        )
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
-                    } header: {
-                        #if os(macOS)
-                        Text("Hosts")
-                            .font(.largeTitle.bold())
-                            .foregroundStyle(.primary)
-                            .padding(.bottom, 8)
-                        #endif
-                    }
-                }
-
-                #if os(iOS)
-                if let update {
-                    Section {
-                        Link(destination: AppUpdate.installURL) {
-                            Label("Install Fleet \(update.version)", systemImage: "arrow.down.circle")
-                        }
-                    }
-                }
-                #endif
-
-                if let delayedWatcher {
-                    Section {
-                        Button { isShowingSettings = true } label: {
-                            WatcherDelayRow(lastSeen: delayedWatcher.lastSeen)
-                        }
-                        .foregroundStyle(.primary)
-                    }
-                }
-
-                if store.needsHostPush {
-                    Section {
-                        Button("Send Host List") { Task { await pushHosts() } }
-                    } footer: {
-                        Text("Your watchers have an older host list than this device.")
-                    }
-                }
-
-                ForEach(store.hosts) { host in
-                    Section {
-                        NavigationLink(value: Route.host(host)) {
-                            HostCard(
-                                host: host,
-                                health: store.health(of: host),
-                                status: store.readings[host.name]?.status,
-                                alerts: store.overviews[host.id]?.alerts ?? [],
-                                lastSeen: store.overviews[host.id]?.lastSeen ?? store.readings[host.name]?.reachedAt
+                    VStack(alignment: .leading, spacing: 26) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            #if os(macOS)
+                            Text("Hosts")
+                                .font(.largeTitle.bold())
+                            #endif
+                            FleetSummary(
+                                hosts: store.hosts.map { ($0.name, store.health(of: $0)) },
+                                serviceCount: store.hosts.compactMap { store.readings[$0.name]?.status?.services.count }.reduce(0, +),
+                                checkedAt: store.refreshedAt
                             )
                         }
-                        .swipeActions {
-                            Button("Remove", role: .destructive) { Task { await remove(host) } }
+                        .padding(.horizontal, 4)
+
+                        notices
+
+                        ForEach(groups, id: \.name) { group in
+                            VStack(alignment: .leading, spacing: 12) {
+                                if !group.name.isEmpty {
+                                    Text(group.name)
+                                        .font(.title3.bold())
+                                        .padding(.horizontal, 4)
+                                        .accessibilityAddTraits(.isHeader)
+                                }
+                                grid(of: group.hosts)
+                            }
                         }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
                 }
             }
-            .formStyle(.grouped)
-            #if os(iOS)
-            .listSectionSpacing(12)
-            #endif
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: Int.self) { proxy in
+                proxy.size.width < 600 ? 2 : Int(proxy.size.width / 220)
+            } action: { columns = $0 }
+            .backdrop()
             .overlay {
                 if store.hosts.isEmpty {
                     ContentUnavailableView {
@@ -96,6 +70,7 @@ struct HostsView: View {
                     } actions: {
                         Button("Enroll Host") { isEnrolling = true }
                             .buttonStyle(.glassProminent)
+                            .foregroundStyle(Color.canvas)
                     }
                 }
             }
@@ -126,6 +101,7 @@ struct HostsView: View {
             }
             .sheet(isPresented: $isEnrolling) { EnrollView() }
             .sheet(isPresented: $isShowingSettings) { SettingsView() }
+            .sheet(item: $editing) { HostEditView(host: $0) }
             .alert("Could Not Update Watchers", isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") {}
             } message: {
@@ -145,7 +121,97 @@ struct HostsView: View {
             #endif
             .refreshable { await store.refresh() }
             .onChange(of: store.openedLink, initial: true) { openLink() }
-            .onChange(of: store.hosts) { openLink() }
+            .onChange(of: store.hosts) {
+                closeRemovedHosts()
+                openLink()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var notices: some View {
+        #if os(iOS)
+        if let update {
+            Link(destination: AppUpdate.installURL) {
+                Label("Install Fleet \(update.version)", systemImage: "arrow.down.circle")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .background(Color.card, in: .rect(cornerRadius: 26))
+            }
+        }
+        #endif
+
+        if let delayedWatcher {
+            Button { isShowingSettings = true } label: {
+                WatcherDelayRow(lastSeen: delayedWatcher.lastSeen)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .background(Color.card, in: .rect(cornerRadius: 26))
+            }
+            .buttonStyle(.plain)
+        }
+
+        if store.needsHostPush {
+            Button { Task { await pushHosts() } } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Send Host List")
+                        .foregroundStyle(Color.accentColor)
+                    Text("Your watchers have an older host list than this device.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .background(Color.card, in: .rect(cornerRadius: 26))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var groups: [(name: String, hosts: [Host])] {
+        Dictionary(grouping: store.hosts) { $0.group ?? "" }
+            .map { (name: $0.key, hosts: $0.value) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private func grid(of hosts: [Host]) -> some View {
+        let columns = typeSize.isAccessibilitySize ? 1 : columns
+        let rows = stride(from: 0, to: hosts.count, by: columns).map { Array(hosts[$0..<min($0 + columns, hosts.count)]) }
+
+        return Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+            ForEach(rows, id: \.first?.id) { row in
+                let isWide = columns == 2 && row.count == 1
+                GridRow {
+                    ForEach(row) { host in
+                        tile(for: host, isWide: isWide)
+                            .gridCellColumns(isWide ? 2 : 1)
+                    }
+                    if !isWide {
+                        ForEach(row.count..<columns, id: \.self) { _ in
+                            Color.clear
+                                .gridCellUnsizedAxes(.vertical)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func tile(for host: Host, isWide: Bool) -> some View {
+        NavigationLink(value: Route.host(host)) {
+            HostTile(
+                host: host,
+                model: store.model(of: host),
+                health: store.health(of: host),
+                status: store.readings[host.name]?.status,
+                alerts: store.overviews[host.id]?.alerts ?? [],
+                lastSeen: store.overviews[host.id]?.lastSeen ?? store.readings[host.name]?.reachedAt,
+                isWide: isWide
+            )
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Edit", systemImage: "slider.horizontal.3") { editing = host }
         }
     }
 
@@ -162,13 +228,12 @@ struct HostsView: View {
         path = [.host(host)] + (link.service.map { [.logs(host, service: $0)] } ?? [])
     }
 
-    private func remove(_ host: Host) async {
-        guard let index = store.hosts.firstIndex(of: host) else { return }
-
-        do {
-            try await store.remove(atOffsets: IndexSet(integer: index))
-        } catch {
-            self.error = error.localizedDescription
+    private func closeRemovedHosts() {
+        path.removeAll { route in
+            switch route {
+            case .host(let host), .logs(let host, _): !store.hosts.contains { $0.id == host.id }
+            case .history: false
+            }
         }
     }
 
@@ -190,33 +255,20 @@ struct FleetSummary: View {
         let headline = headline
         HStack(spacing: 12) {
             Image(systemName: headline.health == .unreachable ? "xmark.circle.fill" : headline.health.symbol)
-                .font(.title)
+                .font(.largeTitle)
                 .foregroundStyle(headline.health.color)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(headline.title)
                     .font(.title2.bold())
-                    .lineLimit(1)
 
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(counts)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer(minLength: 0)
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        if let checked = checked(at: context.date) {
-                            Text(checked)
-                                .lineLimit(1)
-                        }
-                    }
-                    .layoutPriority(1)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text([counts, checked(at: context.date)].compactMap(\.self).joined(separator: ", "))
                 }
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .padding(.trailing, 4)
             }
         }
-        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
     }
 
@@ -253,7 +305,7 @@ struct FleetSummary: View {
         guard let checkedAt else { return nil }
 
         let elapsed = date.timeIntervalSince(checkedAt)
-        return elapsed < 5 ? "Checked just now" : "Checked \(Duration.seconds(elapsed).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1))) ago"
+        return elapsed < 5 ? "checked just now" : "checked \(Duration.seconds(elapsed).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1))) ago"
     }
 }
 
@@ -275,155 +327,13 @@ struct WatcherDelayRow: View {
     }
 }
 
-struct HostCard: View {
-    let host: Host
-    let health: HostHealth
-    let status: HostStatus?
-    let alerts: [HostAlert]
-    let lastSeen: Date?
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: health.symbol)
-                .font(.title2)
-                .foregroundStyle(health.color)
-                .frame(width: 32)
-
-            VStack(alignment: .leading, spacing: 4) {
-                ViewThatFits(in: .horizontal) {
-                    titleRow(state: stateTitle)
-                    titleRow(state: health.title)
-                }
-
-                detailRow
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private var stateTitle: String {
-        guard case .failing = health, problems.count == 1, let problem = problems.first else { return health.title }
-        return "\(problem) failing"
-    }
-
-    private func titleRow(state: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(host.name)
-                .font(.headline)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            if health != .ok {
-                Text(state)
-                    .font(.subheadline)
-                    .foregroundStyle(health.color)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var detailRow: some View {
-        let items = detailItems
-        if health == .unreachable || status == nil {
-            Group {
-                if let lastSeen {
-                    Text("Last seen \(Text(lastSeen, format: .relative(presentation: .numeric, unitsStyle: .narrow)))")
-                } else {
-                    Text(host.address)
-                }
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                ForEach(0..<items.count, id: \.self) { dropped in
-                    HStack(spacing: 12) {
-                        ForEach(items.dropFirst(dropped)) { item in
-                            HStack(spacing: 4) {
-                                Image(systemName: item.symbol)
-                                    .foregroundStyle(.secondary)
-                                item.value
-                                    .foregroundStyle(item.tint)
-                            }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(item.label)
-                        }
-                    }
-                    .fixedSize()
-                }
-            }
-            .font(.footnote)
-            .monospacedDigit()
-            .lineLimit(1)
-        }
-    }
-
-    private struct DetailItem: Identifiable {
-        let symbol: String
-        let value: Text
-        let tint: Color
-        let label: String
-
-        var id: String { symbol }
-    }
-
-    private var detailItems: [DetailItem] {
-        guard let status else { return [] }
-
-        let disk = Double(status.disk.usedBytes) / Double(max(status.disk.totalBytes, 1))
-        let memory = Double(status.memory.usedBytes) / Double(max(status.memory.totalBytes, 1))
-        let percent = FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0))
-        let uptime = Duration.seconds(Date.now.timeIntervalSince(status.bootTime)).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1))
-        let staleSince = lastSeen.flatMap { $0 < .now - 120 ? $0 : nil }
-        let seen = staleSince.map {
-            DetailItem(symbol: "antenna.radiowaves.left.and.right", value: Text($0, format: .relative(presentation: .numeric, unitsStyle: .narrow)), tint: .secondary, label: "Last seen \($0.formatted(.relative(presentation: .numeric)))")
-        }
-        return [seen].compactMap(\.self) + [
-            DetailItem(symbol: "clock", value: Text(uptime), tint: .secondary, label: "Up \(uptime)"),
-            DetailItem(symbol: "square.stack.3d.up", value: Text("\(status.services.count)"), tint: .secondary, label: "\(status.services.count) services"),
-            DetailItem(symbol: "internaldrive", value: Text(disk, format: percent), tint: UsageBar.tint(for: disk), label: "Disk \(disk.formatted(percent))"),
-            DetailItem(symbol: "memorychip", value: Text(memory, format: percent), tint: UsageBar.tint(for: memory), label: "Memory \(memory.formatted(percent))"),
-        ]
-    }
-
-    private var problems: [String] {
-        let fromAlerts = alerts.filter { $0.kind != "unreachable" }.map { $0.service.map { Service.displayName(of: $0) } ?? $0.summary }
-        return fromAlerts.isEmpty ? (status?.services.filter { $0.state == .failed }.map(\.name) ?? []) : fromAlerts
-    }
-}
-
-struct UsageBar: View {
-    let fraction: Double
-
-    var body: some View {
-        Capsule()
-            .fill(.quaternary)
-            .frame(height: 4)
-            .overlay(alignment: .leading) {
-                GeometryReader { proxy in
-                    Capsule()
-                        .fill(Self.tint(for: fraction))
-                        .frame(width: max(proxy.size.width * min(max(fraction, 0), 1), 4))
-                }
-            }
-            .accessibilityHidden(true)
-    }
-
-    static func tint(for fraction: Double) -> Color {
-        if fraction > 0.9 { return .red }
-        if fraction > 0.8 { return .orange }
-        return .secondary
-    }
-}
-
 extension HostHealth {
     var title: String {
         switch self {
         case .ok: "OK"
         case .failing(let count): "\(count) failing"
         case .unreachable: "Unreachable"
+        case .asleep: "Asleep"
         case .rebooting: "Rebooting"
         case .unknown: "Unknown"
         }
@@ -434,6 +344,7 @@ extension HostHealth {
         case .ok: "checkmark.circle.fill"
         case .failing: "exclamationmark.triangle.fill"
         case .unreachable: "xmark.octagon.fill"
+        case .asleep: "moon.circle.fill"
         case .rebooting: "arrow.clockwise"
         case .unknown: "questionmark.circle.fill"
         }
@@ -442,9 +353,9 @@ extension HostHealth {
     var color: Color {
         switch self {
         case .ok: .green
-        case .failing: .orange
+        case .failing: Color(.caution)
         case .unreachable: .red
-        case .rebooting, .unknown: .gray
+        case .asleep, .rebooting, .unknown: .gray
         }
     }
 }
