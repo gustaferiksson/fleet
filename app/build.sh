@@ -2,7 +2,8 @@
 # Builds Fleet for the iOS Simulator and macOS with zero warnings; `./build.sh test` also runs the unit tests, `./build.sh mac-test` runs them on macOS,
 # `./build.sh device` builds and installs on the paired iPhone, `./build.sh mac` builds and installs /Applications/Fleet.app,
 # `./build.sh appstore <version>` uploads a build to App Store Connect, signed with the installed `Fleet App Store` and `Fleet Widgets App Store` profiles.
-# Device, mac and appstore builds need ASC_KEY_ID and ASC_ISSUER_ID in the environment, ../.env or the login keychain (device also FLEET_DEVICE, the UDID), and the key in ~/.appstoreconnect/private_keys.
+# `./build.sh mac-release <version>` exports build/mac-export/Fleet.app, signed with the installed `Fleet Developer ID` profile, for scripts/release.sh.
+# Device, mac, mac-release and appstore builds need ASC_KEY_ID and ASC_ISSUER_ID in the environment, ../.env or the login keychain (device also FLEET_DEVICE, the UDID), and the key in ~/.appstoreconnect/private_keys.
 set -euo pipefail
 cd "$(dirname "$0")"
 [[ -f ../.env ]] && { set -a; source ../.env; set +a; }
@@ -46,6 +47,18 @@ if [[ "$MODE" == mac ]]; then
   rm -rf /Applications/Fleet.app
   ditto build/Build/Products/Debug/Fleet.app /Applications/Fleet.app
   echo "✅ Installed /Applications/Fleet.app"
+  exit 0
+fi
+
+if [[ "$MODE" == mac-release ]]; then
+  VERSION="${2:?usage: ./build.sh mac-release <version>}"
+  echo "▸ Archiving Fleet ${VERSION} for macOS…"
+  rm -rf build/Fleet-mac.xcarchive build/mac-export
+  CONFIGURATION=Release signed -destination "generic/platform=macOS" -archivePath build/Fleet-mac.xcarchive MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$(date +%Y%m%d%H%M)" archive
+  xcodebuild -exportArchive -quiet -archivePath build/Fleet-mac.xcarchive -exportPath build/mac-export -exportOptionsPlist ExportOptions-mac.plist
+  codesign -d --entitlements - --xml build/mac-export/Fleet.app 2>/dev/null | plutil -extract 'com\.apple\.developer\.aps-environment' raw - | grep -qx production \
+    || { echo "✗ Fleet.app is not signed for production pushes"; exit 1; }
+  echo "✅ Built build/mac-export/Fleet.app"
   exit 0
 fi
 
