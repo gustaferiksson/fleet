@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fleet: your servers, on your iPhone</title>
+<meta name="description" content="See what runs on your servers, get a push when something fails, and restart or reboot with Face ID.">
+<link rel="canonical" href="https://fleet.gustaf.dev/">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Fleet">
+<meta property="og:title" content="Fleet: your servers, on your iPhone">
+<meta property="og:description" content="See what runs on your servers, get a push when something fails, and restart or reboot with Face ID.">
+<meta property="og:url" content="https://fleet.gustaf.dev/">
+<meta property="og:image" content="https://fleet.gustaf.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.png">
+<style>
+:root { color-scheme: light dark; --canvas: #f2f2f7; --card: #fff; --ink: #000; --muted: #6c6c70; --tint: #8d2348; --on-tint: #fff; --fill: rgb(120 120 128 / .16) }
+@media (prefers-color-scheme: dark) { :root { --canvas: #000; --card: #1c1c1e; --ink: #fff; --muted: #98989f; --tint: #ff9db8; --on-tint: #3a0a1c; --fill: rgb(120 120 128 / .32) } }
+* { box-sizing: border-box }
+html, body { margin: 0 }
+body { background: var(--canvas); color: var(--ink); font: 17px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; -webkit-font-smoothing: antialiased }
+main { max-width: 752px; margin: 0 auto; padding: 88px 16px 56px }
+header { text-align: center }
+.icon { display: block; width: 128px; height: 128px; margin: 0 auto }
+h1 { margin: 24px 0 0; font-size: 64px; line-height: 1.05; font-weight: 700; letter-spacing: -.02em }
+.caption { margin: 10px 0 0; font-size: 28px; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; color: var(--tint) }
+.lede { max-width: 540px; margin: 18px auto 0; color: var(--muted); font-size: 19px }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 32px }
+.primary { display: inline-flex; align-items: center; height: 50px; padding: 0 24px; border-radius: 25px; background: var(--tint); color: var(--on-tint); font-weight: 600; text-decoration: none }
+.command { display: inline-flex; align-items: center; gap: 12px; max-width: 100%; min-height: 50px; padding: 7px 7px 7px 20px; border-radius: 25px; background: var(--card); font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; text-align: left }
+.command code { min-width: 0; font: inherit }
+.command button { flex: none; height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: var(--fill); color: var(--ink); font: 600 15px -apple-system, system-ui, sans-serif; cursor: pointer }
+.req { margin: 14px 0 0; color: var(--muted); font-size: 15px }
+.shots { display: grid; grid-template-columns: repeat(2, minmax(0, 320px)); gap: 24px; justify-content: center; margin-top: 64px }
+.shots img { display: block; width: 100%; height: auto }
+h2 { margin: 40px 0 12px; padding: 0 4px; font-size: 20px; line-height: 1.25; font-weight: 600 }
+.shots + h2 { margin-top: 64px }
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.tile { padding: 20px; border-radius: 26px; background: var(--card) }
+.tile.wide { grid-column: 1 / -1 }
+.tile h3 { margin: 0; font-size: 17px; font-weight: 600 }
+.tile p { margin: 4px 0 0; color: var(--muted); font-size: 15px }
+footer { margin-top: 56px; color: var(--muted); font-size: 15px; text-align: center }
+footer a { color: var(--tint); text-decoration: none }
+footer a:hover { text-decoration: underline }
+@media (max-width: 560px) { main { padding-top: 56px } h1 { font-size: 48px } .caption { font-size: 22px } .lede { font-size: 17px } .command { gap: 10px; padding-left: 16px; font-size: 12px } .command button { padding: 0 12px } .shots { gap: 12px; margin-top: 48px } .tiles { grid-template-columns: minmax(0, 1fr) } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img class="icon" src="icon.png" alt="" width="128" height="128">
+    <h1>Fleet</h1>
+    <p class="caption">Your servers, on your iPhone.</p>
+    <p class="lede">See what runs on your servers, get a push when something fails, and restart or reboot with Face ID.</p>
+    <div class="actions">
+      <span class="command"><code>curl -fsSL https://fleet.gustaf.dev/install.sh | sh</code><button type="button" id="copy">Copy</button></span>
+      <a class="primary" href="https://github.com/gustaferiksson/fleet">View on GitHub</a>
+    </div>
+    <p class="req">For Linux with systemd and macOS on Apple silicon. You build the app with Xcode.</p>
+  </header>
+  <div class="shots">
+    <picture><source media="(prefers-color-scheme: dark)" srcset="hosts-dark.webp"><img src="hosts-light.webp" alt="The Hosts screen with servers as tiles in the groups Cloud, Garden and Office" width="720" height="1522"></picture>
+    <picture><source media="(prefers-color-scheme: dark)" srcset="host-dark.webp"><img src="host-light.webp" alt="A host with CPU, memory and disk gauges and its failing services on top" width="720" height="1522"></picture>
+  </div>
+  <h2>Know</h2>
+  <div class="tiles">
+    <section class="tile"><h3>Services</h3><p>Podman quadlets, systemd units and launchd daemons. Failing ones come first.</p></section>
+    <section class="tile"><h3>Notifications</h3><p>A push when a service fails, a host is unreachable or a disk is 90% full.</p></section>
+    <section class="tile wide"><h3>Laptops</h3><p>A laptop that goes away shows as asleep and doesn't notify you. Its failing services still do.</p></section>
+  </div>
+  <h2>Act</h2>
+  <div class="tiles">
+    <section class="tile"><h3>Restart and reboot</h3><p>Behind Face ID or Touch ID. SSH and the VPN are protected, so you can't lock yourself out.</p></section>
+    <section class="tile"><h3>Logs</h3><p>The last lines of any service, or follow them live.</p></section>
+  </div>
+  <h2>Trust</h2>
+  <div class="tiles">
+    <section class="tile wide"><h3>Private</h3><p>The app talks to your servers directly over Tailscale, NetBird or ZeroTier. Fleet never listens on the LAN, and there is no account.</p></section>
+    <section class="tile"><h3>Keys</h3><p>Every device signs its requests with keys in its Secure Enclave. Being on the VPN is not enough.</p></section>
+    <section class="tile"><h3>Updates</h3><p>Hosts install signed releases on their own and roll back if the agent doesn't come back.</p></section>
+  </div>
+  <footer><a href="https://github.com/gustaferiksson/fleet">GitHub</a> · <a href="https://github.com/gustaferiksson/fleet/blob/main/docs/DESIGN.md">How it works</a></footer>
+</main>
+<script>
+document.getElementById("copy").addEventListener("click", async e => {
+  await navigator.clipboard.writeText("curl -fsSL https://fleet.gustaf.dev/install.sh | sh")
+  e.target.textContent = "Copied"
+  setTimeout(() => { e.target.textContent = "Copy" }, 1500)
+})
+</script>
+</body>
+</html>

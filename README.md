@@ -8,9 +8,15 @@
 
 See what runs where, get a push when something fails, and restart or reboot with Face ID.
 
-[Latest release](https://github.com/gustaferiksson/fleet/releases/latest) · [Install](#install) · [How it works](docs/DESIGN.md) · Runs on Linux with systemd and macOS on Apple silicon
+[Website](https://fleet.gustaf.dev) · [Latest release](https://github.com/gustaferiksson/fleet/releases/latest) · [Install](#install) · [How it works](docs/DESIGN.md) · Runs on Linux with systemd and macOS on Apple silicon
 
 </div>
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/hosts-dark.webp"><img src="docs/images/hosts-light.webp" width="300" alt="Fleet's Hosts screen: servers as tiles in the groups Cloud, Garden and Office"></picture>
+  &nbsp;&nbsp;
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/host-dark.webp"><img src="docs/images/host-light.webp" width="300" alt="A host in Fleet with CPU, memory and disk gauges and its failing services on top"></picture>
+</p>
 
 ## What it does
 
@@ -33,7 +39,7 @@ Fleet keeps an eye on a handful of personal servers. One small Go binary runs on
 Run this on every host:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/gustaferiksson/fleet/main/install.sh | sh
+curl -fsSL https://fleet.gustaf.dev/install.sh | sh
 ```
 
 It downloads the build for that machine, starts the agent on the host's overlay address, schedules the daily update and prints a QR code to scan with the app. If it finds no overlay address, or several, add the one to use: `| sh -s -- --listen 100.x.y.z:7443`.
