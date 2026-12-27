@@ -4,9 +4,9 @@
 
 # Fleet
 
-**Status, logs and restarts for your servers.**
+**See what broke. Fix it from your phone.**
 
-See what runs where, find out what failed, and restart or reboot with Face ID.
+Services, logs, CPU, memory and disk for all your Linux servers and Macs. Restart a service or reboot a machine with Face ID, directly over your VPN. No account and no cloud.
 
 [Website](https://fleet.gustaf.dev) · [Latest release](https://github.com/gustaferiksson/fleet/releases/latest) · [Install](#install) · [How it works](docs/DESIGN.md) · Runs on Linux with systemd and macOS on Apple silicon
 
