@@ -137,7 +137,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		Name     string    `json:"name"`
 		Primary  bool      `json:"primary"`
 		LastPoll time.Time `json:"lastPoll,omitzero"`
-	}{s.opts.Name, s.opts.Primary == nil, s.lastPoll}
+		Push     bool      `json:"push"`
+	}{s.opts.Name, s.opts.Primary == nil, s.lastPoll, s.push != nil}
 	s.mu.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")

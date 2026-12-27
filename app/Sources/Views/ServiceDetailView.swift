@@ -2,6 +2,7 @@ import LocalAuthentication
 import SwiftUI
 
 struct ServiceDetailView: View {
+    @Environment(HostStore.self) private var store
     let host: Host
     @State private var service: Service
     @State private var isConfirmingRestart = false
@@ -35,9 +36,7 @@ struct ServiceDetailView: View {
             }
 
             Section {
-                NavigationLink("Logs") {
-                    LogsView(host: host, service: service.id)
-                }
+                NavigationLink("Logs", value: Route.logs(host, service: service.id))
             }
 
             Section {
@@ -56,6 +55,7 @@ struct ServiceDetailView: View {
         .formStyle(.grouped)
         .navigationTitle(service.id)
         .toolbarTitleDisplayMode(.inline)
+        .backdrop()
         .refreshable { await refresh() }
     }
 
@@ -65,7 +65,7 @@ struct ServiceDetailView: View {
         defer { isRestarting = false }
 
         do {
-            let key = try await DeviceKeys.actionKey(reason: "Restart \(service.id) on \(host.name).")
+            let key = try await store.actionKey(reason: "Restart \(service.id) on \(host.name).")
             try await AgentClient(address: host.address, spkiId: host.spkiId).restart(service: service.id, signedBy: key)
         } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
             return
@@ -75,11 +75,12 @@ struct ServiceDetailView: View {
         }
 
         await refresh()
+        await store.refresh()
     }
 
     private func refresh() async {
         do {
-            let status = try await AgentClient(address: host.address, spkiId: host.spkiId).status(signedBy: DeviceKeys.readKey())
+            let status = try await AgentClient(address: host.address, spkiId: host.spkiId).status(signedBy: store.readKey())
             guard let current = status.services.first(where: { $0.id == service.id }) else {
                 error = "\(host.name) no longer reports \(service.id)."
                 return

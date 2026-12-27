@@ -143,18 +143,18 @@ Permissions (written by `install`):
 `fleet install`, as root, in order:
 
 1. Checks polkit (above) and copies `/usr/lib/group`'s `systemd-journal` line into `/etc/group` if needed.
-2. Writes `config.json` only when it is missing: `name` is the hostname, `listen` is `--listen` or the one detected overlay address on port 7443. An existing config is kept as is; `--listen` replaces only its `listen`, and `--watch` adds `watch.listen` (the agent's address, port 7444) and `watch.apnsKeyId` when missing. `--listen` must be `addr:port` with a specific address; wildcards are refused. `--apns-key-id` is required the first time `--watch` runs.
+2. Writes `config.json` only when it is missing: `name` is the hostname, `listen` is `--listen` or the one detected overlay address on port 7443. An existing config is kept as is; `--listen` replaces only its `listen`, and `--watch` adds `watch.listen` (the agent's address, port 7444) when missing and sets `watch.apnsKeyId` when `--apns-key-id` is given. `--listen` must be `addr:port` with a specific address; wildcards are refused. Without a `watch.apnsKeyId` the watcher runs but sends no pushes; to add one later, run `fleet install --watch --apns-key-id <id>`.
 3. Writes the units (agent, watcher with `--watch`, `fleet-update.service` and `fleet-update.timer`) and the polkit rule, creates or updates user `fleet` (and `fleet-watch` with `--watch`), and copies its own executable to `/usr/local/bin/fleet` (write then rename; skipped when it already is that file).
    With `--watch` it stops the watcher and moves `watch.json`, `watch-key.pem` and `watch-tls-key.pem` from `/var/lib/fleet` (where watchers installed before `fleet-watch` kept them) to `/var/lib/fleet-watch` (0700, owned by `fleet-watch`); it refuses a file that is a symlink or has other hard links. Until `fleet install --watch` runs again, a self-updated watcher keeps the old unit and `/var/lib/fleet` (it takes its state directory from systemd's `$STATE_DIRECTORY`).
 4. `daemon-reload`, enables and restarts `fleet-agent.service`, enables and starts `fleet-update.timer` (and `fleet-watch.service` with `--watch`), then prints one enrollment QR (agent and, with `--watch`, watcher; see Enrolling a host), retrying for 15 s while they start.
 
-Without `/etc/fleet/apns.p8`, `--watch` still renders and enables `fleet-watch.service`, then stops with an error saying where to copy the key; rerun after copying it. When the key is there, `install` makes it root:root 0600. The unit also has `AssertPathExists=/etc/fleet/apns.p8`, so a missing key fails it once and clearly instead of restart-looping.
+With a `watch.apnsKeyId` but no `/etc/fleet/apns.p8`, `--watch` still renders and enables `fleet-watch.service`, then stops with an error saying where to copy the key; rerun after copying it. When the key is there, `install` makes it root:root 0600. The unit then also has `AssertPathExists=/etc/fleet/apns.p8`, so a missing key fails it once and clearly instead of restart-looping.
 
 `fleet uninstall` disables and stops both units and the update timer, then removes them, `fleet-update.service`, the polkit rule, `/etc/fleet`, `/var/lib/fleet`, `/var/lib/fleet-watch`, `/var/lib/fleet-update`, `/usr/local/bin/fleet` and `fleet.prev`, and deletes users `fleet` and `fleet-watch`.
 
 ### Install (macOS)
 
-`fleet install`, as root: writes `config.json` with the same rules as Linux (`name` is the hostname without `.local`; the detected address is the one in 100.64.0.0/10 on a `utun` interface), then the LaunchDaemons `dev.gustaf.fleet.agent` (and `dev.gustaf.fleet.watch` with `--watch`), both `RunAtLoad`, `KeepAlive`, root, stderr to `/Library/Logs/fleet/`, and `dev.gustaf.fleet.update` (`StartCalendarInterval` daily, hour 0 to 5 and minute derived from the hostname). It copies its binary to `/Library/Application Support/fleet/bin/fleet` (root-owned, unlike `/usr/local/bin`, which Homebrew and other installers often hand to the admin user; the daemons run as root, so they must not run a file a user can replace), replaces `/usr/local/bin/fleet` with a symlink to it, runs `launchctl bootout` then `bootstrap` for each daemon and prints the enrollment QR. Without `/Library/Application Support/fleet/apns.p8`, `--watch` writes the watcher's plist but does not load it, and stops with an error saying where to copy the key; with it, `install` makes it root:wheel 0600. `fleet update` on a Mac installed before the move keeps updating `/usr/local/bin/fleet` until `fleet install` runs again.
+`fleet install`, as root: writes `config.json` with the same rules as Linux (`name` is the hostname without `.local`; the detected address is the one in 100.64.0.0/10 on a `utun` interface), then the LaunchDaemons `dev.gustaf.fleet.agent` (and `dev.gustaf.fleet.watch` with `--watch`), both `RunAtLoad`, `KeepAlive`, root, stderr to `/Library/Logs/fleet/`, and `dev.gustaf.fleet.update` (`StartCalendarInterval` daily, hour 0 to 5 and minute derived from the hostname). It copies its binary to `/Library/Application Support/fleet/bin/fleet` (root-owned, unlike `/usr/local/bin`, which Homebrew and other installers often hand to the admin user; the daemons run as root, so they must not run a file a user can replace), replaces `/usr/local/bin/fleet` with a symlink to it, runs `launchctl bootout` then `bootstrap` for each daemon and prints the enrollment QR. With a `watch.apnsKeyId` but no `/Library/Application Support/fleet/apns.p8`, `--watch` writes the watcher's plist but does not load it, and stops with an error saying where to copy the key; with it, `install` makes it root:wheel 0600. `fleet update` on a Mac installed before the move keeps updating `/usr/local/bin/fleet` until `fleet install` runs again.
 
 Agent and watcher both run as root on macOS. The agent needs root to kickstart system daemons and read their logs, and macOS has no polkit-style grant that would let a service user do only that; a separate watcher user would protect nothing from a root agent on the same Mac. The watcher's network-facing code therefore runs as root there, which is acceptable only because a Mac watcher is optional: put the primary watcher on Linux, where it runs as `fleet-watch`.
 
@@ -256,7 +256,7 @@ The ed25519 private key lives in 1Password and is used only by `scripts/release.
 
 ## Watcher
 
-Runs as a second service: on Linux `fleet-watch.service` (user `fleet-watch`, the agent's hardening, plus `LoadCredential=apns.p8:/etc/fleet/apns.p8` and `AssertPathExists=` on it; `StateDirectory=fleet-watch` (0700) and `RuntimeDirectory=fleet-watch`, so stopping one unit does not remove the other's socket), on macOS the LaunchDaemon `dev.gustaf.fleet.watch` (root, like the agent, sharing its state directory). It refuses to start when the APNs key file at the configured path is readable by group or others. Its state:
+Runs as a second service: on Linux `fleet-watch.service` (user `fleet-watch`, the agent's hardening, plus `LoadCredential=apns.p8:/etc/fleet/apns.p8` and `AssertPathExists=` on it when `watch.apnsKeyId` is set; `StateDirectory=fleet-watch` (0700) and `RuntimeDirectory=fleet-watch`, so stopping one unit does not remove the other's socket), on macOS the LaunchDaemon `dev.gustaf.fleet.watch` (root, like the agent, sharing its state directory). With a `watch.apnsKeyId` it refuses to start when the APNs key file is missing or readable by group or others; without one it sends no pushes but keeps the same history and host states. Its state:
 
 | File | |
 |---|---|
@@ -279,7 +279,7 @@ Same TLS pinning and request signing. Enrolled with the agent's QR flow: `fleet 
 | Endpoint | Role | |
 |---|---|---|
 | `POST /enroll` `{token, keyset}` | one-time token | same rules as an agent; answers `{name, key}`, `key` being the watcher's status key, which the app then adds to the key set |
-| `GET /health` | status, read | `{name, primary, lastPoll}`; `lastPoll` is when it last heard from any agent |
+| `GET /health` | status, read | `{name, primary, lastPoll, push}`; `lastPoll` is when it last heard from any agent, `push` whether it has an APNs key |
 | `GET /hosts` | read | bare array: `{name, addr, spki, group, device, quiet, state, lastSeen, alerts}` per host |
 | `GET /history` | read | bare array, oldest first, of the last 500 events this watcher pushed: `{time, host, kind, service, message, resolved, since}`; `message` is the push body and `since` when the alert fired. Sample: `protocol/fixtures/history.json` |
 | `PUT /hosts` | action | bare array of `{name, addr, spki, group, device, quiet}`, the full list (the app writes it to every watcher); names unique, no `/` or control characters. `group` and `device` (the picture the user chose) are optional and only shown by the app; `quiet` hosts are expected to go away (a laptop) |
@@ -317,7 +317,7 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 ## App
 
 - Hosts: the device's own list (from enrollment or the join code), with state and alerts from the primary watcher's `/hosts` (secondary if the primary is down) matched by SPKI id, showing each watcher's last-seen time. Addresses and SPKI ids from `/hosts` are never used. Group, device picture and `quiet` are edited per host and kept on the watchers, so every device shows the same; a device with an unsent host list keeps its own until it is sent.
-- Pictures: chosen from `model`, or by hand. The photos and the Golden Gate background are not ours, so `app/Sources/Photos.xcassets` is not in the repo; without it the app shows a server symbol and no background setting.
+- Pictures: chosen from `model`, or by hand. The device pictures are rendered by `app/icon/render-devices.swift`, and other models show a server symbol.
 - Host: its services (fetched from the agent directly), reboot (Face ID plus confirmation).
 - Service: state, restart count, image, logs (tail and follow), restart (Face ID).
 - A notification tap opens that service's logs.
@@ -325,8 +325,13 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 - Settings: devices (add, revoke), watchers, enroll host (QR scanner).
 - Talks to agents and watchers directly over the overlay; pushes arrive without it.
 - Logs stay in memory, never in on-disk caches.
-- Bundle id `dev.gustaf.fleet`, team 82K3YC8HVF. Debug builds from Xcode register sandbox tokens, the released Ad Hoc build production ones.
-- iOS update: each release carries `Fleet.ipa` and its install manifest `Fleet.plist`. When the app becomes active it reads `releases/latest/download/Fleet.plist`, and when that version is newer Hosts shows a row that opens the `itms-services` install. Debug builds never check. The Mac app does not update itself.
+- Bundle id `dev.gustaf.fleet`, team 82K3YC8HVF. Debug builds from Xcode register sandbox tokens, the App Store build production ones.
+- iOS update: when the app becomes active it asks Apple's lookup service for the App Store version, and when that is newer Hosts shows a row that opens the App Store page. Debug builds never check. The Mac app does not update itself.
+- Push needs the APNs key of the team that signed the app, so nobody else's watcher can push to the App Store build. The app asks for notification permission and mentions notifications only when a watcher's `/health` says it can push, or does not say (watchers from before the field all have a key).
+- iPad and iPhone Duo open: a split view with the hosts on the left and the selected host on the right. iPhone and Duo closed show one column. The Mac keeps a single stack.
+- Widgets (iOS): `FleetWidgets` compiles the app's store, network and key code and refreshes on its own about every 20 min with the shared read key. The app hands it the hosts, watchers and last readings through the app group `group.dev.gustaf.fleet`; it never writes back. When nothing answers (VPN off, device locked) it keeps the last result with its time.
+- App Transport Security allows local addresses and 100.64.0.0/10, because agents use pinned self-signed certificates.
+- Demo: "Try the Demo" on the empty first screen switches to a store of its own with made-up hosts. Their addresses end in `.example`, which is reserved, and `DemoServer`, a `URLProtocol`, answers for them inside the app.
 
 ## Repo
 
@@ -341,8 +346,9 @@ protocol/fixtures/  golden JSON both ways: Go writes status/hosts, Swift decodes
                     *-signed-request.json; go-* are Go's own samples
 app/                Xcode project
 install.sh          download the latest build and run fleet install
-scripts/release.sh  export the iOS app, cross-compile, sign macOS binary, write and
-                    sign manifest, print the gh command that publishes them
+app/build.sh        build, test and upload the app to App Store Connect
+scripts/release.sh  cross-compile, sign macOS binary, write and sign manifest,
+                    print the gh command that publishes them
 docs/DESIGN.md
 ```
 

@@ -110,9 +110,9 @@ struct EnrollView: View {
     }
 
     private func summary(of enrollment: Enrollment) -> String {
-        let notifications = enrollment.watcher == nil ? "" : "Notifications on."
-        guard !enrollment.unreached.isEmpty else { return notifications }
-        return notifications + " Not reached yet: \(enrollment.unreached.joined(separator: ", ")); open each to bring it up to date."
+        let watching = enrollment.watcher == nil ? "" : store.hasPush ? "Notifications on." : "Your hosts are now being watched."
+        guard !enrollment.unreached.isEmpty else { return watching }
+        return watching + " Not reached yet: \(enrollment.unreached.joined(separator: ", ")); open each to bring it up to date."
     }
 
     private func enroll(_ text: String) {

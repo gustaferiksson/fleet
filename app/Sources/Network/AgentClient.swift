@@ -99,6 +99,9 @@ struct AgentClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = idleTimeout
+        if DemoServer.serves(address) {
+            configuration.protocolClasses = [DemoServer.self]
+        }
         return URLSession(configuration: configuration, delegate: PinnedSessionDelegate(pin: spkiId), delegateQueue: nil)
     }
 }

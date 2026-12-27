@@ -2,6 +2,9 @@ import LocalAuthentication
 import SwiftUI
 
 struct SettingsView: View {
+    static let setupGuide = URL(string: "https://github.com/gustaferiksson/fleet#install")!
+    private static let privacyPolicy = URL(string: "https://github.com/gustaferiksson/fleet/blob/main/PRIVACY.md")!
+
     @Environment(HostStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var ownKeyId: String?
@@ -32,7 +35,7 @@ struct SettingsView: View {
                         }
                     }
                     Button("Add Device") { isAddingDevice = true }
-                        .disabled(store.watchers.isEmpty || store.keySet == nil)
+                        .disabled(store.watchers.isEmpty || store.keySet == nil || store.isDemo)
                 } header: {
                     Text("Devices")
                 } footer: {
@@ -63,10 +66,11 @@ struct SettingsView: View {
                         }
                     }
                     Button("Enroll Host or Watcher") { isEnrolling = true }
+                        .disabled(store.isDemo)
                 } header: {
                     Text("Watchers")
                 } footer: {
-                    Text("Watchers check your hosts around the clock and notify this device when something fails.")
+                    Text("Watchers check your hosts around the clock and \(store.hasPush ? "notify this device when something fails" : "keep a history of what they notice").")
                 }
 
                 if Image(photo: Backdrop.goldenGate.rawValue) != nil {
@@ -77,6 +81,11 @@ struct SettingsView: View {
                             }
                         }
                     }
+                }
+
+                Section {
+                    Link("Setup Guide", destination: Self.setupGuide)
+                    Link("Privacy Policy", destination: Self.privacyPolicy)
                 }
             }
             .formStyle(.grouped)
@@ -103,7 +112,7 @@ struct SettingsView: View {
             .sheet(isPresented: $isAddingDevice) { AddDeviceView() }
             .sheet(isPresented: $isEnrolling) { EnrollView() }
             .task {
-                ownKeyId = try? DeviceKeys.readKey().keyId
+                ownKeyId = try? store.readKey().keyId
                 await store.syncKeySet()
             }
         }

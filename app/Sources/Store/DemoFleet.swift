@@ -1,0 +1,202 @@
+import CryptoKit
+import Foundation
+
+final class DemoFleet {
+    static var shared = DemoFleet()
+
+    private static let hosts = [
+        Host(name: "birdhouse", address: "birdhouse.example:7443", spkiId: "demo-birdhouse", group: "Home", device: "pi-zero-2-w"),
+        Host(name: "juno", address: "juno.example:7443", spkiId: "demo-juno", group: "Home", device: "thinkcentre-m720q"),
+        Host(name: "studio", address: "studio.example:7443", spkiId: "demo-studio", group: "Office", device: "mac-mini"),
+        Host(name: "notebook", address: "notebook.example:7443", spkiId: "demo-notebook", group: "Office", device: "macbook-pro-14", quiet: true),
+        Host(name: "vega", address: "vega.example:7443", spkiId: "demo-vega", group: "Off-site", device: "thinkcentre-m720q"),
+    ]
+
+    private let start = Date.now
+    private var peers = hosts.map { Peer(name: $0.name, addr: $0.address, spki: $0.spkiId, group: $0.group, device: $0.device, quiet: $0.quiet == true) }
+    private var restarts: [String: Date] = [:]
+    private var reboots: [String: Date] = [:]
+
+    static func makeStore() -> HostStore {
+        let suite = "dev.gustaf.fleet.demo"
+        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        defaults.removePersistentDomain(forName: suite)
+        shared = DemoFleet()
+
+        let watcher = Watcher(name: "vega", address: "watcher.example:7444", spkiId: "demo-watcher", isPrimary: true, push: false)
+        let key = P256.Signing.PrivateKey()
+        let keySet = try? KeySet.first(read: key, action: P256.Signing.PrivateKey(), label: deviceName)
+        defaults.set(try? JSONEncoder().encode(hosts), forKey: "hosts")
+        defaults.set(try? JSONEncoder().encode([watcher]), forKey: "watchers")
+        defaults.set(try? JSONEncoder().encode(keySet), forKey: "keyset")
+        return HostStore(defaults: defaults, demoKey: key)
+    }
+
+    func answer(method: String, path: String, host: String, service: String?, body: Data) throws -> Data {
+        guard host != "notebook", !isRebooting(host) else { throw URLError(.cannotConnectToHost) }
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+
+        switch (method, path) {
+        case ("GET", "/status"):
+            return try encoder.encode(status(of: host))
+        case ("GET", "/logs"):
+            return try logs(of: service ?? "", on: host).reduce(into: Data()) { $0 += try encoder.encode($1) + Data("\n".utf8) }
+        case ("POST", "/restart"):
+            guard let service = try JSONDecoder().decode([String: String].self, from: body)["service"] else { throw URLError(.badServerResponse) }
+            restarts["\(host)/\(service)"] = .now
+        case ("POST", "/reboot"):
+            reboots[host] = .now
+        case ("GET", "/health"):
+            return try encoder.encode(WatcherHealth(name: "vega", primary: true, lastPoll: .now, push: false))
+        case ("GET", "/hosts"):
+            return try encoder.encode(peers.map(watched))
+        case ("PUT", "/hosts"):
+            peers = try JSONDecoder().decode([Peer].self, from: body)
+        case ("GET", "/history"):
+            return try encoder.encode(history)
+        case ("PUT", "/keyset"):
+            break
+        default:
+            throw URLError(.unsupportedURL)
+        }
+        return Data()
+    }
+
+    func nextLogLine(of service: String, on host: String) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let message = messages(of: service, on: host).randomElement() ?? ""
+        return try encoder.encode(LogLine(time: .now, priority: 6, message: message)) + Data("\n".utf8)
+    }
+
+    private func isRebooting(_ host: String) -> Bool {
+        reboots[host].map { $0 > .now - 8 } ?? false
+    }
+
+    private func isFailing(_ service: String, on host: String) -> Bool {
+        host == "juno" && service == "backup.service" && restarts["juno/backup.service"] == nil && reboots["juno"] == nil
+    }
+
+    private func watched(_ peer: Peer) -> WatchedHost {
+        let alerts = isFailing("backup.service", on: peer.name)
+            ? [HostAlert(kind: "service-failed", service: "backup.service", detail: nil, since: start - 1_260)]
+            : []
+        let state: WatchedHost.State = if peer.name == "notebook" { .asleep } else if isRebooting(peer.name) { .rebooting } else { alerts.isEmpty ? .ok : .degraded }
+        let lastSeen = peer.name == "notebook" ? start - 9_000 : .now
+
+        return WatchedHost(name: peer.name, addr: peer.addr, spki: peer.spki, group: peer.group, device: peer.device, quiet: peer.quiet, state: state, lastSeen: lastSeen, alerts: alerts)
+    }
+
+    private var history: [HistoryEvent] {
+        let past = [
+            HistoryEvent(time: start - 260_000, host: "vega", kind: "rebooted", service: nil, message: "Rebooted", resolved: false, since: start - 260_000),
+            HistoryEvent(time: start - 97_000, host: "birdhouse", kind: "unreachable", service: nil, message: "Unreachable", resolved: false, since: start - 97_000),
+            HistoryEvent(time: start - 96_400, host: "birdhouse", kind: "unreachable", service: nil, message: "Reachable again", resolved: true, since: start - 97_000),
+            HistoryEvent(time: start - 1_260, host: "juno", kind: "service-failed", service: "backup.service", message: "backup.service failed", resolved: false, since: start - 1_260),
+        ]
+        let recovery = (restarts["juno/backup.service"] ?? reboots["juno"]).map {
+            HistoryEvent(time: $0, host: "juno", kind: "service-failed", service: "backup.service", message: "backup.service recovered", resolved: true, since: start - 1_260)
+        }
+        let rebooted = reboots.map { host, time in
+            HistoryEvent(time: time, host: host, kind: "rebooted", service: nil, message: "Rebooted", resolved: false, since: time)
+        }
+        return past + [recovery].compactMap(\.self) + rebooted
+    }
+
+    private func status(of host: String) -> HostStatus {
+        let gibibyte: Int64 = 1 << 30
+        let gigabyte: Int64 = 1_000_000_000
+        let machine: (os: String, model: String, uptime: TimeInterval, cores: Int, cpu: ClosedRange<Double>, memory: (Int64, Int64), disk: (Int64, Int64)) = switch host {
+        case "birdhouse": ("Debian GNU/Linux 13 (trixie)", "Raspberry Pi Zero 2 W Rev 1.0", 96_000, 4, 18...31, (gibibyte * 21 / 100, gibibyte / 2), (9 * gigabyte, 32 * gigabyte))
+        case "studio": ("macOS 27.2", "Mac16,10", 1_900_000, 10, 4...12, (11 * gibibyte, 16 * gibibyte), (212 * gigabyte, 494 * gigabyte))
+        case "vega": ("openSUSE Leap 16.0", "ThinkCentre M720q", 260_000, 6, 3...9, (9 * gibibyte, 16 * gibibyte), (420 * gigabyte, 500 * gigabyte))
+        default: ("Ubuntu 26.04 LTS", "ThinkCentre M720q", 1_120_000, 6, 8...22, (13 * gibibyte, 32 * gibibyte), (610 * gigabyte, 1_000 * gigabyte))
+        }
+        let cpu = Double.random(in: machine.cpu).rounded()
+
+        return HostStatus(
+            name: host, os: machine.os, model: machine.model, version: "0.3.0", bootId: "\(host)-\(reboots[host]?.description ?? "first")",
+            bootTime: reboots[host].map { $0 + 8 } ?? start - machine.uptime, load1: cpu / 100 * Double(machine.cores), cpu: HostStatus.CPU(percent: cpu, cores: machine.cores),
+            memory: HostStatus.Usage(usedBytes: machine.memory.0, totalBytes: machine.memory.1),
+            disk: HostStatus.Disk(path: "/", usedBytes: machine.disk.0, totalBytes: machine.disk.1),
+            keysetVersion: 1, services: services(on: host, bootedAgo: machine.uptime)
+        )
+    }
+
+    private func services(on host: String, bootedAgo uptime: TimeInterval) -> [Service] {
+        let units: [(id: String, kind: Service.Kind, group: Service.Group, image: String?, pod: String?)] = switch host {
+        case "birdhouse":
+            [("birdcam.service", .systemd, .services, nil, nil), ("feeder.service", .systemd, .services, nil, nil), ("sshd.service", .systemd, .system, nil, nil)]
+        case "studio":
+            [("com.example.timelapse", .launchd, .services, nil, nil), ("com.example.transcode", .launchd, .services, nil, nil), ("com.openssh.sshd", .launchd, .system, nil, nil)]
+        case "vega":
+            [
+                ("nextcloud.service", .quadlet, .containers, "docker.io/library/nextcloud:32", nil),
+                ("freshrss.service", .quadlet, .containers, "docker.io/freshrss/freshrss:latest", nil),
+                ("backup.service", .systemd, .services, nil, nil),
+                ("sshd.service", .systemd, .system, nil, nil),
+            ]
+        default:
+            [
+                ("caddy.service", .quadlet, .containers, "docker.io/library/caddy:latest", nil),
+                ("paperless.service", .quadlet, .containers, "docker.io/paperlessngx/paperless-ngx:latest", nil),
+                ("immich-server.service", .quadlet, .containers, "ghcr.io/immich-app/immich-server:release", "immich"),
+                ("immich-postgres.service", .quadlet, .containers, "docker.io/library/postgres:18", "immich"),
+                ("backup.service", .systemd, .services, nil, nil),
+                ("tailscaled.service", .systemd, .system, nil, nil),
+                ("sshd.service", .systemd, .system, nil, nil),
+            ]
+        }
+
+        return units.map { unit in
+            let fails = isFailing(unit.id, on: host)
+            let since = [restarts["\(host)/\(unit.id)"], reboots[host].map { $0 + 8 }].compactMap(\.self).max() ?? (fails ? start - 1_260 : start - uptime)
+            return Service(id: unit.id, kind: unit.kind, state: fails ? .failed : .running, since: since, restarts: fails ? 3 : 0, image: unit.image, group: unit.group, pod: unit.pod)
+        }
+    }
+
+    private func logs(of service: String, on host: String) -> [LogLine] {
+        let messages = messages(of: service, on: host)
+        let end = isFailing(service, on: host) ? start - 1_260 : .now
+        let lines = (0..<40).map { index in
+            LogLine(time: end - Double(40 - index) * 41, priority: 6, message: messages[index % messages.count])
+        }
+        guard isFailing(service, on: host) else { return lines }
+
+        return lines.suffix(6) + [
+            LogLine(time: end - 4, priority: 4, message: "repository is already locked by PID 4121 on juno"),
+            LogLine(time: end - 2, priority: 3, message: "unable to create lock in backend: the lock is 9 hours old"),
+            LogLine(time: end - 1, priority: 3, message: "backup.service: Main process exited, code=exited, status=11/n/a"),
+            LogLine(time: end, priority: 3, message: "backup.service: Failed with result 'exit-code'."),
+        ]
+    }
+
+    private func messages(of service: String, on host: String) -> [String] {
+        switch Service.displayName(of: service) {
+        case "backup" where !isFailing(service, on: host) && host == "juno":
+            ["removed a stale lock", "scanning /srv/documents", "scanning /srv/photos", "added 214 new files, 96 changed", "snapshot 7f3a91c2 saved"]
+        case "backup":
+            ["scanning /srv/documents", "scanning /srv/photos", "added 38 new files, 12 changed", "snapshot 0c52be18 saved"]
+        case "caddy", "nextcloud", "freshrss":
+            ["GET / 200 4ms", "GET /assets/app.js 304 1ms", "POST /api/session 200 38ms", "GET /favicon.ico 200 1ms", "certificate is valid for 61 more days"]
+        case "paperless":
+            ["Consuming invoice-december.pdf", "Detected document type invoice", "Document saved", "Checking mail accounts", "Nothing new to consume"]
+        case "immich-server":
+            ["Generated thumbnail for IMG_2041.HEIC", "Queued 12 assets for metadata extraction", "Metadata extraction finished", "Client connected"]
+        case "immich-postgres":
+            ["checkpoint starting: time", "checkpoint complete: wrote 42 buffers", "automatic vacuum of table \"assets\""]
+        case "birdcam":
+            ["Motion detected", "Saved clip of 14 s", "Great tit, 94 percent sure", "Camera temperature 31 °C"]
+        case "feeder":
+            ["Seed level 62 percent", "Perch sensor triggered", "Next check in 10 min"]
+        case "com.example.timelapse":
+            ["Captured frame 1841", "Captured frame 1842", "Exposure adjusted to 1/125"]
+        case "com.example.transcode":
+            ["Encoding garden-tour.mov", "Finished in 48 s", "Watching ~/Movies/Inbox"]
+        default:
+            ["Accepted publickey for ops", "Connection closed", "Health check passed"]
+        }
+    }
+}

@@ -43,7 +43,7 @@ struct WatcherClient {
     }
 }
 
-private struct Peer: Encodable {
+struct Peer: Codable {
     let name: String
     let addr: String
     let spki: String

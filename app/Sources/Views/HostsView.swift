@@ -2,103 +2,31 @@ import SwiftUI
 
 enum Route: Hashable {
     case host(Host)
+    case service(Host, Service)
     case logs(Host, service: String)
     case history
 }
 
 struct HostsView: View {
+    @Binding var demo: HostStore?
     @Environment(HostStore.self) private var store
     @State private var path: [Route] = []
+    @State private var column = NavigationSplitViewColumn.sidebar
+    @State private var windowSize: CGSize?
     @State private var isEnrolling = false
     @State private var isShowingSettings = false
     @State private var editing: Host?
     @State private var columns = 2
     @State private var error: String?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
     #if os(iOS)
     @Environment(\.scenePhase) private var scenePhase
     @State private var update: AppUpdate?
     #endif
 
     var body: some View {
-        NavigationStack(path: $path) {
-            ScrollView {
-                if !store.hosts.isEmpty {
-                    VStack(alignment: .leading, spacing: 26) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            #if os(macOS)
-                            Text("Hosts")
-                                .font(.largeTitle.bold())
-                            #endif
-                            FleetSummary(
-                                hosts: store.hosts.map { ($0.name, store.health(of: $0)) },
-                                serviceCount: store.hosts.compactMap { store.readings[$0.name]?.status?.services.count }.reduce(0, +),
-                                checkedAt: store.refreshedAt
-                            )
-                        }
-                        .padding(.horizontal, 4)
-
-                        notices
-
-                        ForEach(groups, id: \.name) { group in
-                            VStack(alignment: .leading, spacing: 12) {
-                                if !group.name.isEmpty {
-                                    Text(group.name)
-                                        .font(.title3.bold())
-                                        .padding(.horizontal, 4)
-                                        .accessibilityAddTraits(.isHeader)
-                                }
-                                grid(of: group.hosts)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 16)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .onGeometryChange(for: Int.self) { proxy in
-                proxy.size.width < 600 ? 2 : Int(proxy.size.width / 220)
-            } action: { columns = $0 }
-            .backdrop()
-            .overlay {
-                if store.hosts.isEmpty {
-                    ContentUnavailableView {
-                        Label("No Hosts", systemImage: "server.rack")
-                    } description: {
-                        Text("Run fleet install on a server, then scan the code it prints.")
-                    } actions: {
-                        Button("Enroll Host") { isEnrolling = true }
-                            .buttonStyle(.glassProminent)
-                            .foregroundStyle(Color.canvas)
-                    }
-                }
-            }
-            .navigationTitle("Hosts")
-            #if os(macOS)
-            .toolbar(removing: .title)
-            #endif
-            .navigationDestination(for: Route.self) { route in
-                switch route {
-                case .host(let host): HostDetailView(host: host)
-                case .logs(let host, let service): LogsView(host: host, service: service)
-                case .history: HistoryView()
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    Button("Settings", systemImage: "gearshape") { isShowingSettings = true }
-                }
-                #if os(macOS)
-                ToolbarSpacer(.flexible)
-                #endif
-                ToolbarItem(placement: .primaryAction) {
-                    Button("History", systemImage: "clock.arrow.circlepath") { path.append(.history) }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Enroll Host", systemImage: "plus") { isEnrolling = true }
-                }
-            }
+        navigation
             .sheet(isPresented: $isEnrolling) { EnrollView() }
             .sheet(isPresented: $isShowingSettings) { SettingsView() }
             .sheet(item: $editing) { HostEditView(host: $0) }
@@ -125,15 +53,152 @@ struct HostsView: View {
                 closeRemovedHosts()
                 openLink()
             }
+    }
+
+    @ViewBuilder
+    private var navigation: some View {
+        #if os(macOS)
+        NavigationStack(path: $path) {
+            hostList
+                .navigationDestination(for: Route.self, destination: destination)
+        }
+        #else
+        NavigationSplitView(preferredCompactColumn: $column) {
+            hostList
+                .navigationSplitViewColumnWidth(min: 340, ideal: 380, max: 420)
+                // The sidebar material dims secondary text below a readable contrast.
+                .environment(\.backgroundMaterial, nil)
+        } detail: {
+            NavigationStack(path: Binding { Array(path.dropFirst()) } set: { path = path.prefix(1) + $0 }) {
+                Group {
+                    if let first = path.first {
+                        destination(first)
+                            .id(first)
+                    } else {
+                        ContentUnavailableView("No Host Selected", image: "server-rack")
+                            .opacity(store.hosts.isEmpty ? 0 : 1)
+                            .backdrop()
+                    }
+                }
+                .navigationDestination(for: Route.self, destination: destination)
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .environment(\.backdropSize, windowSize)
+        .onGeometryChange(for: CGSize.self) { proxy in
+            let insets = proxy.safeAreaInsets
+            return CGSize(width: proxy.size.width + insets.leading + insets.trailing, height: proxy.size.height + insets.top + insets.bottom)
+        } action: { windowSize = $0 }
+        #endif
+    }
+
+    @ViewBuilder
+    private func destination(_ route: Route) -> some View {
+        switch route {
+        case .host(let host): HostDetailView(host: host)
+        case .service(let host, let service): ServiceDetailView(host: host, service: service)
+        case .logs(let host, let service): LogsView(host: host, service: service)
+        case .history: HistoryView()
+        }
+    }
+
+    private var hostList: some View {
+        ScrollView {
+            if !store.hosts.isEmpty {
+                VStack(alignment: .leading, spacing: 26) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        #if os(macOS)
+                        Text("Hosts")
+                            .font(.largeTitle.bold())
+                        #endif
+                        FleetSummary(
+                            hosts: store.hosts.map { ($0.name, store.health(of: $0)) },
+                            serviceCount: store.hosts.compactMap { store.readings[$0.name]?.status?.services.count }.reduce(0, +),
+                            checkedAt: store.refreshedAt
+                        )
+                    }
+                    .padding(.horizontal, 4)
+
+                    notices
+
+                    ForEach(groups, id: \.name) { group in
+                        VStack(alignment: .leading, spacing: 12) {
+                            if !group.name.isEmpty {
+                                Text(group.name)
+                                    .font(.title3.bold())
+                                    .padding(.horizontal, 4)
+                                    .accessibilityAddTraits(.isHeader)
+                            }
+                            grid(of: group.hosts)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: Int.self) { proxy in
+            proxy.size.width < 600 ? 2 : Int(proxy.size.width / 220)
+        } action: { columns = $0 }
+        .backdrop()
+        .overlay {
+            if store.hosts.isEmpty {
+                ContentUnavailableView {
+                    Label("No Hosts", image: "server-rack")
+                } description: {
+                    if !store.isDemo {
+                        Text("Run fleet install on a server, then scan the code it prints.")
+                    }
+                } actions: {
+                    if store.isDemo {
+                        Button("Exit Demo") { demo = nil }
+                    } else {
+                        Button("Enroll Host") { isEnrolling = true }
+                            .buttonStyle(.glassProminent)
+                            .foregroundStyle(Color.canvas)
+                        Button("Try the Demo") { demo = DemoFleet.makeStore() }
+                        Link("Setup Guide", destination: SettingsView.setupGuide)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Hosts")
+        #if os(macOS)
+        .toolbar(removing: .title)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button("Settings", systemImage: "gearshape") { isShowingSettings = true }
+            }
+            #if os(macOS)
+            ToolbarSpacer(.flexible)
+            #endif
+            ToolbarItem(placement: .primaryAction) {
+                Button("History", systemImage: "clock.arrow.circlepath") { show([.history]) }
+            }
+            if !store.isDemo {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Enroll Host", systemImage: "plus") { isEnrolling = true }
+                }
+            }
         }
     }
 
     @ViewBuilder
     private var notices: some View {
+        if store.isDemo {
+            LabeledContent("These hosts are made up.") {
+                Button("Exit Demo") { demo = nil }
+            }
+            .padding(16)
+            .background(Color.card, in: .rect(cornerRadius: 26))
+        }
+
         #if os(iOS)
         if let update {
-            Link(destination: AppUpdate.installURL) {
-                Label("Install Fleet \(update.version)", systemImage: "arrow.down.circle")
+            Link(destination: update.storeURL) {
+                Label("Update to Fleet \(update.version)", systemImage: "arrow.down.circle")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
                     .background(Color.card, in: .rect(cornerRadius: 26))
@@ -143,7 +208,7 @@ struct HostsView: View {
 
         if let delayedWatcher {
             Button { isShowingSettings = true } label: {
-                WatcherDelayRow(lastSeen: delayedWatcher.lastSeen)
+                WatcherDelayRow(lastSeen: delayedWatcher.lastSeen, hasPush: store.hasPush)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
                     .background(Color.card, in: .rect(cornerRadius: 26))
@@ -198,18 +263,16 @@ struct HostsView: View {
     }
 
     private func tile(for host: Host, isWide: Bool) -> some View {
-        NavigationLink(value: Route.host(host)) {
-            HostTile(
-                host: host,
-                model: store.model(of: host),
-                health: store.health(of: host),
-                status: store.readings[host.name]?.status,
-                alerts: store.overviews[host.id]?.alerts ?? [],
-                lastSeen: store.overviews[host.id]?.lastSeen ?? store.readings[host.name]?.reachedAt,
-                isWide: isWide
-            )
+        let isSelected = sizeClass == .regular && path.first == .host(host)
+        return Button { show([.host(host)]) } label: {
+            HostTile(summary: store.summary(of: host), isWide: isWide)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 26)
+                        .strokeBorder(.tint, lineWidth: isSelected ? 2 : 0)
+                }
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
             Button("Edit", systemImage: "slider.horizontal.3") { editing = host }
         }
@@ -225,16 +288,22 @@ struct HostsView: View {
         guard let link = store.openedLink, let host = store.hosts.first(where: { $0.name == link.host }) else { return }
 
         store.openedLink = nil
-        path = [.host(host)] + (link.service.map { [.logs(host, service: $0)] } ?? [])
+        show([.host(host)] + (link.service.map { [.logs(host, service: $0)] } ?? []))
+    }
+
+    private func show(_ routes: [Route]) {
+        path = routes
+        column = .detail
     }
 
     private func closeRemovedHosts() {
         path.removeAll { route in
             switch route {
-            case .host(let host), .logs(let host, _): !store.hosts.contains { $0.id == host.id }
+            case .host(let host), .service(let host, _), .logs(let host, _): !store.hosts.contains { $0.id == host.id }
             case .history: false
             }
         }
+        if path.isEmpty { column = .sidebar }
     }
 
     private func pushHosts() async {
@@ -252,7 +321,7 @@ struct FleetSummary: View {
     let checkedAt: Date?
 
     var body: some View {
-        let headline = headline
+        let headline = FleetHeadline(hosts: hosts)
         HStack(spacing: 12) {
             Image(systemName: headline.health == .unreachable ? "xmark.circle.fill" : headline.health.symbol)
                 .font(.largeTitle)
@@ -272,30 +341,6 @@ struct FleetSummary: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var headline: (health: HostHealth, title: String) {
-        let unreachable = hosts.filter { $0.health == .unreachable }
-        if let first = unreachable.first {
-            return (.unreachable, unreachable.count == 1 ? "\(first.name) unreachable" : "\(unreachable.count) hosts unreachable")
-        }
-
-        let failing = hosts.compactMap { host -> (name: String, count: Int)? in
-            guard case .failing(let count) = host.health else { return nil }
-            return (host.name, count)
-        }
-        if let first = failing.first {
-            let total = failing.map(\.count).reduce(0, +)
-            return (.failing(total), failing.count == 1 ? "\(total) failing on \(first.name)" : "\(total) failing on \(failing.count) hosts")
-        }
-
-        let rebooting = hosts.filter { $0.health == .rebooting }
-        if let first = rebooting.first {
-            return (.rebooting, rebooting.count == 1 ? "\(first.name) rebooting" : "\(rebooting.count) hosts rebooting")
-        }
-
-        if hosts.contains(where: { $0.health == .unknown }) { return (.unknown, "Checking") }
-        return (.ok, "All OK")
-    }
-
     private var counts: String {
         let hostCount = "\(hosts.count) \(hosts.count == 1 ? "host" : "hosts")"
         return serviceCount > 0 ? "\(hostCount), \(serviceCount) services" : hostCount
@@ -311,51 +356,19 @@ struct FleetSummary: View {
 
 struct WatcherDelayRow: View {
     let lastSeen: Date?
+    let hasPush: Bool
 
     var body: some View {
         Label {
-            Text("Notifications may be delayed")
+            Text(hasPush ? "Notifications may be delayed" : "History may have gaps")
             if let lastSeen {
                 Text("Watcher last seen \(Text(lastSeen, format: .relative(presentation: .numeric, unitsStyle: .narrow)))")
             } else {
                 Text("Watcher not reachable")
             }
         } icon: {
-            Image(systemName: "bell.badge.slash")
+            Image(systemName: hasPush ? "bell.badge.slash" : "clock.badge.exclamationmark")
                 .foregroundStyle(.orange)
-        }
-    }
-}
-
-extension HostHealth {
-    var title: String {
-        switch self {
-        case .ok: "OK"
-        case .failing(let count): "\(count) failing"
-        case .unreachable: "Unreachable"
-        case .asleep: "Asleep"
-        case .rebooting: "Rebooting"
-        case .unknown: "Unknown"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .ok: "checkmark.circle.fill"
-        case .failing: "exclamationmark.triangle.fill"
-        case .unreachable: "xmark.octagon.fill"
-        case .asleep: "moon.circle.fill"
-        case .rebooting: "arrow.clockwise"
-        case .unknown: "questionmark.circle.fill"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .ok: .green
-        case .failing: Color(.caution)
-        case .unreachable: .red
-        case .asleep, .rebooting, .unknown: .gray
         }
     }
 }
