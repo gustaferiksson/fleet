@@ -268,9 +268,7 @@ struct HostDetailView: View {
 
     private func serviceLinks(_ services: [Service], pod: String? = nil) -> some View {
         ForEach(services) { service in
-            NavigationLink {
-                ServiceDetailView(host: host, service: service)
-            } label: {
+            NavigationLink(value: Route.service(host, service)) {
                 ServiceRow(service: service, pod: pod, showsKind: filter == .all || !query.isEmpty)
             }
         }
