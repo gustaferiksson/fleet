@@ -1,6 +1,7 @@
 import CryptoKit
 import SwiftUI
 import Testing
+import WidgetKit
 @testable import Fleet
 
 @MainActor
@@ -17,12 +18,12 @@ struct SnapshotTests {
         #endif
 
         for style in [ColorScheme.light, .dark] {
-            try await render(HostsView().environment(try enrolledStore()), name: "hosts", style: style)
+            try await render(HostsView(demo: .constant(nil)).environment(try enrolledStore()), name: "hosts", style: style)
             UserDefaults.standard.set(Backdrop.goldenGate.rawValue, forKey: "backdrop")
-            try await render(HostsView().environment(try enrolledStore()), name: "hosts-golden-gate", style: style)
+            try await render(HostsView(demo: .constant(nil)).environment(try enrolledStore()), name: "hosts-golden-gate", style: style)
             try await render(detail(atlas, status: atlasStatus), name: "detail-golden-gate", style: style)
             UserDefaults.standard.removeObject(forKey: "backdrop")
-            try await render(HostsView().environment(HostStore(defaults: UserDefaults(suiteName: "snapshots-empty") ?? .standard)), name: "hosts-empty", style: style)
+            try await render(HostsView(demo: .constant(nil)).environment(HostStore(defaults: UserDefaults(suiteName: "snapshots-empty") ?? .standard)), name: "hosts-empty", style: style)
             try await render(HostEditView(host: macbook).environment(try enrolledStore()), name: "host-edit", style: style)
             try await render(detail(atlas, status: atlasStatus), name: "detail-ok", style: style, height: 1400)
             try await render(detail(juno, status: junoStatus), name: "detail-failing", style: style)
@@ -32,8 +33,29 @@ struct SnapshotTests {
             try await render(AddDeviceView().environment(try enrolledStore()), name: "add-device", style: style)
             try await render(SettingsView().environment(try enrolledStore()), name: "settings", style: style)
             try await render(EnrollView().environment(try enrolledStore()), name: "enroll", style: style)
+            #if os(iOS)
+            try await render(widgets(of: try enrolledStore().widgetEntry), name: "widgets", style: style, height: 760)
+            #endif
         }
     }
+
+    #if os(iOS)
+    private func widgets(of entry: FleetEntry) -> some View {
+        let sizes: [(WidgetFamily, CGFloat, CGFloat)] = [
+            (.systemSmall, 158, 158), (.systemMedium, 338, 158), (.systemLarge, 338, 354), (.accessoryRectangular, 160, 72),
+        ]
+        return VStack(alignment: .leading, spacing: 8) {
+            ForEach(sizes, id: \.0) { family, width, height in
+                FleetWidgetView(entry: entry, family: family)
+                    .padding(family == .accessoryRectangular ? 0 : 16)
+                    .frame(width: width, height: height)
+                    .background(Color.card, in: .rect(cornerRadius: 26))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.canvas)
+    }
+    #endif
 
     private func enrolledStore() throws -> HostStore {
         let defaults = try #require(UserDefaults(suiteName: "snapshots-enrolled"))

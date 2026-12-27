@@ -26,16 +26,24 @@ targets:
     sources:
       - path: Sources
       - path: Resources/AppIcon.icon
+    dependencies:
+      - target: FleetWidgets
+        platformFilter: iOS
     info:
       path: Sources/App/Info.plist
       properties:
-        NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
+        NSAppTransportSecurity: &privateNetwork
+          NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            100.64.0.0/10:
+              NSExceptionAllowsInsecureHTTPLoads: true
     entitlements:
       path: Sources/App/Fleet.entitlements
       properties:
         aps-environment: development
         com.apple.developer.usernotifications.time-sensitive: true
+        com.apple.security.application-groups: [group.dev.gustaf.fleet]
+        keychain-access-groups: [$(AppIdentifierPrefix)dev.gustaf.fleet]
     settings:
       base:
         PRODUCT_NAME: Fleet
@@ -55,9 +63,34 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphone*]: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
-        INFOPLIST_KEY_NSCameraUsageDescription: Fleet scans the enrollment code a server prints.
+        INFOPLIST_KEY_NSCameraUsageDescription: Fleet scans the enrollment code a server prints or another device shows.
         INFOPLIST_KEY_NSFaceIDUsageDescription: Fleet asks for Face ID before it restarts services, reboots servers or changes who can control them.
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Fleet connects to your servers over your private network.
+
+  FleetWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: Sources
+        excludes: [App, "Views/*"]
+      - path: Sources/Views/Appearance.swift
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Fleet
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSAppTransportSecurity: *privateNetwork
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.gustaf.fleet.widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_ENTITLEMENTS: Widgets/FleetWidgets.entitlements
+        SKIP_INSTALL: YES
 
   FleetTests:
     type: bundle.unit-test

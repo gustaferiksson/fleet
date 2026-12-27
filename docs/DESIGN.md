@@ -317,7 +317,7 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 ## App
 
 - Hosts: the device's own list (from enrollment or the join code), with state and alerts from the primary watcher's `/hosts` (secondary if the primary is down) matched by SPKI id, showing each watcher's last-seen time. Addresses and SPKI ids from `/hosts` are never used. Group, device picture and `quiet` are edited per host and kept on the watchers, so every device shows the same; a device with an unsent host list keeps its own until it is sent.
-- Pictures: chosen from `model`, or by hand. The photos and the Golden Gate background are not ours, so `app/Sources/Photos.xcassets` is not in the repo; without it the app shows a server symbol and no background setting.
+- Pictures: chosen from `model`, or by hand. The device pictures are rendered by `app/icon/render-devices.swift`, and other models show a server symbol.
 - Host: its services (fetched from the agent directly), reboot (Face ID plus confirmation).
 - Service: state, restart count, image, logs (tail and follow), restart (Face ID).
 - A notification tap opens that service's logs.
@@ -325,8 +325,13 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 - Settings: devices (add, revoke), watchers, enroll host (QR scanner).
 - Talks to agents and watchers directly over the overlay; pushes arrive without it.
 - Logs stay in memory, never in on-disk caches.
-- Bundle id `dev.gustaf.fleet`, team 82K3YC8HVF. Debug builds from Xcode register sandbox tokens, the released Ad Hoc build production ones.
-- iOS update: each release carries `Fleet.ipa` and its install manifest `Fleet.plist`. When the app becomes active it reads `releases/latest/download/Fleet.plist`, and when that version is newer Hosts shows a row that opens the `itms-services` install. Debug builds never check. The Mac app does not update itself.
+- Bundle id `dev.gustaf.fleet`, team 82K3YC8HVF. Debug builds from Xcode register sandbox tokens, the App Store build production ones.
+- iOS update: when the app becomes active it asks Apple's lookup service for the App Store version, and when that is newer Hosts shows a row that opens the App Store page. Debug builds never check. The Mac app does not update itself.
+- Push needs the APNs key of the team that signed the app, so nobody else's watcher can push to the App Store build. The app asks for notification permission and mentions notifications only when a watcher's `/health` says it can push, or does not say (watchers from before the field all have a key).
+- iPad and iPhone Duo open: a split view with the hosts on the left and the selected host on the right. iPhone and Duo closed show one column. The Mac keeps a single stack.
+- Widgets (iOS): `FleetWidgets` compiles the app's store, network and key code and refreshes on its own about every 20 min with the shared read key. The app hands it the hosts, watchers and last readings through the app group `group.dev.gustaf.fleet`; it never writes back. When nothing answers (VPN off, device locked) it keeps the last result with its time.
+- App Transport Security allows local addresses and 100.64.0.0/10, because agents use pinned self-signed certificates.
+- Demo: "Try the Demo" on the empty first screen switches to a store of its own with made-up hosts. Their addresses end in `.example`, which is reserved, and `DemoServer`, a `URLProtocol`, answers for them inside the app.
 
 ## Repo
 
@@ -341,8 +346,9 @@ protocol/fixtures/  golden JSON both ways: Go writes status/hosts, Swift decodes
                     *-signed-request.json; go-* are Go's own samples
 app/                Xcode project
 install.sh          download the latest build and run fleet install
-scripts/release.sh  export the iOS app, cross-compile, sign macOS binary, write and
-                    sign manifest, print the gh command that publishes them
+app/build.sh        build, test and upload the app to App Store Connect
+scripts/release.sh  cross-compile, sign macOS binary, write and sign manifest,
+                    print the gh command that publishes them
 docs/DESIGN.md
 ```
 

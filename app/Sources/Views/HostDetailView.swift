@@ -284,7 +284,7 @@ struct HostDetailView: View {
         defer { isRequestingReboot = false }
 
         do {
-            let key = try await DeviceKeys.actionKey(reason: "Reboot \(host.name).")
+            let key = try await store.actionKey(reason: "Reboot \(host.name).")
             try await AgentClient(address: host.address, spkiId: host.spkiId).reboot(signedBy: key)
             store.reboots[host.name] = PendingReboot(bootId: bootId, deadline: .now + 600)
         } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
@@ -300,11 +300,12 @@ struct HostDetailView: View {
 
         while ContinuousClock.now < deadline {
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
-            guard let status = try? await client.status(signedBy: DeviceKeys.readKey()), status.bootId != bootId else { continue }
+            guard let status = try? await client.status(signedBy: store.readKey()), status.bootId != bootId else { continue }
 
             self.status = status
             error = nil
             store.reboots[host.name] = nil
+            await store.refresh()
             return
         }
 
@@ -314,7 +315,7 @@ struct HostDetailView: View {
 
     private func load() async {
         do {
-            let status = try await AgentClient(address: host.address, spkiId: host.spkiId).status(signedBy: DeviceKeys.readKey())
+            let status = try await AgentClient(address: host.address, spkiId: host.spkiId).status(signedBy: store.readKey())
             self.status = status
             error = nil
             await store.catchUp(host, reportedVersion: status.keysetVersion)
@@ -378,30 +379,6 @@ struct HostGauges: View {
         let total = total.formatted(.byteCount(style: style))
         guard let unit = total.split(whereSeparator: \.isWhitespace).last, used.hasSuffix(unit) else { return "\(used) of \(total)" }
         return "\(used.dropLast(unit.count).trimmingCharacters(in: .whitespaces)) of \(total)"
-    }
-}
-
-struct ArcGaugeStyle: GaugeStyle {
-    let diameter: CGFloat
-
-    func makeBody(configuration: Configuration) -> some View {
-        let stroke = StrokeStyle(lineWidth: 7, lineCap: .round)
-
-        VStack(spacing: 8) {
-            ZStack {
-                Circle()
-                    .trim(from: 0, to: 0.75)
-                    .stroke(.quaternary, style: stroke)
-                Circle()
-                    .trim(from: 0, to: 0.75 * configuration.value)
-                    .stroke(.tint, style: stroke)
-            }
-            .rotationEffect(.degrees(135))
-            .frame(width: diameter, height: diameter)
-            .overlay { configuration.currentValueLabel }
-
-            configuration.label
-        }
     }
 }
 

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct LogsView: View {
+    @Environment(HostStore.self) private var store
     let host: Host
     let service: String
     @State private var lines: [LogLine] = []
@@ -48,7 +49,7 @@ struct LogsView: View {
 
         do {
             let stream = try await AgentClient(address: host.address, spkiId: host.spkiId)
-                .logs(service: service, lines: 200, follow: isFollowing, signedBy: DeviceKeys.readKey())
+                .logs(service: service, lines: 200, follow: isFollowing, signedBy: store.readKey())
             lines = []
             for try await line in stream {
                 lines.append(line)
