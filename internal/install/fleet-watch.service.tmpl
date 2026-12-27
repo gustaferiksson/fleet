@@ -2,12 +2,16 @@
 Description=fleet watcher
 Wants=network-online.target
 After=network-online.target
+{{- if .Push}}
 AssertPathExists={{.APNsKey}}
+{{- end}}
 
 [Service]
 User={{.User}}
 ExecStart={{.Binary}} watch
+{{- if .Push}}
 LoadCredential=apns.p8:{{.APNsKey}}
+{{- end}}
 Restart=always
 RestartSec=5
 RuntimeDirectory=fleet-watch

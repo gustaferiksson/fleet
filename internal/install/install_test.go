@@ -118,8 +118,11 @@ func TestWriteFilesWithWatch(t *testing.T) {
 	root := coreOSRoot(t)
 	opts := install.Options{Root: root, Name: "atlas", Addrs: addrs("100.101.102.103/32"), Watch: true}
 
-	if err := install.WriteFiles(opts); err == nil {
-		t.Fatal("first --watch accepted without an APNs key id")
+	if err := install.WriteFiles(opts); err != nil {
+		t.Fatalf("first --watch without an APNs key id: %v", err)
+	}
+	if unit := read(t, root, "etc/systemd/system/fleet-watch.service"); strings.Contains(unit, "apns.p8") {
+		t.Fatalf("watch unit without a key id needs the key file:\n%s", unit)
 	}
 
 	opts.APNsKeyID = "ABC123DEFG"
@@ -153,8 +156,8 @@ func TestWatchAddedToExistingConfig(t *testing.T) {
 	os.MkdirAll(filepath.Join(root, "etc/fleet"), 0o755)
 	os.WriteFile(filepath.Join(root, "etc/fleet/config.json"), []byte(`{"name":"atlas","listen":"100.64.0.1:7443","exclude":["noisy.service"]}`), 0o644)
 
-	if err := install.WriteFiles(install.Options{Root: root, Watch: true}); err == nil {
-		t.Fatal("--watch accepted without an APNs key id")
+	if err := install.WriteFiles(install.Options{Root: root, Watch: true}); err != nil {
+		t.Fatalf("--watch without an APNs key id: %v", err)
 	}
 	if err := install.WriteFiles(install.Options{Root: root, Watch: true, APNsKeyID: "ABC123DEFG"}); err != nil {
 		t.Fatal(err)

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/gustaferiksson/fleet/internal/agent"
 )
 
 const (
@@ -96,6 +98,13 @@ func installDarwin(ctx context.Context, opts Options) error {
 		return nil
 	}
 
+	config, err := agent.LoadConfig(filepath.Join(darwinDir, "config.json"))
+	if err != nil {
+		return err
+	}
+	if config.Watch.APNsKeyID == "" {
+		return load(ctx, watchLabel)
+	}
 	if _, err := os.Stat(darwinAPNsKey); errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%s is installed but needs the APNs key: copy it to %s (root, 0600) and run fleet install --watch again", watchLabel, darwinAPNsKey)
 	}

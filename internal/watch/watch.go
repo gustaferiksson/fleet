@@ -29,7 +29,7 @@ const (
 
 type Config struct {
 	Listen    string `json:"listen"`
-	APNsKeyID string `json:"apnsKeyId"`
+	APNsKeyID string `json:"apnsKeyId,omitempty"`
 	Primary   *Peer  `json:"primary,omitempty"`
 }
 
@@ -103,9 +103,9 @@ func Run(ctx context.Context, opts Options) error {
 	return err
 }
 
-func newPushClient(opts Options) (*apns.Client, error) {
+func newPushClient(opts Options) (Pusher, error) {
 	if opts.APNsKeyID == "" {
-		return nil, errors.New("the APNs key id is required")
+		return nil, nil
 	}
 
 	info, err := os.Stat(opts.APNsKeyPath)

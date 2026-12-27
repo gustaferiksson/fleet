@@ -189,6 +189,14 @@ func TestKeysetAndHostsPersist(t *testing.T) {
 	}
 }
 
+func TestHealthReportsPush(t *testing.T) {
+	for want, e := range map[string]*env{`"push":false`: newEnv(t).enrolled(), `"push":true`: newPollEnv(t, nil).env} {
+		if rec := e.do(&e.read, "GET", "/health", ""); !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("health %s, want %s", rec.Body, want)
+		}
+	}
+}
+
 func TestWatcherRefusesAnExposedAPNsKey(t *testing.T) {
 	private, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	der, _ := x509.MarshalPKCS8PrivateKey(private)
