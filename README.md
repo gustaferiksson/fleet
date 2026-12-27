@@ -1,25 +1,87 @@
-# fleet
+<div align="center">
 
-fleet keeps an eye on a handful of personal servers from an iPhone: what runs where, a push notification when a service fails, logs, and restarting services or rebooting hosts behind Face ID. One Go binary runs on every host as an agent, and one or two hosts also run the watcher that sends the pushes. It talks over a private overlay network (Tailscale, NetBird, ZeroTier) and never listens on the LAN.
+<img src="docs/images/icon.png" width="128" height="128" alt="Fleet app icon">
 
-Hosts can be Linux with systemd (amd64 or arm64, such as Fedora CoreOS, Debian or Raspberry Pi OS) or macOS on Apple silicon.
+# Fleet
+
+**Your servers, on your iPhone.**
+
+See what runs where, get a push when something fails, and restart or reboot with Face ID.
+
+[Latest release](https://github.com/gustaferiksson/fleet/releases/latest) · [Install](#install) · [How it works](docs/DESIGN.md) · Runs on Linux with systemd and macOS on Apple silicon
+
+</div>
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/hosts-dark.webp"><img src="docs/images/hosts-light.webp" width="300" alt="Fleet's Hosts screen: servers as tiles in the groups Home, Laptops and Off-site"></picture>
+  &nbsp;&nbsp;
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/host-dark.webp"><img src="docs/images/host-light.webp" width="300" alt="A host in Fleet with CPU, memory and disk gauges and its failing services on top"></picture>
+</p>
+
+## What it does
+
+Fleet keeps an eye on a handful of personal servers. One small Go binary runs on every host as an agent, and one or two of them also run the watcher that sends the pushes. The app for iPhone, iPad and Mac talks to them directly over your private network (Tailscale, NetBird or ZeroTier). Fleet never listens on the LAN, and there is no account.
+
+| | |
+|---|---|
+| **Hosts** | A tile with a picture of each machine, sorted into groups. Disk and memory only show up when they are above 80%. |
+| **Services** | Podman quadlets, systemd units and launchd daemons with their state, image and restarts. Failing ones come first. |
+| **Notifications** | A push when a service fails or crash loops, a host is unreachable or has rebooted, a disk is 90% full or an update was rolled back, and a silent one when it recovers. |
+| **Laptops** | Turn off Notify When Unreachable and the host shows as asleep when it goes away. Its failing services still notify you. |
+| **Logs** | The last lines of any service, or follow them live. They stay in memory. |
+| **Restart and reboot** | Behind Face ID or Touch ID. SSH, the VPN and Fleet itself are protected and can't be restarted from the app. |
+| **History** | Everything the watchers have pushed, newest first. |
+| **Devices** | Add an iPad or a Mac by scanning a code. Every device has its own keys, and you can revoke one in Settings. |
+| **Updates** | Hosts check for a new signed release every day, install it once it is at least a day old and roll back if the agent doesn't come back. |
 
 ## Install
 
-Download the binary for your platform from the latest release (`fleet-linux-amd64`, `fleet-linux-arm64` or `fleet-darwin-arm64`), make it executable and install it:
+Run this on every host:
 
 ```sh
-curl -fsSLo fleet https://github.com/gustaferiksson/fleet/releases/latest/download/fleet-linux-amd64
-chmod +x fleet
-sudo ./fleet install
+curl -fsSL https://raw.githubusercontent.com/gustaferiksson/fleet/main/install.sh | sh
 ```
 
-This copies itself to `/usr/local/bin/fleet`, starts the agent on the host's overlay address (pass `--listen 100.x.y.z:7443` when it finds none or several), schedules a daily self-update and prints a QR code to scan with the app. On the host that should send push notifications, copy the APNs key to `/etc/fleet/apns.p8` (`/Library/Application Support/fleet/apns.p8` on macOS) and run `sudo fleet install --watch --apns-key-id <key id>`.
+It downloads the build for that machine, starts the agent on the host's overlay address, schedules the daily update and prints a QR code to scan with the app. If it finds no overlay address, or several, add the one to use: `| sh -s -- --listen 100.x.y.z:7443`.
 
-Releases are signed. `fleet update` installs a new one once it is a day old (two days on watcher hosts), checks that the agent comes back and rolls back if it does not. `sudo fleet uninstall` removes everything.
+`sudo fleet uninstall` removes everything.
 
-## App
+### Notifications
 
-The iOS app (which also runs on iPad and Apple silicon Macs) is in `app/` and is installed from Xcode. Releases also carry an Ad Hoc build for my own devices, which the app offers to install when it is newer. It enrolls a host by scanning the install QR code, keeps its keys in the Secure Enclave, and asks for Face ID before a restart or reboot.
+Pick the host that should send them and copy your APNs key to `/etc/fleet/apns.p8` on it (`/Library/Application Support/fleet/apns.p8` on macOS). Then turn on the watcher:
 
-How it all works is in [docs/DESIGN.md](docs/DESIGN.md).
+```sh
+sudo fleet install --watch --apns-key-id <key id>
+```
+
+### The app
+
+The app isn't on the App Store. Build it from `app/` with Xcode. Releases also carry an Ad Hoc build for my own devices, which the app offers to install when it is newer.
+
+<details>
+<summary><b>Security</b></summary>
+
+<br>
+
+A device's keys live in its Secure Enclave and sign every request, and the app pins each host's TLS key when you scan its code. Being on the VPN is not enough: someone who gets into it, or into the watcher, still can't restart, reboot or read logs.
+
+Releases are signed with a key that is never on GitHub, and hosts check that signature before they update. The threat model is in [docs/DESIGN.md](docs/DESIGN.md).
+
+</details>
+
+<details>
+<summary><b>Building from source</b></summary>
+
+<br>
+
+You need Go, Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+
+```sh
+go build ./cmd/fleet    # the agent and watcher
+go test ./...
+app/build.sh test       # the app for iPhone and Mac, with its tests
+```
+
+The signing team and bundle id are mine. Set your own in `app/project.yml` and `internal/watch/watch.go`, or pushes won't reach your build. The device photos and the Golden Gate background aren't in the repo, so your build shows a server symbol instead.
+
+</details>

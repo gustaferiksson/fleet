@@ -145,6 +145,8 @@ Permissions (written by `install`):
 
 ### Install (Linux)
 
+`install.sh` downloads the latest build for the machine and runs `fleet install` with the arguments it was given.
+
 `fleet install`, as root, in order:
 
 1. Checks polkit (above) and copies `/usr/lib/group`'s `systemd-journal` line into `/etc/group` if needed.
@@ -345,6 +347,7 @@ protocol/fixtures/  golden JSON both ways: Go writes status/hosts, Swift decodes
                     (with signedString), Go verifies every *-keyset.json and
                     *-signed-request.json; go-* are Go's own samples
 app/                Xcode project
+install.sh          download the latest build and run fleet install
 scripts/release.sh  export the iOS app, cross-compile, sign macOS binary, write and
                     sign manifest, print the gh command that publishes them
 docs/DESIGN.md
