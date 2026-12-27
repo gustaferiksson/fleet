@@ -36,9 +36,7 @@ struct ServiceDetailView: View {
             }
 
             Section {
-                NavigationLink("Logs") {
-                    LogsView(host: host, service: service.id)
-                }
+                NavigationLink("Logs", value: Route.logs(host, service: service.id))
             }
 
             Section {

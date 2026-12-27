@@ -2,6 +2,7 @@ import SwiftUI
 
 enum Route: Hashable {
     case host(Host)
+    case service(Host, Service)
     case logs(Host, service: String)
     case history
 }
@@ -95,6 +96,7 @@ struct HostsView: View {
     private func destination(_ route: Route) -> some View {
         switch route {
         case .host(let host): HostDetailView(host: host)
+        case .service(let host, let service): ServiceDetailView(host: host, service: service)
         case .logs(let host, let service): LogsView(host: host, service: service)
         case .history: HistoryView()
         }
@@ -297,7 +299,7 @@ struct HostsView: View {
     private func closeRemovedHosts() {
         path.removeAll { route in
             switch route {
-            case .host(let host), .logs(let host, _): !store.hosts.contains { $0.id == host.id }
+            case .host(let host), .service(let host, _), .logs(let host, _): !store.hosts.contains { $0.id == host.id }
             case .history: false
             }
         }
