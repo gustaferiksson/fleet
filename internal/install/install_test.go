@@ -41,7 +41,7 @@ func addrs(cidrs ...string) []net.Addr {
 
 func TestWriteFilesIsIdempotent(t *testing.T) {
 	root := coreOSRoot(t)
-	opts := install.Options{Root: root, Name: "mainframe", Addrs: addrs("127.0.0.1/8", "192.168.1.10/24", "100.101.102.103/32", "fd7a:115c:a1e0::1/128")}
+	opts := install.Options{Root: root, Name: "atlas", Addrs: addrs("127.0.0.1/8", "192.168.1.10/24", "100.101.102.103/32", "fd7a:115c:a1e0::1/128")}
 
 	for range 2 {
 		if err := install.WriteFiles(opts); err != nil {
@@ -55,7 +55,7 @@ func TestWriteFilesIsIdempotent(t *testing.T) {
 
 	var config map[string]any
 	json.Unmarshal([]byte(read(t, root, "etc/fleet/config.json")), &config)
-	if config["name"] != "mainframe" || config["listen"] != "100.101.102.103:7443" {
+	if config["name"] != "atlas" || config["listen"] != "100.101.102.103:7443" {
 		t.Fatalf("config %v", config)
 	}
 
@@ -90,7 +90,7 @@ func TestWriteFilesIsIdempotent(t *testing.T) {
 func TestWriteFilesKeepsExistingConfig(t *testing.T) {
 	root := coreOSRoot(t)
 	os.MkdirAll(filepath.Join(root, "etc/fleet"), 0o755)
-	existing := `{"name":"mainframe","listen":"100.64.0.1:7443","exclude":["noisy.service"],"watch":{"listen":"100.64.0.1:7444"}}`
+	existing := `{"name":"atlas","listen":"100.64.0.1:7443","exclude":["noisy.service"],"watch":{"listen":"100.64.0.1:7444"}}`
 	os.WriteFile(filepath.Join(root, "etc/fleet/config.json"), []byte(existing), 0o644)
 
 	if err := install.WriteFiles(install.Options{Root: root, Addrs: addrs("100.70.0.9/32")}); err != nil {
@@ -116,7 +116,7 @@ func TestWriteFilesKeepsExistingConfig(t *testing.T) {
 
 func TestWriteFilesWithWatch(t *testing.T) {
 	root := coreOSRoot(t)
-	opts := install.Options{Root: root, Name: "mainframe", Addrs: addrs("100.101.102.103/32"), Watch: true}
+	opts := install.Options{Root: root, Name: "atlas", Addrs: addrs("100.101.102.103/32"), Watch: true}
 
 	if err := install.WriteFiles(opts); err == nil {
 		t.Fatal("first --watch accepted without an APNs key id")
@@ -151,7 +151,7 @@ func TestWriteFilesWithWatch(t *testing.T) {
 func TestWatchAddedToExistingConfig(t *testing.T) {
 	root := coreOSRoot(t)
 	os.MkdirAll(filepath.Join(root, "etc/fleet"), 0o755)
-	os.WriteFile(filepath.Join(root, "etc/fleet/config.json"), []byte(`{"name":"mainframe","listen":"100.64.0.1:7443","exclude":["noisy.service"]}`), 0o644)
+	os.WriteFile(filepath.Join(root, "etc/fleet/config.json"), []byte(`{"name":"atlas","listen":"100.64.0.1:7443","exclude":["noisy.service"]}`), 0o644)
 
 	if err := install.WriteFiles(install.Options{Root: root, Watch: true}); err == nil {
 		t.Fatal("--watch accepted without an APNs key id")

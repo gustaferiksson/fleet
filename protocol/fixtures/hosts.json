@@ -1,8 +1,8 @@
 [
   {
-    "name": "winston",
+    "name": "juno",
     "addr": "100.64.0.2:7443",
-    "spki": "6mbwa9jTe79_dPzwZM0jr0qhBOrbCqE2hEhLiKfhwgI",
+    "spki": "pQEo1Z9IKoYXE5Trei0YJN98XSeIxLLLxWAOrXV9X9k",
     "quiet": false,
     "state": "degraded",
     "lastSeen": "2027-01-15T08:02:00Z",

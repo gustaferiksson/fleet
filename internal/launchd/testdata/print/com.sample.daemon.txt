@@ -1,26 +1,26 @@
-system/com.microsoft.OneDriveUpdaterDaemon = {
+system/com.sample.daemon = {
 	active count = 0
-	path = /Library/LaunchDaemons/com.microsoft.OneDriveUpdaterDaemon.plist
+	path = /Library/LaunchDaemons/com.sample.daemon.plist
 	type = LaunchDaemon
 	state = not running
 
-	program = /Applications/OneDrive.app/Contents/OneDriveUpdaterDaemon.xpc/Contents/MacOS/OneDriveUpdaterDaemon
-	stdout path = /Library/Logs/Microsoft/OneDrive/OneDriveUpdaterDaemon.log
-	stderr path = /Library/Logs/Microsoft/OneDrive/OneDriveUpdaterDaemon.log
+	program = /Applications/Sample.app/Contents/Daemon.xpc/Contents/MacOS/Daemon
+	stdout path = /Library/Logs/Sample/Daemon.log
+	stderr path = /Library/Logs/Sample/Daemon.log
 	default environment = {
 		PATH => /usr/bin:/bin:/usr/sbin:/sbin
 	}
 
 	environment = {
 		OSLogRateLimit => 64
-		XPC_SERVICE_NAME => com.microsoft.OneDriveUpdaterDaemon
+		XPC_SERVICE_NAME => com.sample.daemon
 	}
 
 	LWCR = {
 		"reqs" => {
-			"signing-identifier" => "com.microsoft.OneDriveUpdaterDaemon"
+			"signing-identifier" => "com.sample.daemon"
 			"validation-category" => 6
-			"team-identifier" => "UBF8T346G9"
+			"team-identifier" => "ABCDE12345"
 		}
 		"vers" => 1
 		"comp" => 1
@@ -29,8 +29,8 @@ system/com.microsoft.OneDriveUpdaterDaemon = {
 
 	spawn constraint = {
 		"reqs" => {
-			"signing-identifier" => "com.microsoft.OneDriveUpdaterDaemon"
-			"team-identifier" => "UBF8T346G9"
+			"signing-identifier" => "com.sample.daemon"
+			"team-identifier" => "ABCDE12345"
 		}
 		"vers" => 1
 		"comp" => 1
@@ -44,7 +44,7 @@ system/com.microsoft.OneDriveUpdaterDaemon = {
 	last terminating signal = Terminated: 15
 
 	endpoints = {
-		"com.microsoft.OneDriveUpdaterDaemon" = {
+		"com.sample.daemon" = {
 			port = 0x16dbcf
 			active = 0
 			managed = 1
@@ -59,7 +59,7 @@ system/com.microsoft.OneDriveUpdaterDaemon = {
 		type = resource
 		state = active
 		active count = 1
-		name = com.microsoft.OneDriveUpdaterDaemon
+		name = com.sample.daemon
 	}
 
 	jetsam coalition = {
@@ -67,7 +67,7 @@ system/com.microsoft.OneDriveUpdaterDaemon = {
 		type = jetsam
 		state = active
 		active count = 1
-		name = com.microsoft.OneDriveUpdaterDaemon
+		name = com.sample.daemon
 	}
 
 	spawn type = daemon (3)

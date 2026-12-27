@@ -1,8 +1,8 @@
 {
-  "name": "mainframe",
+  "name": "atlas",
   "version": "0.1.0",
-  "os": "Fedora CoreOS 43",
-  "model": "ThinkCentre M720q",
+  "os": "Ubuntu 26.04 LTS",
+  "model": "NUC11PAHi5",
   "bootId": "5f1e2c7a-8d0b-4c3e-9a61-2b7f04d9e3a1",
   "bootTime": "2026-12-20T03:12:00Z",
   "load1": 0.4,
@@ -22,14 +22,14 @@
   "keysetVersion": 1,
   "services": [
     {
-      "id": "glance.service",
+      "id": "caddy.service",
       "kind": "quadlet",
       "group": "containers",
       "pod": "media",
       "state": "running",
       "since": "2026-12-20T03:13:00Z",
       "restarts": 0,
-      "image": "docker.io/glanceapp/glance:latest"
+      "image": "docker.io/library/caddy:latest"
     },
     {
       "id": "backup.service",

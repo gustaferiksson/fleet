@@ -34,7 +34,7 @@ func run(t *testing.T, st *hostState, polls []poll) [][]string {
 			if err := json.Unmarshal([]byte(p.status), &event); err != nil {
 				t.Fatalf("fixture %s: %v", p.status, err)
 			}
-			events = st.observeEvent("mainframe", event, now)
+			events = st.observeEvent("atlas", event, now)
 		} else {
 			var status *agentStatus
 			if p.status != down {
@@ -43,7 +43,7 @@ func run(t *testing.T, st *hostState, polls []poll) [][]string {
 					t.Fatalf("fixture %s: %v", p.status, err)
 				}
 			}
-			events = st.observe("mainframe", status, now)
+			events = st.observe("atlas", status, now)
 		}
 
 		var got []string
@@ -74,20 +74,20 @@ func expect(t *testing.T, got [][]string, want ...[]string) {
 
 func TestServiceFailed(t *testing.T) {
 	got := run(t, &hostState{}, []poll{
-		{0, svc("glance.service", "running", 0)},
-		{time.Minute, svc("glance.service", "failed", 0)},
-		{time.Minute, svc("glance.service", "failed", 0)},
-		{time.Minute, svc("glance.service", "starting", 0)},
-		{time.Minute, svc("glance.service", "failed", 0)},
+		{0, svc("caddy.service", "running", 0)},
+		{time.Minute, svc("caddy.service", "failed", 0)},
+		{time.Minute, svc("caddy.service", "failed", 0)},
+		{time.Minute, svc("caddy.service", "starting", 0)},
+		{time.Minute, svc("caddy.service", "failed", 0)},
 		{time.Minute, `{"bootId":"b1","services":[]}`},
 	})
 	expect(t, got,
 		nil,
-		[]string{"firing mainframe/glance.service/service-failed time-sensitive: glance.service failed"},
+		[]string{"firing atlas/caddy.service/service-failed time-sensitive: caddy.service failed"},
 		nil,
-		[]string{"resolved mainframe/glance.service/service-failed passive: glance.service recovered"},
-		[]string{"firing mainframe/glance.service/service-failed time-sensitive: glance.service failed"},
-		[]string{"resolved mainframe/glance.service/service-failed passive: glance.service recovered"},
+		[]string{"resolved atlas/caddy.service/service-failed passive: caddy.service recovered"},
+		[]string{"firing atlas/caddy.service/service-failed time-sensitive: caddy.service failed"},
+		[]string{"resolved atlas/caddy.service/service-failed passive: caddy.service recovered"},
 	)
 }
 
@@ -98,8 +98,8 @@ func TestAppleDaemonFailuresDoNotAlert(t *testing.T) {
 		{"id":"systemd-resolved.service","kind":"systemd","group":"system","state":"failed"}]}`
 
 	expect(t, run(t, &hostState{}, []poll{{0, failed}}), []string{
-		"firing mainframe/com.example.backup/service-failed time-sensitive: com.example.backup failed",
-		"firing mainframe/systemd-resolved.service/service-failed time-sensitive: systemd-resolved.service failed",
+		"firing atlas/com.example.backup/service-failed time-sensitive: com.example.backup failed",
+		"firing atlas/systemd-resolved.service/service-failed time-sensitive: systemd-resolved.service failed",
 	})
 }
 
@@ -114,11 +114,11 @@ func TestCrashLoop(t *testing.T) {
 		polls = append(polls, poll{time.Minute, svc("app.service", "running", 3)})
 	}
 
-	want := [][]string{nil, nil, nil, {"firing mainframe/app.service/crash-loop time-sensitive: app.service is crash looping"}}
+	want := [][]string{nil, nil, nil, {"firing atlas/app.service/crash-loop time-sensitive: app.service is crash looping"}}
 	for range 9 {
 		want = append(want, nil)
 	}
-	want = append(want, []string{"resolved mainframe/app.service/crash-loop passive: app.service stopped crash looping"})
+	want = append(want, []string{"resolved atlas/app.service/crash-loop passive: app.service stopped crash looping"})
 
 	expect(t, run(t, &hostState{}, polls), want...)
 }
@@ -144,12 +144,12 @@ func TestCrashLoopIgnoresCounterResetAndReboot(t *testing.T) {
 		{time.Minute, `{"bootId":"b2","services":[{"id":"app.service","state":"running","restarts":0}]}`},
 		{time.Minute, `{"bootId":"b2","services":[{"id":"app.service","state":"running","restarts":2}]}`},
 	})
-	expect(t, got, nil, nil, nil, []string{"firing mainframe//rebooted passive: Rebooted"}, nil)
+	expect(t, got, nil, nil, nil, []string{"firing atlas//rebooted passive: Rebooted"}, nil)
 }
 
 func TestUnreachableAndReboot(t *testing.T) {
-	up := svc("glance.service", "running", 0)
-	rebooted := `{"bootId":"b2","services":[{"id":"glance.service","state":"running","restarts":0}]}`
+	up := svc("caddy.service", "running", 0)
+	rebooted := `{"bootId":"b2","services":[{"id":"caddy.service","state":"running","restarts":0}]}`
 
 	got := run(t, &hostState{}, []poll{
 		{0, up},
@@ -166,18 +166,18 @@ func TestUnreachableAndReboot(t *testing.T) {
 		nil,
 		nil,
 		nil,
-		[]string{"firing mainframe//rebooted passive: Rebooted"},
+		[]string{"firing atlas//rebooted passive: Rebooted"},
 		nil,
 		nil,
-		[]string{"firing mainframe//unreachable time-sensitive: Unreachable"},
+		[]string{"firing atlas//unreachable time-sensitive: Unreachable"},
 		nil,
-		[]string{"resolved mainframe//unreachable passive: Reachable again"},
+		[]string{"resolved atlas//unreachable passive: Reachable again"},
 	)
 }
 
 func TestPlannedReboot(t *testing.T) {
-	up := svc("glance.service", "running", 0)
-	rebooted := `{"bootId":"b2","services":[{"id":"glance.service","state":"running","restarts":0}]}`
+	up := svc("caddy.service", "running", 0)
+	rebooted := `{"bootId":"b2","services":[{"id":"caddy.service","state":"running","restarts":0}]}`
 
 	polls := []poll{{0, up}, {time.Minute, shutdown}}
 	for range 9 {
@@ -195,14 +195,14 @@ func TestPlannedReboot(t *testing.T) {
 	}
 
 	got = run(t, st, []poll{{10*time.Minute + 30*time.Second, rebooted}})
-	expect(t, got, []string{"firing mainframe//rebooted passive: Rebooted"})
+	expect(t, got, []string{"firing atlas//rebooted passive: Rebooted"})
 	if state := st.overall(start.Add(11 * time.Minute)); state != "ok" {
 		t.Fatalf("state %s after the reboot, want ok", state)
 	}
 }
 
 func TestPlannedRebootThatNeverReturns(t *testing.T) {
-	polls := []poll{{0, svc("glance.service", "running", 0)}, {time.Minute, shutdown}}
+	polls := []poll{{0, svc("caddy.service", "running", 0)}, {time.Minute, shutdown}}
 	for range 11 {
 		polls = append(polls, poll{time.Minute, down})
 	}
@@ -210,9 +210,9 @@ func TestPlannedRebootThatNeverReturns(t *testing.T) {
 
 	want := make([][]string, 11)
 	want = append(want,
-		[]string{"firing mainframe//unreachable time-sensitive: Unreachable"},
+		[]string{"firing atlas//unreachable time-sensitive: Unreachable"},
 		nil,
-		[]string{"resolved mainframe//unreachable passive: Reachable again", "firing mainframe//rebooted passive: Rebooted"},
+		[]string{"resolved atlas//unreachable passive: Reachable again", "firing atlas//rebooted passive: Rebooted"},
 	)
 	expect(t, run(t, &hostState{}, polls), want...)
 }
@@ -232,11 +232,11 @@ func TestDiskHysteresis(t *testing.T) {
 	})
 	expect(t, got,
 		nil,
-		[]string{"firing mainframe//disk active: Disk 90% full"},
+		[]string{"firing atlas//disk active: Disk 90% full"},
 		nil,
 		nil,
 		nil,
-		[]string{"resolved mainframe//disk passive: Disk below 85%"},
+		[]string{"resolved atlas//disk passive: Disk below 85%"},
 	)
 }
 
@@ -247,20 +247,20 @@ func TestUpdateFailed(t *testing.T) {
 		{time.Minute, `{"bootId":"b1"}`},
 	})
 	expect(t, got,
-		[]string{"firing mainframe//update-failed active: Update to 0.2.0 failed and was rolled back"},
+		[]string{"firing atlas//update-failed active: Update to 0.2.0 failed and was rolled back"},
 		nil,
-		[]string{"resolved mainframe//update-failed passive: Updated"},
+		[]string{"resolved atlas//update-failed passive: Updated"},
 	)
 }
 
 func TestStateSurvivesRestart(t *testing.T) {
 	st := &hostState{}
-	run(t, st, []poll{{0, svc("glance.service", "failed", 0)}})
+	run(t, st, []poll{{0, svc("caddy.service", "failed", 0)}})
 
 	data, _ := json.Marshal(st)
 	var restored hostState
 	json.Unmarshal(data, &restored)
 
-	got := run(t, &restored, []poll{{time.Minute, svc("glance.service", "failed", 0)}})
+	got := run(t, &restored, []poll{{time.Minute, svc("caddy.service", "failed", 0)}})
 	expect(t, got, nil)
 }

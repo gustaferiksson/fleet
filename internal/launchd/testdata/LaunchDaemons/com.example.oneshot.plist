@@ -3,12 +3,12 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>org.wireshark.ChmodBPF</string>
+	<string>com.example.oneshot</string>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>Program</key>
-	<string>/Library/Application Support/Wireshark/ChmodBPF/ChmodBPF</string>
+	<string>/Library/Application Support/Example/oneshot</string>
 	<key>AssociatedBundleIdentifiers</key>
-	<string>org.wireshark.Wireshark</string>
+	<string>com.example.app</string>
 </dict>
 </plist>

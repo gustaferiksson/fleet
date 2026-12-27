@@ -2,18 +2,18 @@
   "version": 1,
   "keys": [
     {
-      "id": "MDzjGdGzNVTIh_fw5QvSy47IhtiN1x_j9XTgQCSN1XQ",
-      "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBMcykI9trZqJKxd8K6Rdw5quDGJHT3DX+T2t8k6IbsmywTjonsMq04HgpxMLng95uCPxfE3IGyzl2xZX6jGXnA==",
+      "id": "bENSeYRd85w72Wcqyp5wpVMjYNCZo_lx2JzyFgY-L0A",
+      "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEiNOqr0X9X7KrWWLaKPKKq1OE6775i4IUduuLXhUj4LFFvEsoJGSDe3NgZ3hZyO4rribHs6hvwTLSnBq2XqsE7w==",
       "role": "read",
       "label": "iPhone"
     },
     {
-      "id": "-fx5p_ES8wAoUmtSa4-GiboPOJqcUoBHJRic5t72buQ",
-      "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAENROW99PTEzd95aRouDQflWWGnOUOWSTsImtWugTBKcohmTbmM9zcj+1vjGgQSSds6btGMXGXocSX/MY7cjGxUA==",
+      "id": "NXfFr6hjZvvlL5QPNofELSyGAwewzibCz8zbx0JwyDU",
+      "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE+CeY4dxN4p59gPNTVmHBT9Z3aRamHevUHN+qyJrgC4r+lAlmz/HKt3ktX02miXktlsSY60UoSAeiX2adLm7/yw==",
       "role": "action",
       "label": "iPhone"
     }
   ],
-  "signedBy": "-fx5p_ES8wAoUmtSa4-GiboPOJqcUoBHJRic5t72buQ",
-  "signature": "MEYCIQDDMkDJOZO/ZpYdxYNK9Huv11CktGo8/l/bCqC651rwcQIhAL9ENWyq0NkiH5SlH05vmPasXbWDj5PG+4vOmZGKCrSH"
+  "signedBy": "NXfFr6hjZvvlL5QPNofELSyGAwewzibCz8zbx0JwyDU",
+  "signature": "MEUCIQCVfk2gu2Q5fbUlMxkYlKWGFTVjD2J+4zmQjJHf9sjtYgIgGcsmVIFZOG8P0yeW1ORGvyb8MbNzup613M33WRPiNlU="
 }

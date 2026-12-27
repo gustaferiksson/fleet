@@ -58,11 +58,11 @@ func TestServicesDiscoversAndGroups(t *testing.T) {
 	os.WriteFile(h.unitDir+"backup.service", nil, 0o644)
 	os.WriteFile(h.unitDir+"idle.service", nil, 0o644)
 	os.Symlink(h.unitDir+"backup.service", h.unitDir+"linked.service")
-	os.WriteFile(h.quadletDir+"glance.container", []byte("[Container]\nImage=docker.io/glanceapp/glance:latest\nPod=media.pod\n"), 0o644)
+	os.WriteFile(h.quadletDir+"caddy.container", []byte("[Container]\nImage=docker.io/library/caddy:latest\nPod=media.pod\n"), 0o644)
 	os.WriteFile(h.quadletDir+"media.pod", []byte("[Pod]\n"), 0o644)
 
 	bus := &fakeBus{props: map[string]map[string]any{}}
-	bus.unit("glance.service", "active", "/run/systemd/generator/glance.service", h.quadletDir+"glance.container", 0)
+	bus.unit("caddy.service", "active", "/run/systemd/generator/caddy.service", h.quadletDir+"caddy.container", 0)
 	bus.unit("media-pod.service", "active", "/run/systemd/generator/media-pod.service", h.quadletDir+"media.pod", 0)
 	bus.unit("parked.service", "inactive", "/run/systemd/generator/parked.service", h.quadletDir+"parked.container", 0)
 	bus.unit("backup.service", "failed", h.unitDir+"backup.service", "", 3)
@@ -91,7 +91,7 @@ func TestServicesDiscoversAndGroups(t *testing.T) {
 	since := time.UnixMicro(1_800_000_000_000_000).UTC()
 	want := []agent.Service{
 		{ID: "backup.service", Kind: "systemd", Group: "services", State: "failed", Since: since, Restarts: 3},
-		{ID: "glance.service", Kind: "quadlet", Group: "containers", Pod: "media", State: "running", Since: since, Image: "docker.io/glanceapp/glance:latest"},
+		{ID: "caddy.service", Kind: "quadlet", Group: "containers", Pod: "media", State: "running", Since: since, Image: "docker.io/library/caddy:latest"},
 		{ID: "halted.service", Kind: "quadlet", Group: "containers", State: "stopped", Since: since},
 		{ID: "idle.service", Kind: "systemd", Group: "services", State: "stopped", Since: since},
 		{ID: "linked.service", Kind: "systemd", Group: "system", State: "running", Since: since},
