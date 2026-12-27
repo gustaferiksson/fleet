@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fleet: see what broke on your servers and fix it from your phone</title>
+<title>Fleet: monitor and control your servers from your iPhone</title>
 <meta name="description" content="See what runs on your servers, read the logs, and restart or reboot with Face ID. For Linux and macOS, over your own VPN.">
 <link rel="canonical" href="https://fleet.gustaf.dev/">
 <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Fleet">
-<meta property="og:title" content="Fleet: see what broke on your servers and fix it from your phone">
+<meta property="og:title" content="Fleet: monitor and control your servers from your iPhone">
 <meta property="og:description" content="See what runs on your servers, read the logs, and restart or reboot with Face ID. For Linux and macOS, over your own VPN.">
 <meta property="og:url" content="https://fleet.gustaf.dev/">
 <meta property="og:image" content="https://fleet.gustaf.dev/og.png">
@@ -51,9 +51,9 @@ code { font-family: var(--mono) }
 
 main { max-width: 1152px; margin: 0 auto; padding: 0 16px }
 .hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 48px; padding: 48px 0 72px }
-.brand { display: flex; align-items: center; gap: 14px; font-size: 22px; font-weight: 700 }
-.brand img { width: 60px; height: 60px }
 h1 { margin-top: 28px; font-size: clamp(38px, 10.4vw, 64px); line-height: 1.04; font-weight: 700; letter-spacing: -.028em; text-wrap: balance }
+.mark { display: block }
+.what { margin-top: 12px; max-width: 20em; font-size: clamp(22px, 5.6vw, 30px); line-height: 1.25; font-weight: 600; letter-spacing: -.012em; text-wrap: balance }
 .lede { max-width: 33em; margin-top: 20px; color: var(--muted); font-size: 19px; text-wrap: pretty }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 30px }
 .button { display: inline-flex; align-items: center; justify-content: center; min-height: 50px; padding: 0 24px; border-radius: 25px; background: var(--fill); color: var(--ink); font-weight: 600; text-decoration: none }
@@ -320,9 +320,10 @@ footer a:hover { text-decoration: underline }
 <main>
   <header class="hero">
     <div>
-      <p class="brand"><img src="icon.png" alt="" width="60" height="60">Fleet</p>
-      <h1>See what broke.<br>Fix it from your phone.</h1>
-      <p class="lede">Services, logs, CPU, memory and disk for all your Linux servers and Macs. Restart a service or reboot a machine with Face ID, directly over your VPN. No account and no cloud.</p>
+      <img class="mark" src="icon.png" alt="" width="84" height="84">
+      <h1>Fleet</h1>
+      <p class="what">Monitor and control your servers from your iPhone, iPad or Mac.</p>
+      <p class="lede">Services, logs, CPU, memory and disk for Linux servers and Macs. Restart and reboot with Face ID, directly over your VPN.</p>
       <div class="actions">
         <a class="button primary" data-appstore href="https://apps.apple.com/app/id6852860103">Download on the App Store</a>
         <a class="button" href="https://github.com/gustaferiksson/fleet">Source on GitHub</a>

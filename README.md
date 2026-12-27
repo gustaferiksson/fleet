@@ -4,9 +4,9 @@
 
 # Fleet
 
-**See what broke. Fix it from your phone.**
+**Monitor and control your servers from your iPhone, iPad or Mac.**
 
-Services, logs, CPU, memory and disk for all your Linux servers and Macs. Restart a service or reboot a machine with Face ID, directly over your VPN. No account and no cloud.
+Services, logs, CPU, memory and disk for Linux servers and Macs. Restart and reboot with Face ID, directly over your VPN.
 
 [Website](https://fleet.gustaf.dev) · [Latest release](https://github.com/gustaferiksson/fleet/releases/latest) · [Install](#install) · [How it works](docs/DESIGN.md) · Runs on Linux with systemd and macOS on Apple silicon
 
