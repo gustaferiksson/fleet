@@ -59,7 +59,13 @@ Pushes only reach an app signed by the owner of the push key, so they don't work
 
 ### The app
 
-Fleet for iPhone and iPad is on its way to the App Store. Until then, and for the Mac, build it from `app/` with Xcode. No server yet? Tap Try the Demo.
+Fleet for iPhone and iPad is on its way to the App Store. Until then, build it from `app/` with Xcode. For the Mac:
+
+```sh
+brew install --cask gustaferiksson/tap/fleet
+```
+
+No server yet? Try the Demo is on the first screen.
 
 <details>
 <summary><b>Security</b></summary>

@@ -30,6 +30,9 @@ mac="$dist/fleet-darwin-arm64"
 codesign --force --options runtime --timestamp --identifier dev.gustaf.fleet.cli --sign "$identity" "$mac"
 codesign --verify --strict "$mac"
 
+app/build.sh mac-release "$version"
+app="app/build/mac-export/Fleet.app"
+
 notary=""
 if [[ -n "${NOTARY_KEY:-}" && -n "${NOTARY_KEY_ID:-}" && -n "${NOTARY_ISSUER:-}" ]]; then
   notary="key"
@@ -38,10 +41,14 @@ elif [[ -n "${NOTARY_PROFILE:-}" ]]; then
 fi
 
 if [[ -z $notary ]]; then
-  echo "warning: no notarytool credentials, so the macOS binary is signed but not notarized" >&2
+  echo "warning: no notarytool credentials, so the macOS binary and app are signed but not notarized" >&2
 else
   zip="$dist/notarize.zip"
-  ditto -c -k --keepParent "$mac" "$zip"
+  mkdir "$dist/notarize"
+  cp "$mac" "$dist/notarize"
+  ditto "$app" "$dist/notarize/Fleet.app"
+  ditto -c -k "$dist/notarize" "$zip"
+  rm -r "$dist/notarize"
   if [[ $notary == key ]]; then
     result=$(xcrun notarytool submit "$zip" --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait --output-format json)
   else
@@ -50,7 +57,9 @@ else
   rm "$zip"
   echo "$result"
   grep -q '"status":"Accepted"' <<<"$result" || { echo "notarization was not accepted" >&2; exit 1; }
+  xcrun stapler staple "$app"
 fi
+ditto -c -k --keepParent "$app" "$dist/Fleet-$version.zip"
 
 binaries=""
 for path in "$dist"/fleet-*; do
@@ -72,4 +81,5 @@ mise exec -- go run ./cmd/fleet verify-manifest "$dist/manifest.json" "$dist/man
 
 echo
 echo "Publish with:"
-echo "gh release create v$version --repo $repo --title v$version --generate-notes $(printf '%q ' "$dist"/fleet-* "$dist/manifest.json" "$dist/manifest.sig")"
+echo "gh release create v$version --repo $repo --title v$version --generate-notes $(printf '%q ' "$dist"/fleet-* "$dist/Fleet-$version.zip" "$dist/manifest.json" "$dist/manifest.sig")"
+echo "brew bump-cask-pr --no-fork --version $version gustaferiksson/tap/fleet"
