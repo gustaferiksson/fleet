@@ -6,7 +6,7 @@
 
 **Status, logs and restarts for your servers.**
 
-See what runs where, get a push when something fails, and restart or reboot with Face ID.
+See what runs where, find out what failed, and restart or reboot with Face ID.
 
 [Latest release](https://github.com/gustaferiksson/fleet/releases/latest) · [Install](#install) · [How it works](docs/DESIGN.md) · Runs on Linux with systemd and macOS on Apple silicon
 
@@ -14,17 +14,18 @@ See what runs where, get a push when something fails, and restart or reboot with
 
 ## What it does
 
-Fleet keeps an eye on a handful of personal servers. One small Go binary runs on every host as an agent, and one or two of them also run the watcher that sends the pushes. The app for iPhone, iPad and Mac talks to them directly over your private network (Tailscale, NetBird or ZeroTier). Fleet never listens on the LAN, and there is no account.
+Fleet keeps an eye on a handful of personal servers. One small Go binary runs on every host as an agent, and one or two of them can also run the watcher, which checks the others around the clock and keeps the history. The app for iPhone, iPad and Mac talks to them directly over your private network (Tailscale, NetBird or ZeroTier). Fleet never listens on the LAN, and there is no account.
 
 | | |
 |---|---|
 | **Hosts** | A tile with a picture of each machine, sorted into groups. Disk and memory only show up when they are above 80%. |
 | **Services** | Podman quadlets, systemd units and launchd daemons with their state, image and restarts. Failing ones come first. |
-| **Notifications** | A push when a service fails or crash loops, a host is unreachable or has rebooted, a disk is 90% full or an update was rolled back, and a silent one when it recovers. |
-| **Laptops** | Turn off Notify When Unreachable and the host shows as asleep when it goes away. Its failing services still notify you. |
+| **Watcher** | Notices when a service fails or crash loops, a host is unreachable or has rebooted, a disk is 90% full or an update was rolled back, and when it recovers. |
+| **Laptops** | Turn off Always On and the host shows as asleep when it goes away. |
 | **Logs** | The last lines of any service, or follow them live. They stay in memory. |
 | **Restart and reboot** | Behind Face ID or Touch ID. SSH, the VPN and Fleet itself are protected and can't be restarted from the app. |
-| **History** | Everything the watchers have pushed, newest first. |
+| **History** | Everything the watchers have noticed, newest first. |
+| **Widgets** | The state of every host on the Home Screen and Lock Screen. |
 | **Devices** | Add an iPad or a Mac by scanning a code. Every device has its own keys, and you can revoke one in Settings. |
 | **Updates** | Hosts check for a new signed release every day, install it once it is at least a day old and roll back if the agent doesn't come back. |
 
@@ -40,17 +41,19 @@ It downloads the build for that machine, starts the agent on the host's overlay 
 
 `sudo fleet uninstall` removes everything.
 
-### Notifications
+### Watcher
 
-Pick the host that should send them and copy your APNs key to `/etc/fleet/apns.p8` on it (`/Library/Application Support/fleet/apns.p8` on macOS). Then turn on the watcher:
+Pick a host that is always on and turn on the watcher there. It keeps the history and shares the host list between your devices:
 
 ```sh
-sudo fleet install --watch --apns-key-id <key id>
+sudo fleet install --watch
 ```
+
+Pushes only reach an app signed by the owner of the push key, so they don't work with the App Store version. If you [build the app yourself](#building-from-source), copy your APNs key to `/etc/fleet/apns.p8` on the watcher (`/Library/Application Support/fleet/apns.p8` on macOS) and add `--apns-key-id <key id>`.
 
 ### The app
 
-The app isn't on the App Store. Build it from `app/` with Xcode. Releases also carry an Ad Hoc build for my own devices, which the app offers to install when it is newer.
+Fleet for iPhone and iPad is on its way to the App Store. Until then, and for the Mac, build it from `app/` with Xcode. No server yet? Tap Try the Demo.
 
 <details>
 <summary><b>Security</b></summary>
@@ -76,6 +79,8 @@ go test ./...
 app/build.sh test       # the app for iPhone and Mac, with its tests
 ```
 
-The signing team and bundle id are mine. Set your own in `app/project.yml` and `internal/watch/watch.go`, or pushes won't reach your build. The device photos and the Golden Gate background aren't in the repo, so your build shows a server symbol instead.
+The signing team and bundle id are mine. Set your own in `app/project.yml` and `internal/watch/watch.go`, or pushes won't reach your build.
 
 </details>
+
+[MIT licence](LICENSE) · [Privacy policy](PRIVACY.md) · Golden Gate photo by [Alex Cagwin](https://commons.wikimedia.org/wiki/File:Alex_Cagwin_2015_(Unsplash).jpg), CC0

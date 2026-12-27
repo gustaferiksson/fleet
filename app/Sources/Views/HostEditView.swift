@@ -65,9 +65,11 @@ struct HostEditView: View {
                 }
 
                 Section {
-                    Toggle("Notify When Unreachable", isOn: Binding(get: { host.quiet != true }, set: { host.quiet = !$0 }))
+                    Toggle(store.hasPush ? "Notify When Unreachable" : "Always On", isOn: Binding(get: { host.quiet != true }, set: { host.quiet = !$0 }))
                 } footer: {
-                    Text("Turn off for a laptop. It shows as asleep when it goes away, and failing services still notify you.")
+                    Text(store.hasPush
+                        ? "Turn off for a laptop. It shows as asleep when it goes away, and failing services still notify you."
+                        : "Turn off for a laptop. It shows as asleep when it goes away.")
                 }
 
                 Section {

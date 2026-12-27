@@ -7,6 +7,7 @@ enum Route: Hashable {
 }
 
 struct HostsView: View {
+    @Binding var demo: HostStore?
     @Environment(HostStore.self) private var store
     @State private var path: [Route] = []
     @State private var isEnrolling = false
@@ -66,11 +67,19 @@ struct HostsView: View {
                     ContentUnavailableView {
                         Label("No Hosts", systemImage: "server.rack")
                     } description: {
-                        Text("Run fleet install on a server, then scan the code it prints.")
+                        if !store.isDemo {
+                            Text("Run fleet install on a server, then scan the code it prints.")
+                        }
                     } actions: {
-                        Button("Enroll Host") { isEnrolling = true }
-                            .buttonStyle(.glassProminent)
-                            .foregroundStyle(Color.canvas)
+                        if store.isDemo {
+                            Button("Exit Demo") { demo = nil }
+                        } else {
+                            Button("Enroll Host") { isEnrolling = true }
+                                .buttonStyle(.glassProminent)
+                                .foregroundStyle(Color.canvas)
+                            Button("Try the Demo") { demo = DemoFleet.makeStore() }
+                            Link("Setup Guide", destination: SettingsView.setupGuide)
+                        }
                     }
                 }
             }
@@ -95,8 +104,10 @@ struct HostsView: View {
                 ToolbarItem(placement: .primaryAction) {
                     Button("History", systemImage: "clock.arrow.circlepath") { path.append(.history) }
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Enroll Host", systemImage: "plus") { isEnrolling = true }
+                if !store.isDemo {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Enroll Host", systemImage: "plus") { isEnrolling = true }
+                    }
                 }
             }
             .sheet(isPresented: $isEnrolling) { EnrollView() }
@@ -130,10 +141,18 @@ struct HostsView: View {
 
     @ViewBuilder
     private var notices: some View {
+        if store.isDemo {
+            LabeledContent("These hosts are made up.") {
+                Button("Exit Demo") { demo = nil }
+            }
+            .padding(16)
+            .background(Color.card, in: .rect(cornerRadius: 26))
+        }
+
         #if os(iOS)
         if let update {
-            Link(destination: AppUpdate.installURL) {
-                Label("Install Fleet \(update.version)", systemImage: "arrow.down.circle")
+            Link(destination: update.storeURL) {
+                Label("Update to Fleet \(update.version)", systemImage: "arrow.down.circle")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
                     .background(Color.card, in: .rect(cornerRadius: 26))
@@ -143,7 +162,7 @@ struct HostsView: View {
 
         if let delayedWatcher {
             Button { isShowingSettings = true } label: {
-                WatcherDelayRow(lastSeen: delayedWatcher.lastSeen)
+                WatcherDelayRow(lastSeen: delayedWatcher.lastSeen, hasPush: store.hasPush)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
                     .background(Color.card, in: .rect(cornerRadius: 26))
@@ -199,15 +218,7 @@ struct HostsView: View {
 
     private func tile(for host: Host, isWide: Bool) -> some View {
         NavigationLink(value: Route.host(host)) {
-            HostTile(
-                host: host,
-                model: store.model(of: host),
-                health: store.health(of: host),
-                status: store.readings[host.name]?.status,
-                alerts: store.overviews[host.id]?.alerts ?? [],
-                lastSeen: store.overviews[host.id]?.lastSeen ?? store.readings[host.name]?.reachedAt,
-                isWide: isWide
-            )
+            HostTile(summary: store.summary(of: host), isWide: isWide)
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -252,7 +263,7 @@ struct FleetSummary: View {
     let checkedAt: Date?
 
     var body: some View {
-        let headline = headline
+        let headline = FleetHeadline(hosts: hosts)
         HStack(spacing: 12) {
             Image(systemName: headline.health == .unreachable ? "xmark.circle.fill" : headline.health.symbol)
                 .font(.largeTitle)
@@ -272,30 +283,6 @@ struct FleetSummary: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var headline: (health: HostHealth, title: String) {
-        let unreachable = hosts.filter { $0.health == .unreachable }
-        if let first = unreachable.first {
-            return (.unreachable, unreachable.count == 1 ? "\(first.name) unreachable" : "\(unreachable.count) hosts unreachable")
-        }
-
-        let failing = hosts.compactMap { host -> (name: String, count: Int)? in
-            guard case .failing(let count) = host.health else { return nil }
-            return (host.name, count)
-        }
-        if let first = failing.first {
-            let total = failing.map(\.count).reduce(0, +)
-            return (.failing(total), failing.count == 1 ? "\(total) failing on \(first.name)" : "\(total) failing on \(failing.count) hosts")
-        }
-
-        let rebooting = hosts.filter { $0.health == .rebooting }
-        if let first = rebooting.first {
-            return (.rebooting, rebooting.count == 1 ? "\(first.name) rebooting" : "\(rebooting.count) hosts rebooting")
-        }
-
-        if hosts.contains(where: { $0.health == .unknown }) { return (.unknown, "Checking") }
-        return (.ok, "All OK")
-    }
-
     private var counts: String {
         let hostCount = "\(hosts.count) \(hosts.count == 1 ? "host" : "hosts")"
         return serviceCount > 0 ? "\(hostCount), \(serviceCount) services" : hostCount
@@ -311,51 +298,19 @@ struct FleetSummary: View {
 
 struct WatcherDelayRow: View {
     let lastSeen: Date?
+    let hasPush: Bool
 
     var body: some View {
         Label {
-            Text("Notifications may be delayed")
+            Text(hasPush ? "Notifications may be delayed" : "History may have gaps")
             if let lastSeen {
                 Text("Watcher last seen \(Text(lastSeen, format: .relative(presentation: .numeric, unitsStyle: .narrow)))")
             } else {
                 Text("Watcher not reachable")
             }
         } icon: {
-            Image(systemName: "bell.badge.slash")
+            Image(systemName: hasPush ? "bell.badge.slash" : "clock.badge.exclamationmark")
                 .foregroundStyle(.orange)
-        }
-    }
-}
-
-extension HostHealth {
-    var title: String {
-        switch self {
-        case .ok: "OK"
-        case .failing(let count): "\(count) failing"
-        case .unreachable: "Unreachable"
-        case .asleep: "Asleep"
-        case .rebooting: "Rebooting"
-        case .unknown: "Unknown"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .ok: "checkmark.circle.fill"
-        case .failing: "exclamationmark.triangle.fill"
-        case .unreachable: "xmark.octagon.fill"
-        case .asleep: "moon.circle.fill"
-        case .rebooting: "arrow.clockwise"
-        case .unknown: "questionmark.circle.fill"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .ok: .green
-        case .failing: Color(.caution)
-        case .unreachable: .red
-        case .asleep, .rebooting, .unknown: .gray
         }
     }
 }

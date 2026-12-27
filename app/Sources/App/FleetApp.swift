@@ -1,5 +1,6 @@
 import SwiftUI
 import UserNotifications
+import WidgetKit
 
 @main
 struct FleetApp: App {
@@ -8,11 +9,30 @@ struct FleetApp: App {
     #else
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     #endif
+    @State private var demo: HostStore?
+    #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
+    #endif
 
     var body: some Scene {
         WindowGroup {
-            HostsView()
-                .environment(delegate.store)
+            HostsView(demo: $demo)
+                .environment(demo ?? delegate.store)
+                .id(demo == nil)
+                .onChange(of: delegate.store.hasPush, initial: true) { _, hasPush in
+                    if hasPush { delegate.registerForNotifications() }
+                }
+                #if os(iOS)
+                .onOpenURL { delegate.store.open($0.absoluteString) }
+                .onChange(of: delegate.store.refreshedAt) { delegate.store.copyToWidget() }
+                .onChange(of: delegate.store.hosts, initial: true) {
+                    delegate.store.copyToWidget()
+                    WidgetCenter.shared.reloadAllTimelines()
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .background { WidgetCenter.shared.reloadAllTimelines() }
+                }
+                #endif
                 #if os(macOS)
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 #endif
@@ -35,8 +55,7 @@ final class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
         store.open(link)
     }
 
-    private func registerForNotifications() {
-        UNUserNotificationCenter.current().delegate = self
+    func registerForNotifications() {
         Task {
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
             #if os(macOS)
@@ -62,7 +81,7 @@ extension AppDelegate: NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        registerForNotifications()
+        UNUserNotificationCenter.current().delegate = self
     }
 
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
@@ -72,7 +91,7 @@ extension AppDelegate: NSApplicationDelegate {
 #else
 extension AppDelegate: UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        registerForNotifications()
+        UNUserNotificationCenter.current().delegate = self
         return true
     }
 

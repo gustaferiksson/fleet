@@ -2,41 +2,33 @@
 import Foundation
 
 struct AppUpdate {
-    private static let manifestURL = URL(string: "https://github.com/gustaferiksson/fleet/releases/latest/download/Fleet.plist")!
-    static let installURL = URL(string: "itms-services://?action=download-manifest&url=\(manifestURL.absoluteString)")!
+    private static let lookupURL = URL(string: "https://itunes.apple.com/lookup?bundleId=dev.gustaf.fleet")!
 
     let version: String
+    let storeURL: URL
 
     static func available() async -> AppUpdate? {
         #if DEBUG
         return nil
         #else
-        let request = URLRequest(url: manifestURL, cachePolicy: .reloadIgnoringLocalCacheData)
+        let request = URLRequest(url: lookupURL, cachePolicy: .reloadIgnoringLocalCacheData)
         guard let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
               let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
-              let manifest = try? PropertyListDecoder().decode(Manifest.self, from: data),
-              let latest = manifest.items.first?.metadata.version,
-              latest.compare(current, options: .numeric) == .orderedDescending
+              let latest = try? JSONDecoder().decode(Lookup.self, from: data).results.first,
+              latest.version.compare(current, options: .numeric) == .orderedDescending
         else { return nil }
 
-        return AppUpdate(version: latest)
+        return AppUpdate(version: latest.version, storeURL: latest.trackViewUrl)
         #endif
     }
 
-    private struct Manifest: Decodable {
-        let items: [Item]
+    private struct Lookup: Decodable {
+        let results: [Listing]
 
-        struct Item: Decodable {
-            let metadata: Metadata
-        }
-
-        struct Metadata: Decodable {
+        struct Listing: Decodable {
             let version: String
-
-            enum CodingKeys: String, CodingKey {
-                case version = "bundle-version"
-            }
+            let trackViewUrl: URL
         }
     }
 }

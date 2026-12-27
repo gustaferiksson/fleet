@@ -1,7 +1,7 @@
 import Foundation
 
-struct WatchedHost: Decodable {
-    enum State: String, Decodable {
+struct WatchedHost: Codable {
+    enum State: String, Codable {
         case ok, degraded, unreachable, asleep, rebooting, unknown
 
         init(from decoder: any Decoder) throws {
@@ -22,7 +22,7 @@ struct WatchedHost: Decodable {
     var host: Host { Host(name: name, address: addr, spkiId: spki, group: group, device: device, quiet: quiet) }
 }
 
-struct HostAlert: Decodable, Hashable {
+struct HostAlert: Codable, Hashable {
     let kind: String
     let service: String?
     let detail: String?
@@ -40,7 +40,7 @@ struct HostAlert: Decodable, Hashable {
     }
 }
 
-struct HistoryEvent: Decodable, Hashable {
+struct HistoryEvent: Codable, Hashable {
     let time: Date
     let host: String
     let kind: String
@@ -50,10 +50,11 @@ struct HistoryEvent: Decodable, Hashable {
     let since: Date
 }
 
-struct WatcherHealth: Decodable {
+struct WatcherHealth: Codable {
     let name: String
     let primary: Bool
     let lastPoll: Date?
+    let push: Bool?
 }
 
 struct WatcherEnrollment: Decodable {

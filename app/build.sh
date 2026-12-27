@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds Fleet for the iOS Simulator and macOS with zero warnings; `./build.sh test` also runs the unit tests, `./build.sh mac-test` runs them on macOS,
 # `./build.sh device` builds and installs on the paired iPhone, `./build.sh mac` builds and installs /Applications/Fleet.app,
-# `./build.sh ipa <version>` exports build/export/Fleet.ipa and manifest.plist for a release, signed with the installed `Fleet Ad Hoc` profile.
-# Device, mac and ipa builds need ASC_KEY_ID and ASC_ISSUER_ID (device also FLEET_DEVICE, the UDID) in the environment or ../.env; the App Store Connect key is read from 1Password.
+# `./build.sh appstore <version>` uploads a build to App Store Connect, signed with the installed `Fleet App Store` and `Fleet Widgets App Store` profiles.
+# Device, mac and appstore builds need ASC_KEY_ID and ASC_ISSUER_ID in the environment, ../.env or the login keychain (device also FLEET_DEVICE, the UDID), and the key in ~/.appstoreconnect/private_keys.
 set -euo pipefail
 cd "$(dirname "$0")"
 [[ -f ../.env ]] && { set -a; source ../.env; set +a; }
@@ -26,12 +26,10 @@ run() {
 }
 
 signed() {
-  : "${ASC_KEY_ID:?set ASC_KEY_ID}" "${ASC_ISSUER_ID:?set ASC_ISSUER_ID}"
-  ASC_KEY=$(mktemp)
-  trap 'rm -f "$ASC_KEY"' EXIT
-  op read --out-file "$ASC_KEY" --force "${ASC_KEY_OP:-op://Private/Apple ID/AuthKey_${ASC_KEY_ID}.p8}" >/dev/null
-  run "$@" -allowProvisioningUpdates \
-    -authenticationKeyPath "$ASC_KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+  ASC_KEY_ID="${ASC_KEY_ID:-$(security find-generic-password -s ASC_KEY_ID -w)}"
+  ASC_ISSUER_ID="${ASC_ISSUER_ID:-$(security find-generic-password -s ASC_ISSUER_ID -w)}"
+  run "$@" -allowProvisioningUpdates -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8" \
+    -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 }
 
 if [[ "$MODE" == device ]]; then
@@ -51,16 +49,18 @@ if [[ "$MODE" == mac ]]; then
   exit 0
 fi
 
-if [[ "$MODE" == ipa ]]; then
-  VERSION="${2:?usage: ./build.sh ipa <version>}"
-  echo "▸ Archiving Fleet ${VERSION} for iOS…"
+if [[ "$MODE" == appstore ]]; then
+  VERSION="${2:?usage: ./build.sh appstore <version>}"
+  BUILD=$(date +%Y%m%d%H%M)
+  echo "▸ Archiving Fleet ${VERSION} (${BUILD}) for iOS…"
   rm -rf build/Fleet.xcarchive build/export
-  CONFIGURATION=Release signed -destination "generic/platform=iOS" -archivePath build/Fleet.xcarchive MARKETING_VERSION="$VERSION" archive
+  CONFIGURATION=Release signed -destination "generic/platform=iOS" -archivePath build/Fleet.xcarchive MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" archive
   xcodebuild -exportArchive -quiet -archivePath build/Fleet.xcarchive -exportPath build/export -exportOptionsPlist ExportOptions.plist
   unzip -q build/export/Fleet.ipa -d build/export
   codesign -d --entitlements - --xml build/export/Payload/Fleet.app 2>/dev/null | plutil -extract aps-environment raw - | grep -qx production \
     || { echo "✗ The IPA is not signed for production pushes"; exit 1; }
-  echo "✅ Exported build/export/Fleet.ipa"
+  xcrun altool --upload-app --type ios --file build/export/Fleet.ipa --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+  echo "✅ Uploaded build ${BUILD}"
   exit 0
 fi
 

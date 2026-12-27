@@ -49,7 +49,7 @@ struct HistoryView: View {
             } else if history == nil {
                 ProgressView()
             } else if days.isEmpty {
-                ContentUnavailableView("No Events Yet", systemImage: "clock.arrow.circlepath", description: Text("Every notification your watchers send is listed here."))
+                ContentUnavailableView("No Events Yet", systemImage: "clock.arrow.circlepath", description: Text("Everything your watchers notice is listed here."))
             }
         }
         .navigationTitle("History")

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 #if canImport(UIKit)
@@ -20,6 +21,7 @@ struct Watcher: Codable, Hashable, Identifiable {
     let address: String
     let spkiId: String
     let isPrimary: Bool
+    var push: Bool?
 
     var id: String { spkiId }
     var client: WatcherClient { WatcherClient(address: address, spkiId: spkiId) }
@@ -66,6 +68,8 @@ struct StoreError: LocalizedError {
 
 @Observable
 final class HostStore {
+    static let widgetDefaults = UserDefaults(suiteName: "group.dev.gustaf.fleet") ?? .standard
+
     private(set) var hosts: [Host]
     private(set) var watchers: [Watcher]
     private(set) var keySet: KeySet?
@@ -78,6 +82,7 @@ final class HostStore {
     var openedLink: NotificationLink?
     private var deviceToken: String?
     private let defaults: UserDefaults
+    private let demoKey: P256.Signing.PrivateKey?
 
     #if DEBUG
     private let pushEnvironment = "sandbox"
@@ -85,8 +90,9 @@ final class HostStore {
     private let pushEnvironment = "production"
     #endif
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, demoKey: P256.Signing.PrivateKey? = nil) {
         self.defaults = defaults
+        self.demoKey = demoKey
         hosts = defaults.data(forKey: "hosts").flatMap { try? JSONDecoder().decode([Host].self, from: $0) } ?? []
         watchers = defaults.data(forKey: "watchers").flatMap { try? JSONDecoder().decode([Watcher].self, from: $0) } ?? []
         keySet = defaults.data(forKey: "keyset").flatMap { try? JSONDecoder().decode(KeySet.self, from: $0) }
@@ -95,8 +101,44 @@ final class HostStore {
         refreshedAt = defaults.object(forKey: "refreshedAt") as? Date
     }
 
+    // Watchers from before the push field all have a key.
+    var hasPush: Bool { watchers.contains { $0.push != false } }
+
+    var isDemo: Bool { demoKey != nil }
+
+    func readKey() throws -> any SigningKey {
+        if let demoKey { return demoKey }
+        return try DeviceKeys.readKey()
+    }
+
+    func actionKey(reason: String) async throws -> any SigningKey {
+        if let demoKey { return demoKey }
+        return try await DeviceKeys.actionKey(reason: reason)
+    }
+
+    func summary(of host: Host) -> HostSummary {
+        HostSummary(
+            host: host,
+            model: model(of: host),
+            health: health(of: host),
+            status: readings[host.name]?.status,
+            alerts: overviews[host.id]?.alerts ?? [],
+            lastSeen: overviews[host.id]?.lastSeen ?? readings[host.name]?.reachedAt
+        )
+    }
+
+    // The widget gets a copy, so its own refresh can never overwrite the app's host list.
+    func copyToWidget() {
+        Self.widgetDefaults.set(try? JSONEncoder().encode(hosts), forKey: "hosts")
+        Self.widgetDefaults.set(try? JSONEncoder().encode(watchers), forKey: "watchers")
+        guard isConnected else { return }
+
+        Self.widgetDefaults.set(try? JSONEncoder().encode(readings), forKey: "readings")
+        Self.widgetDefaults.set(refreshedAt, forKey: "refreshedAt")
+    }
+
     func refresh() async {
-        guard let readKey = try? DeviceKeys.readKey() else { return }
+        guard let readKey = try? self.readKey() else { return }
 
         let reads = hosts.map { host in
             Task { (host.name, try? await AgentClient(address: host.address, spkiId: host.spkiId).status(signedBy: readKey)) }
@@ -114,10 +156,16 @@ final class HostStore {
             }
         }
         refreshedAt = .now
+        guard isConnected else { return }
 
         let current = readings.filter { name, _ in hosts.contains { $0.name == name } }
         defaults.set(try? JSONEncoder().encode(current), forKey: "readings")
         defaults.set(refreshedAt, forKey: "refreshedAt")
+    }
+
+    // When nothing answers at all, the VPN on this device is most likely off.
+    var isConnected: Bool {
+        hosts.contains { readings[$0.name]?.isReachable == true } || sightings.values.contains(where: \.isReachable)
     }
 
     func health(of host: Host) -> HostHealth {
@@ -148,6 +196,10 @@ final class HostStore {
         for check in checks {
             let (id, health) = await check.value
             sightings[id] = WatcherSighting(lastSeen: health?.lastPoll ?? sightings[id]?.lastSeen, isReachable: health != nil)
+            if let health, let index = watchers.firstIndex(where: { $0.id == id }), watchers[index].push != health.push {
+                watchers[index].push = health.push
+                try? saveWatchers()
+            }
         }
 
         for watcher in watchers {
@@ -174,7 +226,7 @@ final class HostStore {
     func history() async throws -> FleetHistory {
         guard !watchers.isEmpty else { throw StoreError("Watchers keep the history, and none is enrolled.") }
 
-        let readKey = try DeviceKeys.readKey()
+        let readKey = try self.readKey()
         let reads = watchers.map { watcher in
             Task { (watcher.name, try? await watcher.client.history(signedBy: readKey)) }
         }
@@ -201,8 +253,8 @@ final class HostStore {
 
         let needsActionKey = keySet == nil || newWatcher != nil || !watchers.isEmpty
         let reason = keySet == nil ? "Create the key set that controls your servers." : "Add this server to your fleet."
-        let actionKey: (any SigningKey)? = try await needsActionKey ? DeviceKeys.actionKey(reason: reason) : nil
-        guard let keySet = try self.keySet ?? actionKey.map({ try KeySet.first(read: DeviceKeys.readKey(), action: $0, label: deviceName) }) else {
+        let actionKey: (any SigningKey)? = try await needsActionKey ? self.actionKey(reason: reason) : nil
+        guard let keySet = try self.keySet ?? actionKey.map({ try KeySet.first(read: self.readKey(), action: $0, label: deviceName) }) else {
             throw StoreError("This device has no key set.")
         }
 
@@ -226,7 +278,7 @@ final class HostStore {
     }
 
     func update(_ host: Host) async throws {
-        let actionKey: (any SigningKey)? = try await watchers.isEmpty ? nil : DeviceKeys.actionKey(reason: "Change \(host.name) on your watchers.")
+        let actionKey: (any SigningKey)? = try await watchers.isEmpty ? nil : self.actionKey(reason: "Change \(host.name) on your watchers.")
         guard let index = hosts.firstIndex(where: { $0.id == host.id }) else { return }
 
         hosts[index] = host
@@ -242,7 +294,7 @@ final class HostStore {
 
     func pushHosts(dropping removed: [Host] = []) async throws {
         guard !watchers.isEmpty else { return }
-        try await pushHosts(signedBy: DeviceKeys.actionKey(reason: "Send the host list to your watchers."), dropping: removed)
+        try await pushHosts(signedBy: self.actionKey(reason: "Send the host list to your watchers."), dropping: removed)
     }
 
     func register(deviceToken: String) async {
@@ -257,12 +309,12 @@ final class HostStore {
     }
 
     func catchUp(_ host: Host, reportedVersion: Int) async {
-        guard let keySet, reportedVersion < keySet.version, let readKey = try? DeviceKeys.readKey() else { return }
+        guard let keySet, reportedVersion < keySet.version, let readKey = try? self.readKey() else { return }
         try? await AgentClient(address: host.address, spkiId: host.spkiId).putKeySet(keySet, signedBy: readKey)
     }
 
     func syncKeySet() async {
-        guard let current = keySet, let readKey = try? DeviceKeys.readKey() else { return }
+        guard let current = keySet, let readKey = try? self.readKey() else { return }
 
         for watcher in watchers {
             guard let latest = try? await watcher.client.keySet(signedBy: readKey),
@@ -291,7 +343,7 @@ final class HostStore {
             throw StoreError("\(device.label) is already one of your devices.")
         }
 
-        let actionKey = try await DeviceKeys.actionKey(reason: "Let \(device.label) control your servers.")
+        let actionKey = try await self.actionKey(reason: "Let \(device.label) control your servers.")
         return try await publish(keys: keySet.keys + device.keys, signedBy: actionKey)
     }
 
@@ -299,16 +351,16 @@ final class HostStore {
         await syncKeySet()
         guard let keySet else { throw StoreError("This device has no key set.") }
 
-        let actionKey = try await DeviceKeys.actionKey(reason: "Remove \(device.label) from your servers.")
+        let actionKey = try await self.actionKey(reason: "Remove \(device.label) from your servers.")
         return try await publish(keys: keySet.keys.filter { !device.keys.contains($0) }, signedBy: actionKey)
     }
 
     func deviceLink() throws -> DeviceLink {
-        DeviceLink(read: try DeviceKeys.readKey().publicKey, action: try? DeviceKeys.actionPublicKey(), label: deviceName)
+        DeviceLink(read: try self.readKey().publicKey, action: try? DeviceKeys.actionPublicKey(), label: deviceName)
     }
 
     func join(_ link: JoinLink) async throws {
-        let readKey = try DeviceKeys.readKey()
+        let readKey = try self.readKey()
         let approved = try await waitForApproval(from: link.watchers.map { WatcherClient(address: $0.address, spkiId: $0.spkiId) }, of: readKey, signers: link.signers)
         try save(approved)
         hosts = link.hosts
@@ -317,7 +369,7 @@ final class HostStore {
         var joined: [Watcher] = []
         for (index, endpoint) in link.watchers.enumerated() {
             let health = try? await WatcherClient(address: endpoint.address, spkiId: endpoint.spkiId).health(signedBy: readKey)
-            joined.append(Watcher(name: health?.name ?? endpoint.address, address: endpoint.address, spkiId: endpoint.spkiId, isPrimary: health?.primary ?? (index == 0)))
+            joined.append(Watcher(name: health?.name ?? endpoint.address, address: endpoint.address, spkiId: endpoint.spkiId, isPrimary: health?.primary ?? (index == 0), push: health?.push))
         }
         watchers = joined.sorted { $0.isPrimary && !$1.isPrimary }
         try saveWatchers()
@@ -362,9 +414,9 @@ final class HostStore {
         }
         try save(keySet)
 
-        let health = try? await client.health(signedBy: DeviceKeys.readKey())
+        let health = try? await client.health(signedBy: self.readKey())
         watchers.removeAll { $0.spkiId == endpoint.spkiId || $0.name == enrolled.name }
-        watchers.append(Watcher(name: enrolled.name, address: endpoint.address, spkiId: endpoint.spkiId, isPrimary: health?.primary ?? watchers.isEmpty))
+        watchers.append(Watcher(name: enrolled.name, address: endpoint.address, spkiId: endpoint.spkiId, isPrimary: health?.primary ?? watchers.isEmpty, push: health?.push))
         watchers.sort { $0.isPrimary && !$1.isPrimary }
         try saveWatchers()
         return enrolled
@@ -397,7 +449,7 @@ final class HostStore {
         needsHostPush = true
         defaults.set(true, forKey: "hostsNeedPush")
 
-        let readKey = try DeviceKeys.readKey()
+        let readKey = try self.readKey()
         var allKeepSettings = true
         for watcher in watchers {
             let held = try await watcher.client.hosts(signedBy: readKey).map(\.host)
@@ -413,7 +465,7 @@ final class HostStore {
     }
 
     private func register(deviceToken: String, with watcher: Watcher?) async {
-        guard let watcher, let readKey = try? DeviceKeys.readKey() else { return }
+        guard let watcher, let readKey = try? self.readKey() else { return }
         try? await watcher.client.registerDevice(token: deviceToken, environment: pushEnvironment, signedBy: readKey)
     }
 
@@ -432,7 +484,7 @@ final class HostStore {
 }
 
 #if os(macOS)
-private let deviceName = Foundation.Host.current().localizedName ?? "Mac"
+let deviceName = Foundation.Host.current().localizedName ?? "Mac"
 #else
-private let deviceName = UIDevice.current.name
+let deviceName = UIDevice.current.name
 #endif

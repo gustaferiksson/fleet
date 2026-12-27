@@ -72,7 +72,7 @@ struct Service: Codable, Hashable, Identifiable {
     }
 }
 
-nonisolated struct LogLine: Decodable, Identifiable {
+nonisolated struct LogLine: Codable, Identifiable {
     let id = UUID()
     let time: Date
     let priority: Int
