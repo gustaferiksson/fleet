@@ -13,9 +13,9 @@ See what runs where, find out what failed, and restart or reboot with Face ID.
 </div>
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/hosts-dark.webp"><img src="docs/images/hosts-light.webp" width="300" alt="Fleet's Hosts screen: servers as tiles in the groups Cloud, Garden and Office"></picture>
+  <img src="docs/images/hosts.webp" width="300" alt="Fleet's Hosts screen: servers as tiles in the groups Home, Off-site and Office">
   &nbsp;&nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/host-dark.webp"><img src="docs/images/host-light.webp" width="300" alt="A host in Fleet with CPU, memory and disk gauges and its failing services on top"></picture>
+  <img src="docs/images/host.webp" width="300" alt="A host in Fleet with CPU, memory and disk gauges and its failing service on top">
 </p>
 
 ## What it does
