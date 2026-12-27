@@ -10,106 +10,22 @@ struct HostsView: View {
     @Binding var demo: HostStore?
     @Environment(HostStore.self) private var store
     @State private var path: [Route] = []
+    @State private var column = NavigationSplitViewColumn.sidebar
+    @State private var windowSize: CGSize?
     @State private var isEnrolling = false
     @State private var isShowingSettings = false
     @State private var editing: Host?
     @State private var columns = 2
     @State private var error: String?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
     #if os(iOS)
     @Environment(\.scenePhase) private var scenePhase
     @State private var update: AppUpdate?
     #endif
 
     var body: some View {
-        NavigationStack(path: $path) {
-            ScrollView {
-                if !store.hosts.isEmpty {
-                    VStack(alignment: .leading, spacing: 26) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            #if os(macOS)
-                            Text("Hosts")
-                                .font(.largeTitle.bold())
-                            #endif
-                            FleetSummary(
-                                hosts: store.hosts.map { ($0.name, store.health(of: $0)) },
-                                serviceCount: store.hosts.compactMap { store.readings[$0.name]?.status?.services.count }.reduce(0, +),
-                                checkedAt: store.refreshedAt
-                            )
-                        }
-                        .padding(.horizontal, 4)
-
-                        notices
-
-                        ForEach(groups, id: \.name) { group in
-                            VStack(alignment: .leading, spacing: 12) {
-                                if !group.name.isEmpty {
-                                    Text(group.name)
-                                        .font(.title3.bold())
-                                        .padding(.horizontal, 4)
-                                        .accessibilityAddTraits(.isHeader)
-                                }
-                                grid(of: group.hosts)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 16)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .onGeometryChange(for: Int.self) { proxy in
-                proxy.size.width < 600 ? 2 : Int(proxy.size.width / 220)
-            } action: { columns = $0 }
-            .backdrop()
-            .overlay {
-                if store.hosts.isEmpty {
-                    ContentUnavailableView {
-                        Label("No Hosts", systemImage: "server.rack")
-                    } description: {
-                        if !store.isDemo {
-                            Text("Run fleet install on a server, then scan the code it prints.")
-                        }
-                    } actions: {
-                        if store.isDemo {
-                            Button("Exit Demo") { demo = nil }
-                        } else {
-                            Button("Enroll Host") { isEnrolling = true }
-                                .buttonStyle(.glassProminent)
-                                .foregroundStyle(Color.canvas)
-                            Button("Try the Demo") { demo = DemoFleet.makeStore() }
-                            Link("Setup Guide", destination: SettingsView.setupGuide)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Hosts")
-            #if os(macOS)
-            .toolbar(removing: .title)
-            #endif
-            .navigationDestination(for: Route.self) { route in
-                switch route {
-                case .host(let host): HostDetailView(host: host)
-                case .logs(let host, let service): LogsView(host: host, service: service)
-                case .history: HistoryView()
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    Button("Settings", systemImage: "gearshape") { isShowingSettings = true }
-                }
-                #if os(macOS)
-                ToolbarSpacer(.flexible)
-                #endif
-                ToolbarItem(placement: .primaryAction) {
-                    Button("History", systemImage: "clock.arrow.circlepath") { path.append(.history) }
-                }
-                if !store.isDemo {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("Enroll Host", systemImage: "plus") { isEnrolling = true }
-                    }
-                }
-            }
+        navigation
             .sheet(isPresented: $isEnrolling) { EnrollView() }
             .sheet(isPresented: $isShowingSettings) { SettingsView() }
             .sheet(item: $editing) { HostEditView(host: $0) }
@@ -135,6 +51,134 @@ struct HostsView: View {
             .onChange(of: store.hosts) {
                 closeRemovedHosts()
                 openLink()
+            }
+    }
+
+    @ViewBuilder
+    private var navigation: some View {
+        #if os(macOS)
+        NavigationStack(path: $path) {
+            hostList
+                .navigationDestination(for: Route.self, destination: destination)
+        }
+        #else
+        NavigationSplitView(preferredCompactColumn: $column) {
+            hostList
+                .navigationSplitViewColumnWidth(min: 340, ideal: 380, max: 420)
+                // The sidebar material dims secondary text below a readable contrast.
+                .environment(\.backgroundMaterial, nil)
+        } detail: {
+            NavigationStack(path: Binding { Array(path.dropFirst()) } set: { path = path.prefix(1) + $0 }) {
+                Group {
+                    if let first = path.first {
+                        destination(first)
+                            .id(first)
+                    } else {
+                        ContentUnavailableView("No Host Selected", image: "server-rack")
+                            .opacity(store.hosts.isEmpty ? 0 : 1)
+                            .backdrop()
+                    }
+                }
+                .navigationDestination(for: Route.self, destination: destination)
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .environment(\.backdropSize, windowSize)
+        .onGeometryChange(for: CGSize.self) { proxy in
+            let insets = proxy.safeAreaInsets
+            return CGSize(width: proxy.size.width + insets.leading + insets.trailing, height: proxy.size.height + insets.top + insets.bottom)
+        } action: { windowSize = $0 }
+        #endif
+    }
+
+    @ViewBuilder
+    private func destination(_ route: Route) -> some View {
+        switch route {
+        case .host(let host): HostDetailView(host: host)
+        case .logs(let host, let service): LogsView(host: host, service: service)
+        case .history: HistoryView()
+        }
+    }
+
+    private var hostList: some View {
+        ScrollView {
+            if !store.hosts.isEmpty {
+                VStack(alignment: .leading, spacing: 26) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        #if os(macOS)
+                        Text("Hosts")
+                            .font(.largeTitle.bold())
+                        #endif
+                        FleetSummary(
+                            hosts: store.hosts.map { ($0.name, store.health(of: $0)) },
+                            serviceCount: store.hosts.compactMap { store.readings[$0.name]?.status?.services.count }.reduce(0, +),
+                            checkedAt: store.refreshedAt
+                        )
+                    }
+                    .padding(.horizontal, 4)
+
+                    notices
+
+                    ForEach(groups, id: \.name) { group in
+                        VStack(alignment: .leading, spacing: 12) {
+                            if !group.name.isEmpty {
+                                Text(group.name)
+                                    .font(.title3.bold())
+                                    .padding(.horizontal, 4)
+                                    .accessibilityAddTraits(.isHeader)
+                            }
+                            grid(of: group.hosts)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: Int.self) { proxy in
+            proxy.size.width < 600 ? 2 : Int(proxy.size.width / 220)
+        } action: { columns = $0 }
+        .backdrop()
+        .overlay {
+            if store.hosts.isEmpty {
+                ContentUnavailableView {
+                    Label("No Hosts", image: "server-rack")
+                } description: {
+                    if !store.isDemo {
+                        Text("Run fleet install on a server, then scan the code it prints.")
+                    }
+                } actions: {
+                    if store.isDemo {
+                        Button("Exit Demo") { demo = nil }
+                    } else {
+                        Button("Enroll Host") { isEnrolling = true }
+                            .buttonStyle(.glassProminent)
+                            .foregroundStyle(Color.canvas)
+                        Button("Try the Demo") { demo = DemoFleet.makeStore() }
+                        Link("Setup Guide", destination: SettingsView.setupGuide)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Hosts")
+        #if os(macOS)
+        .toolbar(removing: .title)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button("Settings", systemImage: "gearshape") { isShowingSettings = true }
+            }
+            #if os(macOS)
+            ToolbarSpacer(.flexible)
+            #endif
+            ToolbarItem(placement: .primaryAction) {
+                Button("History", systemImage: "clock.arrow.circlepath") { show([.history]) }
+            }
+            if !store.isDemo {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Enroll Host", systemImage: "plus") { isEnrolling = true }
+                }
             }
         }
     }
@@ -217,10 +261,16 @@ struct HostsView: View {
     }
 
     private func tile(for host: Host, isWide: Bool) -> some View {
-        NavigationLink(value: Route.host(host)) {
+        let isSelected = sizeClass == .regular && path.first == .host(host)
+        return Button { show([.host(host)]) } label: {
             HostTile(summary: store.summary(of: host), isWide: isWide)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 26)
+                        .strokeBorder(.tint, lineWidth: isSelected ? 2 : 0)
+                }
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
             Button("Edit", systemImage: "slider.horizontal.3") { editing = host }
         }
@@ -236,7 +286,12 @@ struct HostsView: View {
         guard let link = store.openedLink, let host = store.hosts.first(where: { $0.name == link.host }) else { return }
 
         store.openedLink = nil
-        path = [.host(host)] + (link.service.map { [.logs(host, service: $0)] } ?? [])
+        show([.host(host)] + (link.service.map { [.logs(host, service: $0)] } ?? []))
+    }
+
+    private func show(_ routes: [Route]) {
+        path = routes
+        column = .detail
     }
 
     private func closeRemovedHosts() {
@@ -246,6 +301,7 @@ struct HostsView: View {
             case .history: false
             }
         }
+        if path.isEmpty { column = .sidebar }
     }
 
     private func pushHosts() async {

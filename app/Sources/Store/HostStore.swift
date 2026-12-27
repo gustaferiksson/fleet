@@ -73,7 +73,7 @@ final class HostStore {
     private(set) var hosts: [Host]
     private(set) var watchers: [Watcher]
     private(set) var keySet: KeySet?
-    private(set) var overviews: [String: WatchedHost] = [:]
+    private(set) var overviews: [String: WatchedHost]
     private(set) var sightings: [String: WatcherSighting] = [:]
     private(set) var readings: [String: HostReading]
     private(set) var refreshedAt: Date?
@@ -98,6 +98,7 @@ final class HostStore {
         keySet = defaults.data(forKey: "keyset").flatMap { try? JSONDecoder().decode(KeySet.self, from: $0) }
         needsHostPush = defaults.bool(forKey: "hostsNeedPush")
         readings = defaults.data(forKey: "readings").flatMap { try? JSONDecoder().decode([String: HostReading].self, from: $0) } ?? [:]
+        overviews = defaults.data(forKey: "overviews").flatMap { try? JSONDecoder().decode([String: WatchedHost].self, from: $0) } ?? [:]
         refreshedAt = defaults.object(forKey: "refreshedAt") as? Date
     }
 
@@ -131,9 +132,11 @@ final class HostStore {
     func copyToWidget() {
         Self.widgetDefaults.set(try? JSONEncoder().encode(hosts), forKey: "hosts")
         Self.widgetDefaults.set(try? JSONEncoder().encode(watchers), forKey: "watchers")
-        guard isConnected else { return }
+        let widgetRefreshedAt = Self.widgetDefaults.object(forKey: "refreshedAt") as? Date ?? .distantPast
+        guard isConnected, let refreshedAt, refreshedAt > widgetRefreshedAt else { return }
 
         Self.widgetDefaults.set(try? JSONEncoder().encode(readings), forKey: "readings")
+        Self.widgetDefaults.set(try? JSONEncoder().encode(overviews), forKey: "overviews")
         Self.widgetDefaults.set(refreshedAt, forKey: "refreshedAt")
     }
 
@@ -160,6 +163,7 @@ final class HostStore {
 
         let current = readings.filter { name, _ in hosts.contains { $0.name == name } }
         defaults.set(try? JSONEncoder().encode(current), forKey: "readings")
+        defaults.set(try? JSONEncoder().encode(overviews), forKey: "overviews")
         defaults.set(refreshedAt, forKey: "refreshedAt")
     }
 
@@ -208,6 +212,9 @@ final class HostStore {
             adoptSharedSettings()
             return
         }
+        guard !Task.isCancelled else { return }
+
+        overviews = [:]
     }
 
     private func adoptSharedSettings() {

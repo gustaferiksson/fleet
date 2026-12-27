@@ -225,7 +225,8 @@ struct FleetWidgetView: View {
     @ViewBuilder
     private var checked: some View {
         if let checkedAt = entry.checkedAt {
-            Text("Checked \(checkedAt, format: .dateTime.hour().minute())")
+            let isToday = Calendar.current.isDateInToday(checkedAt)
+            Text("Checked \(checkedAt, format: isToday ? .dateTime.hour().minute() : .dateTime.month().day().hour().minute())")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -266,9 +267,11 @@ private struct WidgetPhoto: View {
                 .opacity(host.health == .unreachable ? 0.55 : 1)
                 .accessibilityHidden(true)
         } else {
-            Image(systemName: "server.rack")
-                .font(.title3)
+            Image("server-rack")
+                .resizable()
+                .scaledToFit()
                 .foregroundStyle(.secondary)
+                .padding(2)
                 .accessibilityHidden(true)
         }
     }

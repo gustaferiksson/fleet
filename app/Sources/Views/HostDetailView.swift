@@ -305,6 +305,7 @@ struct HostDetailView: View {
             self.status = status
             error = nil
             store.reboots[host.name] = nil
+            await store.refresh()
             return
         }
 

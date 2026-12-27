@@ -57,6 +57,7 @@ struct ServiceDetailView: View {
         .formStyle(.grouped)
         .navigationTitle(service.id)
         .toolbarTitleDisplayMode(.inline)
+        .backdrop()
         .refreshable { await refresh() }
     }
 
@@ -76,6 +77,7 @@ struct ServiceDetailView: View {
         }
 
         await refresh()
+        await store.refresh()
     }
 
     private func refresh() async {

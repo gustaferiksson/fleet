@@ -11,6 +11,7 @@ enum Backdrop: String, CaseIterable, Identifiable {
 private struct BackdropModifier: ViewModifier {
     @AppStorage("backdrop") private var backdrop = Backdrop.none
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.backdropSize) private var size
 
     func body(content: Content) -> some View {
         content
@@ -19,10 +20,15 @@ private struct BackdropModifier: ViewModifier {
                 Color.canvas
                     .overlay {
                         if backdrop != .none {
-                            Image(photo: backdrop.rawValue)?
-                                .resizable()
-                                .scaledToFill()
-                                .opacity(colorScheme == .dark ? 0.7 : 0.4)
+                            GeometryReader { proxy in
+                                let origin = size == nil ? .zero : proxy.frame(in: .global).origin
+                                Image(photo: backdrop.rawValue)?
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: (size ?? proxy.size).width, height: (size ?? proxy.size).height)
+                                    .offset(x: -origin.x, y: -origin.y)
+                                    .opacity(colorScheme == .dark ? 0.7 : 0.4)
+                            }
                         }
                     }
                     .clipped()
@@ -30,6 +36,10 @@ private struct BackdropModifier: ViewModifier {
                     .accessibilityHidden(true)
             }
     }
+}
+
+extension EnvironmentValues {
+    @Entry var backdropSize: CGSize?
 }
 
 extension View {
@@ -77,10 +87,9 @@ struct DevicePhoto: View {
                     .resizable()
                     .scaledToFit()
             } else {
-                Image(systemName: "server.rack")
+                Image("server-rack")
                     .resizable()
                     .scaledToFit()
-                    .fontWeight(.light)
                     .foregroundStyle(.secondary)
                     .padding(12)
             }
@@ -89,7 +98,7 @@ struct DevicePhoto: View {
         .grayscale(health == .unreachable ? 1 : 0)
         .opacity(health == .unreachable ? 0.55 : 1)
         .background {
-            if colorScheme == .dark {
+            if colorScheme == .dark, photo != nil {
                 EllipticalGradient(colors: [.white.opacity(0.16), .clear])
                     .padding(-14)
             }
