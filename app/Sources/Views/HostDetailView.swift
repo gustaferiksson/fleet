@@ -303,7 +303,8 @@ struct HostDetailView: View {
             self.status = status
             error = nil
             store.reboots[host.name] = nil
-            await store.refresh()
+            // Clearing the reboot cancels this task, and a cancelled refresh leaves the list on "Rebooting".
+            Task { await store.refresh() }
             return
         }
 
