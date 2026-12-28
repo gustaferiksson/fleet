@@ -46,7 +46,7 @@ struct HostDetailView: View {
                     DevicePhoto(model: store.model(of: current), health: store.health(of: current))
                         .frame(width: 220, height: 112)
                         .padding(.bottom, 8)
-                    Text(host.name)
+                    Text(current.displayName)
                         .font(.title.bold())
                     if let status {
                         Text("\(status.shortOS), up \(Duration.seconds(Date.now.timeIntervalSince(status.bootTime)).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1)))")
@@ -67,7 +67,7 @@ struct HostDetailView: View {
                                 ProgressView()
                             } label: {
                                 Text("Rebooting")
-                                Text("Waiting for \(host.name) to come back.")
+                                Text("Waiting for \(current.displayName) to come back.")
                             }
                         }
                         if let rebootError {
@@ -158,7 +158,7 @@ struct HostDetailView: View {
             }
         }
         .sheet(isPresented: $isEditing) { HostEditView(host: current) }
-        .confirmationDialog("Reboot \(host.name)?", isPresented: $isConfirmingReboot, titleVisibility: .visible) {
+        .confirmationDialog("Reboot \(current.displayName)?", isPresented: $isConfirmingReboot, titleVisibility: .visible) {
             Button("Reboot", role: .destructive) { Task { await reboot() } }
         } message: {
             Text("Every service on it stops until it is back.")
@@ -178,7 +178,7 @@ struct HostDetailView: View {
                 }
             }
         }
-        .navigationTitle(host.name)
+        .navigationTitle(current.displayName)
         .toolbarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
         .task(id: store.reboots[host.name]?.bootId) {
@@ -282,7 +282,7 @@ struct HostDetailView: View {
         defer { isRequestingReboot = false }
 
         do {
-            let key = try await store.actionKey(reason: "Reboot \(host.name).")
+            let key = try await store.actionKey(reason: "Reboot \(current.displayName).")
             try await AgentClient(address: host.address, spkiId: host.spkiId).reboot(signedBy: key)
             store.reboots[host.name] = PendingReboot(bootId: bootId, deadline: .now + 600)
         } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
@@ -309,7 +309,7 @@ struct HostDetailView: View {
         }
 
         store.reboots[host.name] = nil
-        rebootError = "\(host.name) did not come back within 10 minutes."
+        rebootError = "\(current.displayName) did not come back within 10 minutes."
     }
 
     private func load() async {

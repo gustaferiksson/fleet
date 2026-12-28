@@ -15,11 +15,12 @@ struct WatchedHost: Codable {
     let group: String?
     let device: String?
     let quiet: Bool?
+    let label: String?
     let state: State
     let lastSeen: Date?
     let alerts: [HostAlert]
 
-    var host: Host { Host(name: name, address: addr, spkiId: spki, group: group, device: device, quiet: quiet) }
+    var host: Host { Host(name: name, address: addr, spkiId: spki, group: group, device: device, quiet: quiet, label: label) }
 }
 
 struct HostAlert: Codable, Hashable {

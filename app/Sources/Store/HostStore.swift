@@ -12,8 +12,10 @@ struct Host: Codable, Hashable, Identifiable {
     var group: String?
     var device: String?
     var quiet: Bool?
+    var label: String?
 
     var id: String { spkiId }
+    var displayName: String { label.flatMap { $0.isEmpty ? nil : $0 } ?? name }
 }
 
 struct Watcher: Codable, Hashable, Identifiable {
@@ -244,7 +246,7 @@ final class HostStore {
     static func merge(_ hosts: [Host], with watched: [WatchedHost], known: Set<String>, addsAndRemoves: Bool) -> [Host] {
         let updated = hosts.map { host in
             guard let shared = watched.first(where: { $0.spki == host.id }), let quiet = shared.quiet else { return host }
-            return Host(name: host.name, address: host.address, spkiId: host.spkiId, group: shared.group, device: shared.device, quiet: quiet)
+            return Host(name: host.name, address: host.address, spkiId: host.spkiId, group: shared.group, device: shared.device, quiet: quiet, label: shared.label ?? host.label)
         }
         guard addsAndRemoves else { return updated }
 
@@ -308,16 +310,17 @@ final class HostStore {
     }
 
     func update(_ host: Host) async throws {
-        let actionKey: (any SigningKey)? = try await watchers.isEmpty ? nil : self.actionKey(reason: "Change \(host.name) on your watchers.")
+        let actionKey: (any SigningKey)? = try await watchers.isEmpty ? nil : self.actionKey(reason: "Change \(host.displayName) on your watchers.")
         guard let index = hosts.firstIndex(where: { $0.id == host.id }) else { return }
 
         hosts[index] = host
+        hosts[index].label = host.label?.trimmingCharacters(in: .whitespacesAndNewlines)
         try saveHosts()
         if let actionKey { try await pushHosts(signedBy: actionKey) }
     }
 
     func remove(_ host: Host) async throws {
-        let actionKey: (any SigningKey)? = try await watchers.isEmpty ? nil : self.actionKey(reason: "Remove \(host.name) from your watchers.")
+        let actionKey: (any SigningKey)? = try await watchers.isEmpty ? nil : self.actionKey(reason: "Remove \(host.displayName) from your watchers.")
         hosts.removeAll { $0.id == host.id }
         try saveHosts()
         if let actionKey { try await pushHosts(signedBy: actionKey, dropping: [host]) }
@@ -432,7 +435,7 @@ final class HostStore {
 
         let previous = hosts.first { $0.spkiId == endpoint.spkiId || $0.name == name }
         hosts.removeAll { $0.spkiId == endpoint.spkiId || $0.name == name }
-        hosts.append(Host(name: name, address: endpoint.address, spkiId: endpoint.spkiId, group: previous?.group, device: previous?.device, quiet: previous?.quiet))
+        hosts.append(Host(name: name, address: endpoint.address, spkiId: endpoint.spkiId, group: previous?.group, device: previous?.device, quiet: previous?.quiet, label: previous?.label))
         try saveHosts()
         return name
     }
@@ -458,7 +461,7 @@ final class HostStore {
 
         let next = try KeySet.signed(version: current.version + 1, keys: keys, by: actionKey)
         let targets = watchers.map { ($0.name, AgentClient(address: $0.address, spkiId: $0.spkiId)) }
-            + hosts.map { ($0.name, AgentClient(address: $0.address, spkiId: $0.spkiId)) }
+            + hosts.map { ($0.displayName, AgentClient(address: $0.address, spkiId: $0.spkiId)) }
 
         var unreached: [String] = []
         var lastError: (any Error)?
@@ -482,16 +485,20 @@ final class HostStore {
 
         let readKey = try self.readKey()
         var allKeepSettings = true
+        var allKeepLabels = true
         for watcher in watchers {
             let held = try await watcher.client.hosts(signedBy: readKey).map(\.host)
             allKeepSettings = allKeepSettings && held.allSatisfy { $0.quiet != nil }
+            allKeepLabels = allKeepLabels && held.allSatisfy { $0.label != nil }
             let unknown = held.filter { other in
                 !removed.contains { $0.spkiId == other.spkiId } && !hosts.contains { $0.spkiId == other.spkiId || $0.name == other.name }
             }
             try await watcher.client.putHosts(hosts + unknown, signedBy: actionKey)
         }
 
-        needsHostPush = !allKeepSettings && hosts.contains { $0.group != nil || $0.device != nil || $0.quiet == true }
+        let hasSettings = hosts.contains { $0.group != nil || $0.device != nil || $0.quiet == true }
+        let hasLabels = hosts.contains { $0.displayName != $0.name }
+        needsHostPush = (!allKeepSettings && hasSettings) || (!allKeepLabels && hasLabels)
         defaults.set(needsHostPush, forKey: "hostsNeedPush")
     }
 

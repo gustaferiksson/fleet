@@ -26,10 +26,10 @@ struct HistoryView: View {
                     ForEach(events, id: \.self) { event in
                         if let host = store.hosts.first(where: { $0.name == event.host }) {
                             NavigationLink(value: event.service.map { Route.logs(host, service: $0) } ?? .host(host)) {
-                                HistoryRow(event: event)
+                                HistoryRow(event: event, hostName: host.displayName)
                             }
                         } else {
-                            HistoryRow(event: event)
+                            HistoryRow(event: event, hostName: event.host)
                         }
                     }
                 }
@@ -77,6 +77,7 @@ struct HistoryView: View {
 
 struct HistoryRow: View {
     let event: HistoryEvent
+    let hostName: String
 
     var body: some View {
         HStack(spacing: 12) {
@@ -86,7 +87,7 @@ struct HistoryRow: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(message)
-                Text(event.resolved ? "\(event.host), after \(outage)" : event.host)
+                Text(event.resolved ? "\(hostName), after \(outage)" : hostName)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

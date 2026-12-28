@@ -183,7 +183,7 @@ func TestKeysetAndHostsPersist(t *testing.T) {
 	}
 
 	rec := e.do(&ipad, "GET", "/hosts", "")
-	want := `[{"name":"juno","addr":"100.64.0.2:7443","spki":"` + strings.Repeat("A", 43) + `","quiet":false,"state":"unknown","alerts":[]}]`
+	want := `[{"name":"juno","addr":"100.64.0.2:7443","spki":"` + strings.Repeat("A", 43) + `","quiet":false,"label":"","state":"unknown","alerts":[]}]`
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatalf("hosts after restart: %d %s", rec.Code, rec.Body)
 	}

@@ -108,6 +108,9 @@ func (s *Server) observeHost(host Peer, observe func(st *hostState, now time.Tim
 	if host.Quiet {
 		events = slices.DeleteFunc(events, func(e Event) bool { return e.Alert.Kind == Unreachable })
 	}
+	for i := range events {
+		events[i].Label = host.Label
+	}
 	s.lastPoll = now
 	if err := s.saveLocked(); err != nil {
 		log.Printf("saving watch state: %v", err)

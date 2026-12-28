@@ -19,6 +19,7 @@ type Peer struct {
 	Group  string `json:"group,omitempty"`
 	Device string `json:"device,omitempty"`
 	Quiet  bool   `json:"quiet"`
+	Label  string `json:"label"`
 }
 
 type Device struct {
