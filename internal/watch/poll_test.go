@@ -236,7 +236,7 @@ func TestHostsGolden(t *testing.T) {
 	agent, addr := newFakeAgent(t, e.signedSet(1, e.read.Key, e.action.Key, e.statusKey), func() time.Time { return e.now })
 	juno := watch.Peer{Name: "juno", Addr: addr, SPKI: agent.spki}
 	pi := watch.Peer{Name: "pi", Addr: "127.0.0.1:1", SPKI: keys.ID([]byte("pi")), Group: "Home", Device: "pi-zero-2-w"}
-	macbook := watch.Peer{Name: "macbook", Addr: "127.0.0.1:1", SPKI: keys.ID([]byte("macbook")), Quiet: true}
+	macbook := watch.Peer{Name: "macbook", Addr: "127.0.0.1:1", SPKI: keys.ID([]byte("macbook")), Quiet: true, Label: "Work laptop"}
 
 	e.setHosts(juno, pi, macbook)
 	for range 3 {

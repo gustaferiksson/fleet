@@ -211,8 +211,8 @@ func validateHosts(hosts []Peer) error {
 		}
 		seen[h.Name] = true
 
-		if strings.ContainsFunc(h.Group+h.Device, unicode.IsControl) {
-			return fmt.Errorf("host %s: group and device must not have control characters", h.Name)
+		if strings.ContainsFunc(h.Group+h.Device+h.Label, unicode.IsControl) {
+			return fmt.Errorf("host %s: group, device and label must not have control characters", h.Name)
 		}
 
 		if _, _, err := net.SplitHostPort(h.Addr); err != nil {

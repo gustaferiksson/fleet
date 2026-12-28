@@ -4,6 +4,7 @@
     "addr": "100.64.0.2:7443",
     "spki": "pQEo1Z9IKoYXE5Trei0YJN98XSeIxLLLxWAOrXV9X9k",
     "quiet": false,
+    "label": "",
     "state": "degraded",
     "lastSeen": "2027-01-15T08:02:00Z",
     "alerts": [
@@ -21,6 +22,7 @@
     "group": "Home",
     "device": "pi-zero-2-w",
     "quiet": false,
+    "label": "",
     "state": "unreachable",
     "alerts": [
       {
@@ -34,6 +36,7 @@
     "addr": "100.64.0.4:7443",
     "spki": "JrRyCUE-V3a4oyue-Ju0cxKnWHW_R105p45a5NzAlfM",
     "quiet": true,
+    "label": "Work laptop",
     "state": "asleep",
     "alerts": []
   }

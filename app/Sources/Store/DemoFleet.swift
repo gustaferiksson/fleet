@@ -13,7 +13,7 @@ final class DemoFleet {
     ]
 
     private let start = Date.now
-    private var peers = hosts.map { Peer(name: $0.name, addr: $0.address, spki: $0.spkiId, group: $0.group, device: $0.device, quiet: $0.quiet == true) }
+    private var peers = hosts.map { Peer(name: $0.name, addr: $0.address, spki: $0.spkiId, group: $0.group, device: $0.device, quiet: $0.quiet == true, label: $0.label) }
     private var restarts: [String: Date] = [:]
     private var reboots: [String: Date] = [:]
 
@@ -86,7 +86,7 @@ final class DemoFleet {
         let state: WatchedHost.State = if peer.name == "notebook" { .asleep } else if isRebooting(peer.name) { .rebooting } else { alerts.isEmpty ? .ok : .degraded }
         let lastSeen = peer.name == "notebook" ? start - 9_000 : .now
 
-        return WatchedHost(name: peer.name, addr: peer.addr, spki: peer.spki, group: peer.group, device: peer.device, quiet: peer.quiet, state: state, lastSeen: lastSeen, alerts: alerts)
+        return WatchedHost(name: peer.name, addr: peer.addr, spki: peer.spki, group: peer.group, device: peer.device, quiet: peer.quiet, label: peer.label ?? "", state: state, lastSeen: lastSeen, alerts: alerts)
     }
 
     private var history: [HistoryEvent] {

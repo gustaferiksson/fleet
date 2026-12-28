@@ -159,7 +159,7 @@ private let atlas = Fleet.Host(name: "atlas", address: "192.0.2.1:7443", spkiId:
 private let juno = Fleet.Host(name: "juno", address: "192.0.2.2:7443", spkiId: "snapshot-juno", group: "Off-site")
 private let junoFiltered = Fleet.Host(name: "juno", address: "192.0.2.2:7443", spkiId: "snapshot-juno-containers")
 private let pi = Fleet.Host(name: "pi", address: "192.0.2.3:7443", spkiId: "snapshot-pi", group: "Home")
-private let macbook = Fleet.Host(name: "macbook", address: "192.0.2.5:7443", spkiId: "snapshot-macbook", group: "Laptops", quiet: true)
+private let macbook = Fleet.Host(name: "macbook", address: "192.0.2.5:7443", spkiId: "snapshot-macbook", group: "Laptops", quiet: true, label: "Work laptop")
 
 private let longHost = Fleet.Host(name: "living-room-media-server", address: "192.0.2.4:7443", spkiId: "snapshot-long", group: "Off-site")
 

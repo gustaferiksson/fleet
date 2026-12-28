@@ -114,7 +114,7 @@ struct HostsView: View {
                             .font(.largeTitle.bold())
                         #endif
                         FleetSummary(
-                            hosts: store.hosts.map { ($0.name, store.health(of: $0)) },
+                            hosts: store.hosts.map { ($0.displayName, store.health(of: $0)) },
                             checkedAt: store.refreshedAt
                         )
                     }
@@ -270,7 +270,7 @@ struct HostsView: View {
     }
 
     private func tile(for host: Host, isWide: Bool) -> some View {
-        let isSelected = sizeClass == .regular && path.first == .host(host)
+        let isSelected = if case .host(let shown) = path.first { sizeClass == .regular && shown.id == host.id } else { false }
         let isSmall = store.smallHosts.contains(host.id)
         return Button { show([.host(host)]) } label: {
             HostTile(summary: store.summary(of: host), isWide: isWide, isSmall: isSmall)

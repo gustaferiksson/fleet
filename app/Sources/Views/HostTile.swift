@@ -16,7 +16,7 @@ struct HostTile: View {
                 .frame(maxWidth: isRow ? nil : .infinity)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(summary.host.name)
+                Text(summary.host.displayName)
                     .font(isSmall ? .subheadline.bold() : .headline)
                     .lineLimit(1)
                     .padding(.trailing, isRow ? 16 : 0)

@@ -91,13 +91,13 @@ struct FleetWidgetView: View {
                                     .font(.footnote)
                                 ViewThatFits(in: .horizontal) {
                                     HStack(spacing: 8) {
-                                        Text(host.host.name)
+                                        Text(host.host.displayName)
                                         Spacer(minLength: 0)
                                         Text(detail(of: host) ?? "")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
-                                    Text(host.host.name)
+                                    Text(host.host.displayName)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                                 .font(.subheadline)
@@ -148,7 +148,7 @@ struct FleetWidgetView: View {
                             WidgetPhoto(host: host)
                                 .frame(width: 44, height: 28)
                             VStack(alignment: .leading, spacing: 0) {
-                                Text(host.host.name)
+                                Text(host.host.displayName)
                                     .font(.subheadline.weight(.semibold))
                                 if entry.hosts.count < 7, let detail = detail(of: host) ?? host.host.group {
                                     Text(detail)
@@ -194,7 +194,7 @@ struct FleetWidgetView: View {
     }
 
     private var headline: FleetHeadline {
-        FleetHeadline(hosts: entry.hosts.map { ($0.host.name, $0.health) })
+        FleetHeadline(hosts: entry.hosts.map { ($0.host.displayName, $0.health) })
     }
 
     private var troubled: [HostSummary] {
@@ -216,9 +216,9 @@ struct FleetWidgetView: View {
     }
 
     private var subtitle: String {
-        guard let first = troubled.first else { return only?.host.name ?? "\(entry.hosts.count) hosts" }
-        if troubled.count > 1 { return "\(first.host.name) and \(troubled.count - 1) more" }
-        guard first.health == .unreachable, let lastSeen = first.lastSeen else { return first.host.name }
+        guard let first = troubled.first else { return only?.host.displayName ?? "\(entry.hosts.count) hosts" }
+        if troubled.count > 1 { return "\(first.host.displayName) and \(troubled.count - 1) more" }
+        guard first.health == .unreachable, let lastSeen = first.lastSeen else { return first.host.displayName }
         return "Last seen \(lastSeen.formatted(date: .omitted, time: .shortened))"
     }
 

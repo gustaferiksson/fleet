@@ -31,6 +31,15 @@ struct HostEditView: View {
                 }
 
                 Section {
+                    LabeledContent("Name") {
+                        TextField("Name", text: Binding(get: { host.label ?? "" }, set: { host.label = $0 }), prompt: Text(host.name))
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                    }
+                    LabeledContent("Host Name", value: host.name)
+                }
+
+                Section {
                     LabeledContent("Group") {
                         Menu {
                             Picker("Group", selection: $host.group) {
@@ -74,7 +83,7 @@ struct HostEditView: View {
 
                 Section {
                     Button("Remove Host", role: .destructive) { isConfirmingRemoval = true }
-                        .confirmationDialog("Remove \(host.name)?", isPresented: $isConfirmingRemoval, titleVisibility: .visible) {
+                        .confirmationDialog("Remove \(host.displayName)?", isPresented: $isConfirmingRemoval, titleVisibility: .visible) {
                             Button("Remove", role: .destructive) { Task { await submit { try await store.remove(host) } } }
                         } message: {
                             Text("Your watchers stop checking it. Run fleet enroll on it to add it again.")
@@ -91,7 +100,7 @@ struct HostEditView: View {
             #if os(macOS)
             .frame(minWidth: 420, idealWidth: 480, minHeight: 480, idealHeight: 560)
             #endif
-            .navigationTitle(host.name)
+            .navigationTitle(host.displayName)
             .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

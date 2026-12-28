@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"net/url"
@@ -55,6 +56,7 @@ type Alert struct {
 
 type Event struct {
 	Host     string
+	Label    string
 	Alert    Alert
 	Resolved bool
 }
@@ -291,7 +293,7 @@ func (e Event) notification() apns.Notification {
 	}
 
 	return apns.Notification{
-		Title:      e.Host,
+		Title:      cmp.Or(e.Label, e.Host),
 		Body:       strings.NewReplacer("{service}", e.Alert.Service, "{detail}", e.Alert.Detail).Replace(text),
 		Level:      level,
 		CollapseID: e.Host + "/" + e.Alert.Service + "/" + string(e.Alert.Kind),

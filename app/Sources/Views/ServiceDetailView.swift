@@ -42,7 +42,7 @@ struct ServiceDetailView: View {
             Section {
                 Button("Restart", role: .destructive) { isConfirmingRestart = true }
                     .disabled(isRestarting)
-                    .confirmationDialog("Restart \(service.id) on \(host.name)?", isPresented: $isConfirmingRestart, titleVisibility: .visible) {
+                    .confirmationDialog("Restart \(service.id) on \(host.displayName)?", isPresented: $isConfirmingRestart, titleVisibility: .visible) {
                         Button("Restart", role: .destructive) { Task { await restart() } }
                     }
             } footer: {
@@ -65,7 +65,7 @@ struct ServiceDetailView: View {
         defer { isRestarting = false }
 
         do {
-            let key = try await store.actionKey(reason: "Restart \(service.id) on \(host.name).")
+            let key = try await store.actionKey(reason: "Restart \(service.id) on \(host.displayName).")
             try await AgentClient(address: host.address, spkiId: host.spkiId).restart(service: service.id, signedBy: key)
         } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
             return
@@ -82,7 +82,7 @@ struct ServiceDetailView: View {
         do {
             let status = try await AgentClient(address: host.address, spkiId: host.spkiId).status(signedBy: store.readKey())
             guard let current = status.services.first(where: { $0.id == service.id }) else {
-                error = "\(host.name) no longer reports \(service.id)."
+                error = "\(host.displayName) no longer reports \(service.id)."
                 return
             }
             service = current
