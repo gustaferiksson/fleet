@@ -74,6 +74,16 @@ struct ProtocolFixtureTests {
         #expect(HostStore.merge([host("pi", "other")], with: watched, known: [], addsAndRemoves: true).map(\.spkiId) == ["other", "atlas"])
     }
 
+    @Test func metricPointsAverageAndSplitAtGaps() throws {
+        let samples = try JSONDecoder.fleet.decode([MetricSample].self, from: Data(contentsOf: fixtures.appending(path: "metrics.json")))
+        let end = try #require(samples.last?.time)
+        let day = MetricPoint.points(for: .cpu, over: .day, in: samples, until: end)
+        let gap = MetricPoint.points(for: .memory, over: .hour, in: samples.filter { !(3...6).contains($0.cpu) }, until: end)
+
+        #expect(day.map { ($0.value * 100).rounded() } == [2, 7, 10])
+        #expect(gap.map(\.line) == [0, 0, 0, 1, 1, 1, 1])
+    }
+
     @Test func decodesWatcherHistory() throws {
         let history = try JSONDecoder.fleet.decode([HistoryEvent].self, from: Data(contentsOf: fixtures.appending(path: "history.json")))
 

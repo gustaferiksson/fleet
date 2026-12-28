@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -38,9 +37,8 @@ type Host struct {
 	unitDir    string
 	quadletDir string
 
-	cpuMu      sync.Mutex
-	cpuSample  cpuTicks
-	cpuPercent float64
+	statusCPU   cpuMeter
+	recordedCPU cpuMeter
 }
 
 func New(include, exclude []string) *Host {

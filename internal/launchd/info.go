@@ -22,49 +22,73 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 		return agent.HostInfo{}, err
 	}
 
-	sysctl, err := output(ctx, "/usr/sbin/sysctl", "-n", "kern.bootsessionuuid", "kern.boottime", "vm.loadavg", "hw.memsize", "hw.model")
+	sysctl, err := output(ctx, "/usr/sbin/sysctl", "-n", "kern.bootsessionuuid", "kern.boottime", "vm.loadavg", "hw.model")
 	if err != nil {
 		return agent.HostInfo{}, err
 	}
 
-	vmStat, err := output(ctx, "/usr/bin/vm_stat")
+	info, err := parseInfo(sysctl)
 	if err != nil {
 		return agent.HostInfo{}, err
 	}
 
-	iostat, err := output(ctx, "/usr/sbin/iostat", "-n", "0", "-c", "2", "-w", "1")
-	if err != nil {
-		return agent.HostInfo{}, err
-	}
-
-	cpu, err := cpuBusy(iostat)
-	if err != nil {
-		return agent.HostInfo{}, err
-	}
-
-	var fs syscall.Statfs_t
-	if err := syscall.Statfs(dataVolume, &fs); err != nil {
-		return agent.HostInfo{}, fmt.Errorf("statfs %s: %w", dataVolume, err)
-	}
-
-	info, err := parseInfo(sysctl, vmStat)
+	metrics, err := h.Metrics(ctx)
 	if err != nil {
 		return agent.HostInfo{}, err
 	}
 
 	info.OS = "macOS " + strings.TrimSpace(version)
-	info.CPU = agent.CPU{Percent: cpu, Cores: runtime.NumCPU()}
-	info.Disk = agent.Disk{Path: dataVolume, Usage: agent.Usage{
-		UsedBytes:  (fs.Blocks - fs.Bfree) * uint64(fs.Bsize),
-		TotalBytes: fs.Blocks * uint64(fs.Bsize),
-	}}
+	info.Metrics = metrics
 	return info, nil
 }
 
-func parseInfo(sysctl, vmStat string) (agent.HostInfo, error) {
+func (h *Host) Metrics(ctx context.Context) (agent.Metrics, error) {
+	memsize, err := output(ctx, "/usr/sbin/sysctl", "-n", "hw.memsize")
+	if err != nil {
+		return agent.Metrics{}, err
+	}
+	memTotal, err := strconv.ParseUint(strings.TrimSpace(memsize), 10, 64)
+	if err != nil {
+		return agent.Metrics{}, fmt.Errorf("hw.memsize: %w", err)
+	}
+
+	vmStat, err := output(ctx, "/usr/bin/vm_stat")
+	if err != nil {
+		return agent.Metrics{}, err
+	}
+	memUsed, err := usedMemory(vmStat)
+	if err != nil {
+		return agent.Metrics{}, err
+	}
+
+	iostat, err := output(ctx, "/usr/sbin/iostat", "-n", "0", "-c", "2", "-w", "1")
+	if err != nil {
+		return agent.Metrics{}, err
+	}
+	cpu, err := cpuBusy(iostat)
+	if err != nil {
+		return agent.Metrics{}, err
+	}
+
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(dataVolume, &fs); err != nil {
+		return agent.Metrics{}, fmt.Errorf("statfs %s: %w", dataVolume, err)
+	}
+
+	return agent.Metrics{
+		CPU:    agent.CPU{Percent: cpu, Cores: runtime.NumCPU()},
+		Memory: agent.Usage{UsedBytes: memUsed, TotalBytes: memTotal},
+		Disk: agent.Disk{Path: dataVolume, Usage: agent.Usage{
+			UsedBytes:  (fs.Blocks - fs.Bfree) * uint64(fs.Bsize),
+			TotalBytes: fs.Blocks * uint64(fs.Bsize),
+		}},
+	}, nil
+}
+
+func parseInfo(sysctl string) (agent.HostInfo, error) {
 	values := strings.Split(strings.TrimSpace(sysctl), "\n")
-	if len(values) != 5 {
-		return agent.HostInfo{}, fmt.Errorf("sysctl: want 5 values, got %d", len(values))
+	if len(values) != 4 {
+		return agent.HostInfo{}, fmt.Errorf("sysctl: want 4 values, got %d", len(values))
 	}
 
 	var bootSeconds int64
@@ -81,22 +105,11 @@ func parseInfo(sysctl, vmStat string) (agent.HostInfo, error) {
 		return agent.HostInfo{}, fmt.Errorf("vm.loadavg: %w", err)
 	}
 
-	memTotal, err := strconv.ParseUint(strings.TrimSpace(values[3]), 10, 64)
-	if err != nil {
-		return agent.HostInfo{}, fmt.Errorf("hw.memsize: %w", err)
-	}
-
-	memUsed, err := usedMemory(vmStat)
-	if err != nil {
-		return agent.HostInfo{}, err
-	}
-
 	return agent.HostInfo{
-		Model:    strings.TrimSpace(values[4]),
+		Model:    strings.TrimSpace(values[3]),
 		BootID:   strings.TrimSpace(values[0]),
 		BootTime: time.Unix(bootSeconds, 0).UTC(),
 		Load1:    load1,
-		Memory:   agent.Usage{UsedBytes: memUsed, TotalBytes: memTotal},
 	}, nil
 }
 

@@ -24,6 +24,11 @@ struct AgentClient {
         return try JSONDecoder.fleet.decode(HostStatus.self, from: data)
     }
 
+    func metrics(range: String, signedBy key: any SigningKey) async throws -> [MetricSample] {
+        let data = try await send(request(method: "GET", path: "/metrics?range=\(range)", key: key))
+        return try JSONDecoder.fleet.decode([MetricSample].self, from: data)
+    }
+
     func logs(service: String, lines: Int, follow: Bool, signedBy key: any SigningKey) async throws -> some AsyncSequence<LogLine, any Error> {
         var components = URLComponents()
         components.path = "/logs"

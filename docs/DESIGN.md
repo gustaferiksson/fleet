@@ -10,7 +10,7 @@ Linux with systemd (amd64 or arm64), with its containers as rootful podman quadl
 
 Goals: one view of hosts and services, push alerts on failure, logs, restart and reboot from the phone, strong security, small footprint, runs natively (never in a container), independent of the VPN.
 
-Non-goals: metrics history and graphs, deploying or editing services (quadlets stay edited in place on each host), more than one human user, Docker/Podman containers not run by systemd (later layer if a host ever needs it).
+Non-goals: metrics beyond a week of CPU, memory and disk per host, deploying or editing services (quadlets stay edited in place on each host), more than one human user, Docker/Podman containers not run by systemd (later layer if a host ever needs it).
 
 ## Threat model
 
@@ -76,6 +76,7 @@ All requests are signed (see Security). Roles: `read`, `action` (device keys) an
 |---|---|---|
 | `GET /status` | read, status | host and services, plus key set version and boot id |
 | `GET /events` | read, status | NDJSON stream of status changes (see Events); at most 4 streams at once (429), one per key: a new stream from the same key ends the older one |
+| `GET /metrics?range=day\|week` | read | bare array, oldest first, of `{time, cpu, memory, disk}` in percent: one sample a minute for the last 24 h, or 5-minute averages for the last 7 days. Sample: `protocol/fixtures/metrics.json` |
 | `GET /logs?service=&lines=&follow=true` | read | NDJSON `{time, priority, message}`; `lines` default 200, capped at 2000; follow streams the same lines, ends after 10 min; at most 4 follows at once (429) |
 
 Accepting a key set (`PUT /keyset`, enrollment or `reset-keys`) immediately ends every open `/events` stream and log follow whose key is no longer in the set with the same role.
@@ -106,6 +107,8 @@ Protected services are checked by the agent, so every adapter gets the same rule
 ```
 
 `kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `model` is the hardware: `/proc/device-tree/model` on a Raspberry Pi, the DMI `product_name` on a PC (`product_version` on a Lenovo, which keeps the model name there), `hw.model` on macOS (`Mac15,6`); absent when the host reports none. `tags` are the host's Tailscale tags from tailscaled's local API (Linux only, absent without any). `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
+
+The agent samples CPU, memory and disk itself every minute, with its own `/proc/stat` baseline so a `/status` call does not shorten the period it averages. It writes them to `state/metrics.json` every 10 min and when it stops, so a crash or power cut loses at most 10 min. A file it cannot read is logged and replaced, never a reason not to start.
 
 ### Events
 
@@ -318,7 +321,7 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 
 - Hosts: the device's own list (from enrollment or the join code), with state and alerts from the primary watcher's `/hosts` (secondary if the primary is down) matched by SPKI id, showing each watcher's last-seen time. A host the primary added is added here, and one it no longer lists is removed, unless this device enrolled it and has not sent it yet; an empty list changes nothing. For a host already in the list, the address and SPKI id from `/hosts` are never used, and a new host with a name already taken is ignored. A watcher that lies can so add a fake host or hide one, but a signed request to a fake host is bound to its SPKI id and works nowhere else. Display name, group, device picture and `quiet` are edited per host and kept on the watchers, so every device shows the same; a device with an unsent host list keeps its own until it is sent.
 - Pictures: chosen from `model`, or by hand. The device pictures are rendered by `app/icon/render-devices.swift`, and other models show a server symbol.
-- Host: its services (fetched from the agent directly), reboot (Face ID plus confirmation).
+- Host: its services (fetched from the agent directly), reboot (Face ID plus confirmation). Tapping CPU, memory or disk shows the last hour, day or week as a graph, averaged over 1, 5 or 30 min per point, with a break where the host recorded nothing.
 - Service: state, restart count, image, logs (tail and follow), restart (Face ID).
 - A notification tap opens that service's logs.
 - History: every pushed event, newest first. It merges `/history` from all watchers, which never overlap because only one sends at a time.
