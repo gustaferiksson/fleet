@@ -141,7 +141,7 @@ h1 { margin-top: 28px; font-size: clamp(38px, 10.4vw, 64px); line-height: 1.04; 
 .gauge > span { position: relative; display: block; width: 60px; margin: 0 auto 8px }
 .gauge svg { display: block; width: 60px; height: 60px; transform: rotate(135deg); fill: none; stroke-width: 7; stroke-linecap: round }
 .gauge circle:first-child { stroke: var(--fill) }
-.gauge b { position: absolute; inset: 0; display: grid; place-items: center; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums }
+.gauge b { position: absolute; inset: 0; display: grid; place-items: center; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums }
 .gauge strong { display: block; font-size: 13px; font-weight: 600 }
 .gauge small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px }
 .tinted { color: var(--tint) }
@@ -611,7 +611,7 @@ const tile = (host, wide) => {
 
 const gauge = (name, [percent, detail]) => {
   const tone = percent > 90 ? "bad" : percent > 80 ? "caution" : "tinted"
-  return `<div class="gauge"><span><svg viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="26.5" pathLength="100" stroke-dasharray="75 100"/><circle class="${tone}" cx="30" cy="30" r="26.5" pathLength="100" stroke-dasharray="${percent * .75} 100"/></svg><b>${percent}</b></span><strong>${name}</strong><small>${detail}</small></div>`
+  return `<div class="gauge"><span><svg viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="26.5" pathLength="100" stroke-dasharray="75 100"/><circle class="${tone}" cx="30" cy="30" r="26.5" pathLength="100" stroke-dasharray="${percent * .75} 100"/></svg><b>${percent}%</b></span><strong>${name}</strong><small>${detail}</small></div>`
 }
 
 const states = { running: ["check", "ok"], starting: ["cycle", "caution"], failed: ["warning", "bad"] }

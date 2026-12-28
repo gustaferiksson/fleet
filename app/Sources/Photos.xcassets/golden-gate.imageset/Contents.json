@@ -1,8 +1,18 @@
 {
   "images": [
     {
-      "idiom": "universal",
-      "filename": "golden-gate.jpg"
+      "filename": "golden-gate-light.jpg",
+      "idiom": "universal"
+    },
+    {
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ],
+      "filename": "golden-gate-dark.jpg",
+      "idiom": "universal"
     }
   ],
   "info": {

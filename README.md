@@ -95,4 +95,4 @@ The signing team and bundle id are mine. Set your own in `app/project.yml` and `
 
 </details>
 
-[MIT licence](LICENSE) · [Privacy policy](PRIVACY.md) · Golden Gate photo by [Alex Cagwin](https://commons.wikimedia.org/wiki/File:Alex_Cagwin_2015_(Unsplash).jpg), CC0
+[MIT licence](LICENSE) · [Privacy policy](PRIVACY.md) · Golden Gate backgrounds by [Pawel Czerwinski](https://unsplash.com/@pawel_czerwinski) on Unsplash

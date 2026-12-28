@@ -77,7 +77,11 @@ struct SettingsView: View {
                 Section {
                     Toggle("Group by Tailscale Tag", isOn: $groupsByTag)
                 } footer: {
-                    Text("Hosts without a tag keep their own group.")
+                    if store.readings.values.contains(where: { $0.status?.tagGroup != nil }) {
+                        Text("Hosts without a tag keep their own group.")
+                    } else {
+                        Text("No host reports a tag yet. Hosts need Fleet 0.4.0 or later and a tag in Tailscale.")
+                    }
                 }
 
                 if Image(photo: Backdrop.goldenGate.rawValue) != nil {
