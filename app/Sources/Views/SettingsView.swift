@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var isEnrolling = false
     @State private var message: String?
     @AppStorage("backdrop") private var backdrop = Backdrop.none
+    @AppStorage("groupsByTag") private var groupsByTag = false
 
     var body: some View {
         NavigationStack {
@@ -71,6 +72,12 @@ struct SettingsView: View {
                     Text("Watchers")
                 } footer: {
                     Text("Watchers check your hosts around the clock and \(store.hasPush ? "notify this device when something fails" : "keep a history of what they notice").")
+                }
+
+                Section {
+                    Toggle("Group by Tailscale Tag", isOn: $groupsByTag)
+                } footer: {
+                    Text("Hosts without a tag keep their own group.")
                 }
 
                 if Image(photo: Backdrop.goldenGate.rawValue) != nil {

@@ -74,6 +74,7 @@ struct SnapshotTests {
             forKey: "readings"
         )
         defaults.set(Date.now - 15, forKey: "refreshedAt")
+        defaults.set([longHost.id], forKey: "smallHosts")
         return HostStore(defaults: defaults)
     }
 
