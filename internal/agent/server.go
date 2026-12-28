@@ -45,6 +45,7 @@ type Server struct {
 	enrollment enrollment
 	streams    map[string]*eventStream
 	follows    map[*logFollow]struct{}
+	samples    sampleHistory
 }
 
 type logFollow struct {
@@ -64,6 +65,7 @@ func NewServer(opts Options) (*Server, error) {
 		keyset:   keyset,
 		streams:  map[string]*eventStream{},
 		follows:  map[*logFollow]struct{}{},
+		samples:  loadSamples(filepath.Join(opts.StateDir, samplesFile)),
 	}, nil
 }
 
@@ -72,6 +74,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /status", s.handleStatus)
 	mux.HandleFunc("GET /events", s.handleEvents)
 	mux.HandleFunc("GET /logs", s.handleLogs)
+	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.HandleFunc("POST /restart", s.handleRestart)
 	mux.HandleFunc("POST /reboot", s.handleReboot)
 	mux.HandleFunc("PUT /keyset", s.handlePutKeyset)

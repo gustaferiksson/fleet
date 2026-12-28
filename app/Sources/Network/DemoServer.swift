@@ -35,7 +35,8 @@ nonisolated final class DemoServer: URLProtocol, @unchecked Sendable {
         try await Task.sleep(for: .milliseconds(300))
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let service = query.first { $0.name == "service" }?.value
-        let data = try await DemoFleet.shared.answer(method: request.httpMethod ?? "GET", path: url.path(), host: String(host), service: service, body: body())
+        let range = query.first { $0.name == "range" }?.value
+        let data = try await DemoFleet.shared.answer(method: request.httpMethod ?? "GET", path: url.path(), host: String(host), service: service, range: range, body: body())
 
         try Task.checkCancellation()
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

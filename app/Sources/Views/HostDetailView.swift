@@ -27,6 +27,7 @@ struct HostDetailView: View {
     @State private var status: HostStatus?
     @State private var error: String?
     @State private var isEditing = false
+    @State private var shownMetric: Metric?
     @State private var isConfirmingReboot = false
     @State private var isRequestingReboot = false
     @State private var rebootError: String?
@@ -78,7 +79,7 @@ struct HostDetailView: View {
                 }
 
                 Section {
-                    HostGauges(status: status)
+                    HostGauges(status: status) { shownMetric = $0 }
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets())
                 }
@@ -158,6 +159,7 @@ struct HostDetailView: View {
             }
         }
         .sheet(isPresented: $isEditing) { HostEditView(host: current) }
+        .sheet(item: $shownMetric) { MetricView(host: current, metric: $0) }
         .confirmationDialog("Reboot \(current.displayName)?", isPresented: $isConfirmingReboot, titleVisibility: .visible) {
             Button("Reboot", role: .destructive) { Task { await reboot() } }
         } message: {
@@ -329,49 +331,54 @@ struct HostGauges: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .title3) private var diameter = 60
     let status: HostStatus
+    let open: (Metric) -> Void
 
     var body: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
 
         layout {
-            ForEach(metrics, id: \.name) { metric in
-                Gauge(value: min(max(metric.fraction, 0), 1)) {
-                    VStack(spacing: 2) {
-                        Text(metric.name)
-                            .font(.footnote.weight(.semibold))
-                        Text(metric.detail)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .lineLimit(1)
-                } currentValueLabel: {
-                    Text(metric.fraction, format: .percent.precision(.fractionLength(0)))
-                        .font(.headline)
+            ForEach(readings, id: \.metric) { reading in
+                Button { open(reading.metric) } label: {
+                    Gauge(value: min(max(reading.fraction, 0), 1)) {
+                        VStack(spacing: 2) {
+                            Text(reading.metric.title)
+                                .font(.footnote.weight(.semibold))
+                            Text(reading.detail)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .minimumScaleFactor(0.8)
+                        }
                         .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                    } currentValueLabel: {
+                        Text(reading.fraction, format: .percent.precision(.fractionLength(0)))
+                            .font(.headline)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .gaugeStyle(ArcGaugeStyle(diameter: diameter))
+                    .tint(Color.usage(reading.fraction))
+                    .monospacedDigit()
+                    .padding(.vertical, 16)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity)
+                    #if os(iOS)
+                    .background(Color.card, in: .rect(cornerRadius: 26))
+                    #endif
+                    .contentShape(.rect(cornerRadius: 26))
                 }
-                .gaugeStyle(ArcGaugeStyle(diameter: diameter))
-                .tint(Color.usage(metric.fraction))
-                .monospacedDigit()
-                .padding(.vertical, 16)
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity)
-                #if os(iOS)
-                .background(Color.card, in: .rect(cornerRadius: 26))
-                #endif
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(metric.name), \(metric.detail)")
-                .accessibilityValue(metric.fraction.formatted(.percent.precision(.fractionLength(0))))
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(reading.metric.title), \(reading.detail)")
+                .accessibilityValue(reading.fraction.formatted(.percent.precision(.fractionLength(0))))
+                .accessibilityHint("Shows a graph")
             }
         }
     }
 
-    private var metrics: [(name: String, detail: String, fraction: Double)] {
-        let cpu = status.cpu.map { ("CPU", "\($0.cores) \($0.cores == 1 ? "core" : "cores")", $0.percent / 100) }
+    private var readings: [(metric: Metric, detail: String, fraction: Double)] {
+        let cpu = status.cpu.map { (Metric.cpu, "\($0.cores) \($0.cores == 1 ? "core" : "cores")", $0.percent / 100) }
         return [cpu].compactMap(\.self) + [
-            ("Memory", amount(status.memory.usedBytes, of: status.memory.totalBytes, style: .memory), Double(status.memory.usedBytes) / Double(max(status.memory.totalBytes, 1))),
-            ("Disk", amount(status.disk.usedBytes, of: status.disk.totalBytes, style: .file), Double(status.disk.usedBytes) / Double(max(status.disk.totalBytes, 1))),
+            (.memory, amount(status.memory.usedBytes, of: status.memory.totalBytes, style: .memory), Double(status.memory.usedBytes) / Double(max(status.memory.totalBytes, 1))),
+            (.disk, amount(status.disk.usedBytes, of: status.disk.totalBytes, style: .file), Double(status.disk.usedBytes) / Double(max(status.disk.totalBytes, 1))),
         ]
     }
 

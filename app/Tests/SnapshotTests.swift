@@ -24,6 +24,7 @@ struct SnapshotTests {
             try await render(detail(atlas, status: atlasStatus), name: "detail-golden-gate", style: style)
             UserDefaults.standard.removeObject(forKey: "backdrop")
             try await render(HostsView(demo: .constant(nil)).environment(HostStore(defaults: UserDefaults(suiteName: "snapshots-empty") ?? .standard)), name: "hosts-empty", style: style)
+            try await render(MetricView(host: atlas, metric: .cpu, samples: ["day": samples]).environment(try enrolledStore()), name: "metric", style: style, height: 460)
             try await render(HostEditView(host: macbook).environment(try enrolledStore()), name: "host-edit", style: style)
             try await render(detail(atlas, status: atlasStatus), name: "detail-ok", style: style, height: 1400)
             try await render(detail(juno, status: junoStatus), name: "detail-failing", style: style)
@@ -76,6 +77,13 @@ struct SnapshotTests {
         defaults.set(Date.now - 15, forKey: "refreshedAt")
         defaults.set([longHost.id], forKey: "smallHosts")
         return HostStore(defaults: defaults)
+    }
+
+    private var samples: [MetricSample] {
+        (0..<1_440).filter { !(600..<720).contains($0) }.map { minute in
+            let load = 14 + 8 * sin(Double(minute) / 120) + 4 * sin(Double(minute) * 1.7) + ((900..<935).contains(minute) ? 45 : 0)
+            return MetricSample(time: .now - Double(1_440 - minute) * 60, cpu: load, memory: 19, disk: 24)
+        }
     }
 
     private var history: FleetHistory {

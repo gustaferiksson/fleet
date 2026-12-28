@@ -14,6 +14,7 @@ import (
 
 type Host interface {
 	Info(ctx context.Context) (HostInfo, error)
+	Metrics(ctx context.Context) (Metrics, error)
 	Services(ctx context.Context) ([]Service, error)
 	WatchServices(ctx context.Context) iter.Seq2[[]Service, error]
 	Logs(ctx context.Context, service string, lines int, follow bool) iter.Seq2[LogLine, error]
@@ -29,9 +30,13 @@ type HostInfo struct {
 	BootID   string    `json:"bootId"`
 	BootTime time.Time `json:"bootTime"`
 	Load1    float64   `json:"load1"`
-	CPU      CPU       `json:"cpu"`
-	Memory   Usage     `json:"memory"`
-	Disk     Disk      `json:"disk"`
+	Metrics
+}
+
+type Metrics struct {
+	CPU    CPU   `json:"cpu"`
+	Memory Usage `json:"memory"`
+	Disk   Disk  `json:"disk"`
 }
 
 type CPU struct {

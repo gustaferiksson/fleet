@@ -32,7 +32,7 @@ final class DemoFleet {
         return HostStore(defaults: defaults, demoKey: key)
     }
 
-    func answer(method: String, path: String, host: String, service: String?, body: Data) throws -> Data {
+    func answer(method: String, path: String, host: String, service: String?, range: String?, body: Data) throws -> Data {
         guard host != "notebook", !isRebooting(host) else { throw URLError(.cannotConnectToHost) }
 
         let encoder = JSONEncoder()
@@ -41,6 +41,8 @@ final class DemoFleet {
         switch (method, path) {
         case ("GET", "/status"):
             return try encoder.encode(status(of: host))
+        case ("GET", "/metrics"):
+            return try encoder.encode(samples(of: status(of: host), range: range))
         case ("GET", "/logs"):
             return try logs(of: service ?? "", on: host).reduce(into: Data()) { $0 += try encoder.encode($1) + Data("\n".utf8) }
         case ("POST", "/restart"):
@@ -123,6 +125,26 @@ final class DemoFleet {
             disk: HostStatus.Disk(path: "/", usedBytes: machine.disk.0, totalBytes: machine.disk.1),
             keysetVersion: 1, services: services(on: host, bootedAgo: machine.uptime)
         )
+    }
+
+    private func samples(of status: HostStatus, range: String?) -> [MetricSample] {
+        let step: TimeInterval = range == "week" ? 300 : 60
+        let count = range == "week" ? 2_016 : 1_440
+        let cpu = status.cpu?.percent ?? 0
+        let memory = 100 * Double(status.memory.usedBytes) / Double(status.memory.totalBytes)
+        let disk = 100 * Double(status.disk.usedBytes) / Double(status.disk.totalBytes)
+
+        return (1 - count...0).map { index in
+            let time = Date(timeIntervalSince1970: (Date.now.timeIntervalSince1970 / step).rounded(.down) * step + Double(index) * step)
+            let hour = time.timeIntervalSince1970 / 3_600
+            let isBackingUp = (2..<2.5).contains(hour.truncatingRemainder(dividingBy: 24))
+            return MetricSample(
+                time: time,
+                cpu: min(cpu * (1 + 0.3 * sin(hour * .pi / 12)) + .random(in: 0...6) + (isBackingUp ? 45 : 0), 100),
+                memory: min(memory + 3 * sin(hour / 4) + .random(in: 0...1), 100),
+                disk: disk + 2 * Double(index) / Double(count)
+            )
+        }
     }
 
     private func services(on host: String, bootedAgo uptime: TimeInterval) -> [Service] {

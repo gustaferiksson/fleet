@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -41,21 +42,7 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 		return agent.HostInfo{}, fmt.Errorf("/proc/loadavg: %w", err)
 	}
 
-	memTotal, err := procField("/proc/meminfo", "MemTotal:")
-	if err != nil {
-		return agent.HostInfo{}, err
-	}
-	memAvailable, err := procField("/proc/meminfo", "MemAvailable:")
-	if err != nil {
-		return agent.HostInfo{}, err
-	}
-
-	var fs syscall.Statfs_t
-	if err := syscall.Statfs("/var", &fs); err != nil {
-		return agent.HostInfo{}, fmt.Errorf("statfs /var: %w", err)
-	}
-
-	cpu, err := h.cpuBusy(ctx)
+	metrics, err := readMetrics(ctx, &h.statusCPU)
 	if err != nil {
 		return agent.HostInfo{}, err
 	}
@@ -67,8 +54,37 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 		BootID:   strings.TrimSpace(string(bootID)),
 		BootTime: time.Unix(int64(bootTime), 0).UTC(),
 		Load1:    load1,
-		CPU:      agent.CPU{Percent: cpu, Cores: runtime.NumCPU()},
-		Memory:   agent.Usage{UsedBytes: (memTotal - memAvailable) * 1024, TotalBytes: memTotal * 1024},
+		Metrics:  metrics,
+	}, nil
+}
+
+func (h *Host) Metrics(ctx context.Context) (agent.Metrics, error) {
+	return readMetrics(ctx, &h.recordedCPU)
+}
+
+func readMetrics(ctx context.Context, meter *cpuMeter) (agent.Metrics, error) {
+	memTotal, err := procField("/proc/meminfo", "MemTotal:")
+	if err != nil {
+		return agent.Metrics{}, err
+	}
+	memAvailable, err := procField("/proc/meminfo", "MemAvailable:")
+	if err != nil {
+		return agent.Metrics{}, err
+	}
+
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs("/var", &fs); err != nil {
+		return agent.Metrics{}, fmt.Errorf("statfs /var: %w", err)
+	}
+
+	cpu, err := meter.busy(ctx)
+	if err != nil {
+		return agent.Metrics{}, err
+	}
+
+	return agent.Metrics{
+		CPU:    agent.CPU{Percent: cpu, Cores: runtime.NumCPU()},
+		Memory: agent.Usage{UsedBytes: (memTotal - memAvailable) * 1024, TotalBytes: memTotal * 1024},
 		Disk: agent.Disk{Path: "/var", Usage: agent.Usage{
 			UsedBytes:  (fs.Blocks - fs.Bfree) * uint64(fs.Bsize),
 			TotalBytes: fs.Blocks * uint64(fs.Bsize),
@@ -124,11 +140,17 @@ type cpuTicks struct {
 	total uint64
 }
 
-func (h *Host) cpuBusy(ctx context.Context) (float64, error) {
-	h.cpuMu.Lock()
-	defer h.cpuMu.Unlock()
+type cpuMeter struct {
+	mu      sync.Mutex
+	last    cpuTicks
+	percent float64
+}
 
-	previous := h.cpuSample
+func (m *cpuMeter) busy(ctx context.Context) (float64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	previous := m.last
 	if previous.total == 0 {
 		first, err := readCPUTicks()
 		if err != nil {
@@ -148,12 +170,12 @@ func (h *Host) cpuBusy(ctx context.Context) (float64, error) {
 		return 0, err
 	}
 	if current.total <= previous.total {
-		return h.cpuPercent, nil
+		return m.percent, nil
 	}
 
-	h.cpuSample = current
-	h.cpuPercent = 100 * float64(current.busy-previous.busy) / float64(current.total-previous.total)
-	return h.cpuPercent, nil
+	m.last = current
+	m.percent = 100 * float64(current.busy-previous.busy) / float64(current.total-previous.total)
+	return m.percent, nil
 }
 
 func readCPUTicks() (cpuTicks, error) {

@@ -78,6 +78,7 @@ func Run(ctx context.Context, cfg Config, paths Paths, host Host, version string
 	errs := make(chan error, 2)
 	go func() { errs <- controlServer.Serve(control) }()
 	go func() { errs <- apiServer.ServeTLS(network, "", "") }()
+	go srv.recordSamples(serveCtx)
 
 	select {
 	case <-ctx.Done():
@@ -98,6 +99,7 @@ func Run(ctx context.Context, cfg Config, paths Paths, host Host, version string
 	}
 
 	stopServing()
+	srv.saveSamples()
 	controlServer.Shutdown(shutdownCtx)
 	apiServer.Shutdown(shutdownCtx)
 	return err

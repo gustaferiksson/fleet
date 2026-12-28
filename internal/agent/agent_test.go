@@ -22,7 +22,7 @@ import (
 	"github.com/gustaferiksson/fleet/internal/keys"
 )
 
-var update = flag.Bool("update", false, "rewrite protocol/fixtures/status.json")
+var update = flag.Bool("update", false, "rewrite protocol/fixtures/status.json and metrics.json")
 
 const spkiID = "host-spki-id"
 
@@ -31,6 +31,7 @@ type fakeHost struct {
 	restarted      []string
 	rebooted       bool
 	extra          []agent.Service
+	metrics        agent.Metrics
 	changes        chan []agent.Service
 }
 
@@ -42,10 +43,12 @@ func (h *fakeHost) Info(context.Context) (agent.HostInfo, error) {
 		BootID:   "5f1e2c7a-8d0b-4c3e-9a61-2b7f04d9e3a1",
 		BootTime: time.Date(2026, 12, 20, 3, 12, 0, 0, time.UTC),
 		Load1:    0.4,
-		CPU:      agent.CPU{Percent: 12.5, Cores: 4},
-		Memory:   agent.Usage{UsedBytes: 3_221_225_472, TotalBytes: 16_777_216_000},
-		Disk:     agent.Disk{Path: "/var", Usage: agent.Usage{UsedBytes: 120_000_000_000, TotalBytes: 500_000_000_000}},
+		Metrics:  h.metrics,
 	}, nil
+}
+
+func (h *fakeHost) Metrics(context.Context) (agent.Metrics, error) {
+	return h.metrics, nil
 }
 
 func (h *fakeHost) Services(context.Context) ([]agent.Service, error) {
@@ -118,8 +121,15 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	e := &env{
-		t:       t,
-		host:    &fakeHost{changes: make(chan []agent.Service)},
+		t: t,
+		host: &fakeHost{
+			changes: make(chan []agent.Service),
+			metrics: agent.Metrics{
+				CPU:    agent.CPU{Percent: 12.5, Cores: 4},
+				Memory: agent.Usage{UsedBytes: 3_221_225_472, TotalBytes: 16_777_216_000},
+				Disk:   agent.Disk{Path: "/var", Usage: agent.Usage{UsedBytes: 120_000_000_000, TotalBytes: 500_000_000_000}},
+			},
+		},
 		state:   t.TempDir(),
 		updates: t.TempDir(),
 		now:     time.Unix(1_800_000_000, 0),
@@ -192,7 +202,11 @@ func (e *env) do(by fleettest.Signer, method, path, body string) *httptest.Respo
 func TestStatusGolden(t *testing.T) {
 	e := newEnv(t).enrolled()
 
-	rec := e.do(e.read, "GET", "/status", "")
+	checkGolden(t, e.do(e.read, "GET", "/status", ""), "status.json")
+}
+
+func checkGolden(t *testing.T, rec *httptest.ResponseRecorder, name string) {
+	t.Helper()
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
@@ -202,7 +216,7 @@ func TestStatusGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	path := filepath.Join("..", "..", "protocol", "fixtures", "status.json")
+	path := filepath.Join("..", "..", "protocol", "fixtures", name)
 	if *update {
 		os.WriteFile(path, got.Bytes(), 0o644)
 	}
@@ -211,7 +225,55 @@ func TestStatusGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(got.Bytes(), want) {
-		t.Fatalf("status differs from %s (run with -update):\n%s", path, got.String())
+		t.Fatalf("answer differs from %s (run with -update):\n%s", path, got.String())
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	e := newEnv(t).enrolled()
+	record := func(cpu float64) {
+		t.Helper()
+		e.host.metrics.CPU.Percent = cpu
+		if err := e.server.RecordSample(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	week := func() []agent.Sample {
+		t.Helper()
+		var samples []agent.Sample
+		if err := json.Unmarshal(e.do(e.read, "GET", "/metrics?range=week", "").Body.Bytes(), &samples); err != nil {
+			t.Fatal(err)
+		}
+		return samples
+	}
+
+	start := e.now
+	for minute := range 11 {
+		e.now = start.Add(time.Duration(minute) * time.Minute)
+		record(float64(minute))
+	}
+	e.server.SaveSamples()
+	e.restart()
+
+	checkGolden(t, e.do(e.read, "GET", "/metrics?range=day", ""), "metrics.json")
+	if got := week(); len(got) != 2 || got[0].CPU != 2 || got[1].CPU != 7 || !got[1].Time.Equal(start.Add(5*time.Minute)) {
+		t.Fatalf("five-minute averages: %+v", got)
+	}
+
+	if rec := e.do(e.read, "GET", "/metrics?range=year", ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("unknown range: %d", rec.Code)
+	}
+	if rec := e.do(e.watcher, "GET", "/metrics?range=day", ""); rec.Code != http.StatusForbidden {
+		t.Errorf("watcher key: %d", rec.Code)
+	}
+
+	e.now = e.now.Add(25 * time.Hour)
+	record(50)
+	if body := e.do(e.read, "GET", "/metrics?range=day", "").Body.String(); strings.Count(body, "time") != 1 {
+		t.Errorf("samples older than a day are kept: %s", body)
+	}
+	if got := week(); len(got) != 2 {
+		t.Errorf("averages after a gap: %+v", got)
 	}
 }
 
