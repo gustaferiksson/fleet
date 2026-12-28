@@ -18,6 +18,8 @@ struct HostsView: View {
     @State private var editing: Host?
     @State private var columns = 2
     @State private var error: String?
+    @FocusState private var focusedHost: Host.ID?
+    @AppStorage("groupsByTag") private var groupsByTag = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
     #if os(iOS)
@@ -113,7 +115,6 @@ struct HostsView: View {
                         #endif
                         FleetSummary(
                             hosts: store.hosts.map { ($0.name, store.health(of: $0)) },
-                            serviceCount: store.hosts.compactMap { store.readings[$0.name]?.status?.services.count }.reduce(0, +),
                             checkedAt: store.refreshedAt
                         )
                     }
@@ -129,7 +130,9 @@ struct HostsView: View {
                                     .padding(.horizontal, 4)
                                     .accessibilityAddTraits(.isHeader)
                             }
-                            grid(of: group.hosts)
+                            let small = group.hosts.filter { store.smallHosts.contains($0.id) }
+                            let large = group.hosts.filter { !small.contains($0) }
+                            ForEach([large, small].filter { !$0.isEmpty }, id: \.first?.id) { grid(of: $0) }
                         }
                     }
                 }
@@ -166,6 +169,10 @@ struct HostsView: View {
         .navigationTitle("Hosts")
         #if os(macOS)
         .toolbar(removing: .title)
+        // With keyboard navigation on, macOS focuses the first host when the window opens.
+        .onChange(of: focusedHost) {
+            if NSApp.currentEvent?.type != .keyDown { focusedHost = nil }
+        }
         #endif
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -234,7 +241,7 @@ struct HostsView: View {
     }
 
     private var groups: [(name: String, hosts: [Host])] {
-        Dictionary(grouping: store.hosts) { $0.group ?? "" }
+        Dictionary(grouping: store.hosts) { host in (groupsByTag ? store.readings[host.name]?.status?.tagGroup : nil) ?? host.group ?? "" }
             .map { (name: $0.key, hosts: $0.value) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -264,16 +271,21 @@ struct HostsView: View {
 
     private func tile(for host: Host, isWide: Bool) -> some View {
         let isSelected = sizeClass == .regular && path.first == .host(host)
+        let isSmall = store.smallHosts.contains(host.id)
         return Button { show([.host(host)]) } label: {
-            HostTile(summary: store.summary(of: host), isWide: isWide)
+            HostTile(summary: store.summary(of: host), isWide: isWide, isSmall: isSmall)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 26)
+                    RoundedRectangle(cornerRadius: isSmall ? 20 : 26)
                         .strokeBorder(.tint, lineWidth: isSelected ? 2 : 0)
                 }
         }
         .buttonStyle(.plain)
+        .focused($focusedHost, equals: host.id)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
+            Button(isSmall ? "Large Card" : "Small Card", systemImage: isSmall ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left") {
+                withAnimation { store.toggleCardSize(of: host) }
+            }
             Button("Edit", systemImage: "slider.horizontal.3") { editing = host }
         }
     }
@@ -317,7 +329,6 @@ struct HostsView: View {
 
 struct FleetSummary: View {
     let hosts: [(name: String, health: HostHealth)]
-    let serviceCount: Int
     let checkedAt: Date?
 
     var body: some View {
@@ -331,8 +342,12 @@ struct FleetSummary: View {
                 Text(headline.title)
                     .font(.title2.bold())
 
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text([counts, checked(at: context.date)].compactMap(\.self).joined(separator: ", "))
+                HStack {
+                    Text("\(hosts.count) \(hosts.count == 1 ? "host" : "hosts")")
+                    Spacer()
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        if let checked = checked(at: context.date) { Text(checked) }
+                    }
                 }
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -341,16 +356,11 @@ struct FleetSummary: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var counts: String {
-        let hostCount = "\(hosts.count) \(hosts.count == 1 ? "host" : "hosts")"
-        return serviceCount > 0 ? "\(hostCount), \(serviceCount) services" : hostCount
-    }
-
     private func checked(at date: Date) -> String? {
         guard let checkedAt else { return nil }
 
         let elapsed = date.timeIntervalSince(checkedAt)
-        return elapsed < 5 ? "checked just now" : "checked \(Duration.seconds(elapsed).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1))) ago"
+        return elapsed < 5 ? "Checked just now" : "Checked \(Duration.seconds(elapsed).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1))) ago"
     }
 }
 

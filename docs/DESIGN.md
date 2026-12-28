@@ -92,7 +92,7 @@ Protected services are checked by the agent, so every adapter gets the same rule
 
 ```json
 {
-  "name": "server", "os": "Ubuntu 26.04 LTS", "model": "NUC11PAHi5", "version": "0.1.0",
+  "name": "server", "os": "Ubuntu 26.04 LTS", "model": "NUC11PAHi5", "tags": ["tag:home"], "version": "0.1.0",
   "bootId": "…", "bootTime": "2026-12-20T03:12:00Z", "load1": 0.4,
   "cpu": {"percent": 12.5, "cores": 4},
   "memory": {"usedBytes": 0, "totalBytes": 0},
@@ -105,7 +105,7 @@ Protected services are checked by the agent, so every adapter gets the same rule
 }
 ```
 
-`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `model` is the hardware: `/proc/device-tree/model` on a Raspberry Pi, the DMI `product_name` on a PC (`product_version` on a Lenovo, which keeps the model name there), `hw.model` on macOS (`Mac15,6`); absent when the host reports none. `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
+`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `model` is the hardware: `/proc/device-tree/model` on a Raspberry Pi, the DMI `product_name` on a PC (`product_version` on a Lenovo, which keeps the model name there), `hw.model` on macOS (`Mac15,6`); absent when the host reports none. `tags` are the host's Tailscale tags from tailscaled's local API (Linux only, absent without any). `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
 
 ### Events
 
@@ -316,7 +316,7 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 
 ## App
 
-- Hosts: the device's own list (from enrollment or the join code), with state and alerts from the primary watcher's `/hosts` (secondary if the primary is down) matched by SPKI id, showing each watcher's last-seen time. Addresses and SPKI ids from `/hosts` are never used. Group, device picture and `quiet` are edited per host and kept on the watchers, so every device shows the same; a device with an unsent host list keeps its own until it is sent.
+- Hosts: the device's own list (from enrollment or the join code), with state and alerts from the primary watcher's `/hosts` (secondary if the primary is down) matched by SPKI id, showing each watcher's last-seen time. A host the primary added is added here, and one it no longer lists is removed, unless this device enrolled it and has not sent it yet; an empty list changes nothing. For a host already in the list, the address and SPKI id from `/hosts` are never used, and a new host with a name already taken is ignored. A watcher that lies can so add a fake host or hide one, but a signed request to a fake host is bound to its SPKI id and works nowhere else. Group, device picture and `quiet` are edited per host and kept on the watchers, so every device shows the same; a device with an unsent host list keeps its own until it is sent.
 - Pictures: chosen from `model`, or by hand. The device pictures are rendered by `app/icon/render-devices.swift`, and other models show a server symbol.
 - Host: its services (fetched from the agent directly), reboot (Face ID plus confirmation).
 - Service: state, restart count, image, logs (tail and follow), restart (Face ID).

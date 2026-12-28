@@ -19,14 +19,18 @@ struct HostSummary: Identifiable {
         return alert.service.map { "\(Service.displayName(of: $0)) failing" } ?? alert.summary
     }
 
-    var highUsage: String? {
+    var usage: String? { usage(above: 0) }
+
+    var highUsage: String? { usage(above: 0.8) }
+
+    private func usage(above threshold: Double) -> String? {
         guard let status else { return nil }
 
-        let high = [
+        let parts = [
             ("Disk", Double(status.disk.usedBytes) / Double(max(status.disk.totalBytes, 1))),
             ("Memory", Double(status.memory.usedBytes) / Double(max(status.memory.totalBytes, 1))),
-        ].filter { $0.1 > 0.8 }
-        return high.isEmpty ? nil : high.map { "\($0.0) \($0.1.formatted(.percent.precision(.fractionLength(0))))" }.joined(separator: ", ")
+        ].filter { $0.1 > threshold }
+        return parts.isEmpty ? nil : parts.map { "\($0.0) \($0.1.formatted(.percent.precision(.fractionLength(0))))" }.joined(separator: ", ")
     }
 
     var link: URL? {

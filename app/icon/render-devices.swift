@@ -90,6 +90,83 @@ Material material(int m, float3 p, thread float3 &n) {
 }
 #endif
 
+#if DEVICE == 1 || DEVICE == 5
+#if DEVICE == 1
+constant float lift = 0;
+#else
+constant float lift = 0.8;
+#endif
+
+inline bool occupied(float2 c);
+inline bool printed(float2 p);
+
+inline void shell(thread Hit &hit, float3 p, float2 half2, float depth, float r, int tongue) {
+    float d2 = rect2(p.xy, half2, r);
+    float body = extrude(d2, p.z + depth, depth, 0.012);
+    float hollow = max(rect2(p.xy, half2 - 0.028, max(r - 0.02, 0.01)), -(p.z + depth * 1.3));
+    add(hit, max(body, -hollow), 5);
+    add(hit, extrude(rect2(p.xy - float2(0, 0.012), half2 * float2(0.7, 0.24), 0.01), p.z + depth * 0.95, depth * 0.72, 0.008), tongue);
+}
+
+inline void scatter(thread Hit &hit, float3 p, float y) {
+    if (y > 0.25) return;
+    float2 size = float2(0.2, 0.145);
+    float2 id = floor(p.xz / size);
+    float2 local = p.xz - (id + 0.5) * size;
+    float seed = hash21(id + 3.7);
+    float border = min(size.x * 0.5 - abs(local.x), size.y * 0.5 - abs(local.y)) + 0.022;
+    float part = 1e3;
+    if (seed > 0.36 && !occupied((id + 0.5) * size)) {
+        bool turned = hash21(id + 9.1) > 0.62;
+        float2 q = turned ? local.yx : local;
+        float2 h = mix(float2(0.042, 0.022), float2(0.058, 0.032), hash21(id + 5.5));
+        float height = h.y * 0.85;
+        part = box3(float3(q.x, y - height, q.y), float3(h.x, height, h.y), 0.005);
+        float tone = hash21(id + 1.3);
+        add(hit, part, abs(q.x) > h.x * 0.58 ? 8 : (tone > 0.42 ? 9 : 10));
+    }
+    hit.d = min(hit.d, max(border, y - 0.06));
+}
+
+inline float traces(float2 p) {
+    float2 q = p / 0.135;
+    float2 id = floor(q), f = fract(q) - 0.5;
+    float seed = hash21(id + 17.3);
+    float w = 0.075;
+    if (seed < 0.40) { float a = abs(f.x + f.y - 0.5) * 0.707, b = abs(f.x + f.y + 0.5) * 0.707; return 1 - smoothstep(w, w + 0.05, min(a, b)); }
+    if (seed < 0.78) { float a = abs(f.x - f.y - 0.5) * 0.707, b = abs(f.x - f.y + 0.5) * 0.707; return 1 - smoothstep(w, w + 0.05, min(a, b)); }
+    if (seed < 0.92) return 1 - smoothstep(w, w + 0.05, abs(f.y));
+    return 1 - smoothstep(0.2, 0.26, length(f));
+}
+
+Material material(int m, float3 p, thread float3 &n) {
+    p.y += lift;
+    if (m == 1) {
+        float t = p.y > 0.066 ? traces(p.xz) : 0;
+        float copper = smoothstep(0.35, 0.65, noise(p.xz * 1.3 + 4)) * 0.35;
+        float3 c = mix(float3(0.004, 0.105, 0.036), float3(0.012, 0.185, 0.062), max(t, copper));
+        bool silk = abs(p.y) > 0.066 && printed(p.xz);
+        if (silk) return {float3(0.72), 0, 0.6, 0};
+        return {c, 0, 0.24, 0};
+    }
+    if (m == 2) return {float3(0.95, 0.66, 0.27), 1, 0.24, 0};
+    if (m == 4) {
+        n = normalize(n + 0.02 * (float3(noise(p.xz * 60), 0, noise(p.zx * 60 + 5)) - 0.5));
+        return {float3(0.70, 0.70, 0.71), 1, 0.27, 0};
+    }
+    if (m == 5) return {float3(0.74, 0.74, 0.75), 1, 0.22, 0};
+    if (m == 6) return {float3(0.62, 0.58, 0.50), 0, 0.45, 0};
+    if (m == 7) return {float3(0.035, 0.028, 0.025), 0, 0.4, 0};
+    if (m == 8) return {float3(0.78, 0.77, 0.75), 1, 0.3, 0};
+    if (m == 9) return {float3(0.33, 0.20, 0.10), 0, 0.45, 0};
+    if (m == 11) return {float3(0.012, 0.075, 0.42), 0, 0.35, 0};
+    if (m == 12) return {float3(0.70, 0.69, 0.66), 0, 0.4, 0};
+    if (m == 10) return {float3(0.02), 0, 0.4, 0};
+    n = normalize(n + 0.03 * (float3(noise(p.xz * 90), 0, noise(p.zx * 90 + 5)) - 0.5));
+    return {float3(0.018, 0.018, 0.02), 0, 0.42, 0};
+}
+#endif
+
 #if DEVICE == 1
 constant float3 bounds = float3(3.4, 0.45, 1.75);
 constant float epsilon = 0.00025;
@@ -102,12 +179,9 @@ inline bool occupied(float2 c) {
         || length(abs(c) - float2(2.9, 1.15)) < 0.42;
 }
 
-inline void shell(thread Hit &hit, float3 p, float2 half2, float depth, float r, int tongue) {
-    float d2 = rect2(p.xy, half2, r);
-    float body = extrude(d2, p.z + depth, depth, 0.012);
-    float hollow = max(rect2(p.xy, half2 - 0.028, max(r - 0.02, 0.01)), -(p.z + depth * 1.3));
-    add(hit, max(body, -hollow), 5);
-    add(hit, extrude(rect2(p.xy - float2(0, 0.012), half2 * float2(0.7, 0.24), 0.01), p.z + depth * 0.95, depth * 0.72, 0.008), tongue);
+inline bool printed(float2 p) {
+    return abs(rect2(p - float2(0, -1.15), float2(2.62, 0.29), 0.03)) < 0.011
+            || abs(rect2(p - float2(-0.35, 0.02), float2(0.85, 0.85), 0.03)) < 0.011 || abs(rect2(p - float2(1.37, -0.12), float2(0.7, 0.66), 0.03)) < 0.009;
 }
 
 Hit map(float3 p) {
@@ -150,62 +224,10 @@ Hit map(float3 p) {
     shell(hit, float3(p.x - 0.89, y - 0.135, p.z - 1.57), float2(0.375, 0.13), 0.28, 0.06, 3);
     shell(hit, float3(p.x - 2.15, y - 0.135, p.z - 1.57), float2(0.375, 0.13), 0.28, 0.06, 3);
 
-    if (y < 0.25) {
-        float2 size = float2(0.2, 0.145);
-        float2 id = floor(p.xz / size);
-        float2 local = p.xz - (id + 0.5) * size;
-        float seed = hash21(id + 3.7);
-        float border = min(size.x * 0.5 - abs(local.x), size.y * 0.5 - abs(local.y)) + 0.022;
-        float part = 1e3;
-        if (seed > 0.36 && !occupied((id + 0.5) * size)) {
-            bool turned = hash21(id + 9.1) > 0.62;
-            float2 q = turned ? local.yx : local;
-            float2 h = mix(float2(0.042, 0.022), float2(0.058, 0.032), hash21(id + 5.5));
-            float height = h.y * 0.85;
-            part = box3(float3(q.x, y - height, q.y), float3(h.x, height, h.y), 0.005);
-            float tone = hash21(id + 1.3);
-            add(hit, part, abs(q.x) > h.x * 0.58 ? 8 : (tone > 0.42 ? 9 : 10));
-        }
-        hit.d = min(hit.d, max(border, y - 0.06));
-    }
+    scatter(hit, p, y);
     return hit;
 }
 
-inline float traces(float2 p) {
-    float2 q = p / 0.135;
-    float2 id = floor(q), f = fract(q) - 0.5;
-    float seed = hash21(id + 17.3);
-    float w = 0.075;
-    if (seed < 0.40) { float a = abs(f.x + f.y - 0.5) * 0.707, b = abs(f.x + f.y + 0.5) * 0.707; return 1 - smoothstep(w, w + 0.05, min(a, b)); }
-    if (seed < 0.78) { float a = abs(f.x - f.y - 0.5) * 0.707, b = abs(f.x - f.y + 0.5) * 0.707; return 1 - smoothstep(w, w + 0.05, min(a, b)); }
-    if (seed < 0.92) return 1 - smoothstep(w, w + 0.05, abs(f.y));
-    return 1 - smoothstep(0.2, 0.26, length(f));
-}
-
-Material material(int m, float3 p, thread float3 &n) {
-    if (m == 1) {
-        float t = p.y > 0.066 ? traces(p.xz) : 0;
-        float copper = smoothstep(0.35, 0.65, noise(p.xz * 1.3 + 4)) * 0.35;
-        float3 c = mix(float3(0.004, 0.105, 0.036), float3(0.012, 0.185, 0.062), max(t, copper));
-        bool silk = abs(p.y) > 0.066 && (abs(rect2(p.xz - float2(0, -1.15), float2(2.62, 0.29), 0.03)) < 0.011
-            || abs(rect2(p.xz - float2(-0.35, 0.02), float2(0.85, 0.85), 0.03)) < 0.011 || abs(rect2(p.xz - float2(1.37, -0.12), float2(0.7, 0.66), 0.03)) < 0.009);
-        if (silk) return {float3(0.72), 0, 0.6, 0};
-        return {c, 0, 0.24, 0};
-    }
-    if (m == 2) return {float3(0.95, 0.66, 0.27), 1, 0.24, 0};
-    if (m == 4) {
-        n = normalize(n + 0.02 * (float3(noise(p.xz * 60), 0, noise(p.zx * 60 + 5)) - 0.5));
-        return {float3(0.70, 0.70, 0.71), 1, 0.27, 0};
-    }
-    if (m == 5) return {float3(0.74, 0.74, 0.75), 1, 0.22, 0};
-    if (m == 6) return {float3(0.62, 0.58, 0.50), 0, 0.45, 0};
-    if (m == 7) return {float3(0.035, 0.028, 0.025), 0, 0.4, 0};
-    if (m == 8) return {float3(0.78, 0.77, 0.75), 1, 0.3, 0};
-    if (m == 9) return {float3(0.33, 0.20, 0.10), 0, 0.45, 0};
-    if (m == 10) return {float3(0.02), 0, 0.4, 0};
-    n = normalize(n + 0.03 * (float3(noise(p.xz * 90), 0, noise(p.zx * 90 + 5)) - 0.5));
-    return {float3(0.018, 0.018, 0.02), 0, 0.42, 0};
-}
 #endif
 
 #if DEVICE == 2 || DEVICE == 3
@@ -325,6 +347,93 @@ Material material(int m, float3 p, thread float3 &n) {
 }
 #endif
 
+#if DEVICE == 5
+constant float3 bounds = float3(4.6, 0.92, 3.1);
+constant float epsilon = 0.0004;
+
+constant float2 header = float2(-1.0, -2.45), soc = float2(-1.32, -0.42), memory = float2(0.32, -0.42), radio = float2(-2.95, -1.12), hub = float2(1.98, 0.42), phy = float2(1.6, -1.42);
+
+inline bool occupied(float2 c) {
+    return rect2(c - header, float2(2.7, 0.42), 0) < 0 || rect2(c - soc, float2(0.86, 0.86), 0) < 0 || rect2(c - memory, float2(0.62, 0.86), 0) < 0
+        || rect2(c - radio, float2(0.72, 0.62), 0) < 0 || rect2(c - hub, float2(0.46, 0.46), 0) < 0 || rect2(c - phy, float2(0.42, 0.42), 0) < 0
+        || rect2(c - float2(-3.86, 0), float2(0.3, 1.25), 0) < 0 || rect2(c - float2(0.42, 1.62), float2(0.3, 1.25), 0) < 0
+        || rect2(c - float2(-3.13, 2.4), float2(0.6, 0.55), 0) < 0 || rect2(c - float2(-1.65, 2.4), float2(0.5, 0.6), 0) < 0 || rect2(c - float2(-0.3, 2.4), float2(0.5, 0.6), 0) < 0
+        || rect2(c - float2(1.15, 2.1), float2(0.5, 0.85), 0) < 0 || rect2(c - float2(-2.95, 1.3), float2(0.75, 0.38), 0) < 0
+        || c.x > 2.2 || c.x < -4.1 || abs(c.y) > 2.65 || length(float2(abs(c.x + 1.0), abs(c.y)) - float2(2.9, 2.45)) < 0.45;
+}
+
+inline bool printed(float2 p) {
+    return abs(rect2(p - header, float2(2.64, 0.35), 0.03)) < 0.012 || abs(rect2(p - soc, float2(0.86, 0.86), 0.03)) < 0.012
+        || abs(rect2(p - memory, float2(0.6, 0.86), 0.03)) < 0.01 || abs(rect2(p - radio, float2(0.7, 0.6), 0.03)) < 0.01;
+}
+
+inline void chip(thread Hit &hit, float3 p, float y, float2 at, float2 half2, float h, int m) {
+    add(hit, extrude(rect2(p.xz - at, half2, 0.03), y - h, h, 0.012), m);
+}
+
+inline void usb(thread Hit &hit, float3 p, int tongue) {
+    float2 q = p.xy - float2(0, 0.79);
+    add(hit, extrude(rect2(q, float2(0.66, 0.77), 0.03), p.z + 0.88, 0.86, 0.015), 5);
+    add(hit, extrude(rect2(q, float2(0.71, 0.82), 0.05), p.z + 0.03, 0.025, 0.01), 5);
+    q.y = abs(q.y) - 0.385;
+    cut(hit, extrude(rect2(q, float2(0.6, 0.285), 0.02), p.z + 0.3, 0.8, 0.004), 5);
+    add(hit, extrude(rect2(float2(p.x, p.y - (p.y > 0.79 ? 1.255 : 0.485)), float2(0.53, 0.085), 0.01), p.z + 0.65, 0.55, 0.01), tongue);
+}
+
+Hit map(float3 p) {
+    p.y += lift;
+    Hit hit = {extrude(rect2(p.xz, float2(4.25, 2.8), 0.3), p.y, 0.07, 0.008), 1};
+
+    float2 corner = float2(abs(p.x + 1.0), abs(p.z)) - float2(2.9, 2.45);
+    add(hit, max(length(corner) - 0.3, abs(p.y) - 0.0745), 2);
+    cut(hit, max(length(corner) - 0.1375, abs(p.y) - 0.3), 2);
+
+    float y = p.y - 0.07;
+    if (y < -0.3) return hit;
+
+    chip(hit, p, y, header, float2(2.54, 0.25), 0.125, 3);
+    float2 grid = p.xz - header;
+    float2 pin = grid - (clamp(round(grid / 0.254 - 0.5), float2(-10, -1), float2(9, 0)) + 0.5) * 0.254;
+    add(hit, box3(float3(pin.x, y - 0.42, pin.y), float3(0.032, 0.42, 0.032), 0.012), 2);
+
+    chip(hit, p, y, soc, float2(0.75, 0.75), 0.03, 7);
+    add(hit, extrude(rect2(p.xz - soc, float2(0.66, 0.66), 0.14), y - 0.11, 0.08, 0.03), 4);
+    chip(hit, p, y, memory, float2(0.5, 0.75), 0.05, 3);
+    add(hit, extrude(rect2(p.xz - radio, float2(0.6, 0.5), 0.08), y - 0.075, 0.075, 0.025), 4);
+    chip(hit, p, y, hub, float2(0.35, 0.35), 0.045, 3);
+    chip(hit, p, y, phy, float2(0.3, 0.3), 0.045, 3);
+    chip(hit, p, y, float2(-3.3, 1.3), float2(0.22, 0.22), 0.1, 10);
+    chip(hit, p, y, float2(-2.62, 1.3), float2(0.2, 0.2), 0.05, 3);
+
+    for (int i = 0; i < 2; i++) {
+        float2 slot = p.xz - (i == 0 ? float2(-3.86, 0) : float2(0.42, 1.62));
+        add(hit, extrude(rect2(slot, float2(0.125, 1.1), 0.02), y - 0.2, 0.2, 0.012), 12);
+        add(hit, extrude(rect2(slot, float2(0.15, 1.13), 0.03), y - 0.46, 0.07, 0.012), 7);
+        cut(hit, extrude(rect2(slot - float2(0.02, 0), float2(0.03, 0.95), 0.01), y - 0.5, 0.06, 0.004), 3);
+    }
+
+    shell(hit, float3(p.x + 3.13, y - 0.165, p.z - 2.92), float2(0.45, 0.16), 0.37, 0.15, 3);
+    shell(hit, float3(p.x + 1.65, y - 0.165, p.z - 2.92), float2(0.35, 0.16), 0.4, 0.06, 3);
+    shell(hit, float3(p.x + 0.3, y - 0.165, p.z - 2.92), float2(0.35, 0.16), 0.4, 0.06, 3);
+
+    float3 jack = float3(p.x - 1.15, y - 0.3, p.z);
+    add(hit, extrude(rect2(jack.xy, float2(0.34, 0.3), 0.03), jack.z - 2.2, 0.6, 0.015), 3);
+    add(hit, extrude(length(jack.xy) - 0.29, jack.z - 2.85, 0.2, 0.015), 3);
+    cut(hit, extrude(length(jack.xy) - 0.175, jack.z - 2.9, 0.6, 0.004), 7);
+
+    usb(hit, float3(p.z - 0.1, y, p.x - 4.53), 11);
+    usb(hit, float3(p.z - 1.9, y, p.x - 4.53), 3);
+
+    float3 lan = float3(p.z + 1.775, y, p.x - 4.45);
+    add(hit, extrude(rect2(lan.xy - float2(0, 0.675), float2(0.8, 0.675), 0.04), lan.z + 1.06, 1.06, 0.015), 5);
+    cut(hit, extrude(min(rect2(lan.xy - float2(0, 0.66), float2(0.59, 0.38), 0.02), rect2(lan.xy - float2(0, 0.24), float2(0.3, 0.14), 0.02)), lan.z + 0.2, 0.9, 0.004), 3);
+    add(hit, extrude(rect2(float2(abs(lan.x) - 0.6, lan.y - 1.18), float2(0.11, 0.07), 0.02), lan.z + 0.05, 0.055, 0.005), 12);
+
+    scatter(hit, p, y);
+    return hit;
+}
+#endif
+
 inline float soft(float2 q, float2 h, float edge) { return 1 - smoothstep(-edge, edge, rect2(q, h, 0.08)); }
 
 inline float3 studio(float3 p, float3 d, float azimuth) {
@@ -438,6 +547,7 @@ struct Shot {
 let shots = [
     Shot(name: "thinkcentre-m720q", device: 0, azimuth: 0.50, elevation: 0.36, distance: 62, tangent: 0.115, target: [0, -0.1, 0], size: (1800, 900), exposure: 1.35, top: 0.9, left: 3.4, right: 6.0, front: 3.6),
     Shot(name: "pi-zero-2-w", device: 1, azimuth: -0.42, elevation: 0.80, distance: 24, tangent: 0.116, target: [0, 0, 0.05], size: (1800, 1300), exposure: 0.74, top: 1.2, left: 2.6, right: 2.4, front: 0.9),
+    Shot(name: "pi-4", device: 5, azimuth: 0.52, elevation: 0.62, distance: 34, tangent: 0.135, target: [0, 0, 0], size: (1800, 1300), exposure: 0.8, top: 1.2, left: 2.6, right: 3.0, front: 2.6),
     Shot(name: "macbook-pro-14", device: 2, azimuth: 0, elevation: 0.16, distance: 105, tangent: 0.132, target: [0, -1.6, -2], size: (1800, 1300), exposure: 1.0, top: 3.0, left: 1.6, right: 2.0, front: 0.0),
     Shot(name: "macbook-pro-14-asleep", device: 3, azimuth: 0, elevation: 0.16, distance: 105, tangent: 0.132, target: [0, -1.6, -2], size: (1800, 1300), exposure: 1.0, top: 3.0, left: 1.6, right: 2.0, front: 0.0),
     Shot(name: "mac-mini", device: 4, azimuth: 0, elevation: 0.30, distance: 48, tangent: 0.098, target: [0, 0, 0], size: (1800, 1000), exposure: 1.02, top: 1.8, left: 1.35, right: 1.7, front: 1.75),

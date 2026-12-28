@@ -79,6 +79,8 @@ final class HostStore {
     private(set) var refreshedAt: Date?
     var reboots: [String: PendingReboot] = [:]
     private(set) var needsHostPush: Bool
+    private(set) var smallHosts: Set<String>
+    @ObservationIgnored private var sharedHosts: Set<String> = []
     var openedLink: NotificationLink?
     private var deviceToken: String?
     private let defaults: UserDefaults
@@ -97,9 +99,11 @@ final class HostStore {
         watchers = defaults.data(forKey: "watchers").flatMap { try? JSONDecoder().decode([Watcher].self, from: $0) } ?? []
         keySet = defaults.data(forKey: "keyset").flatMap { try? JSONDecoder().decode(KeySet.self, from: $0) }
         needsHostPush = defaults.bool(forKey: "hostsNeedPush")
+        smallHosts = Set(defaults.stringArray(forKey: "smallHosts") ?? [])
         readings = defaults.data(forKey: "readings").flatMap { try? JSONDecoder().decode([String: HostReading].self, from: $0) } ?? [:]
         overviews = defaults.data(forKey: "overviews").flatMap { try? JSONDecoder().decode([String: WatchedHost].self, from: $0) } ?? [:]
         refreshedAt = defaults.object(forKey: "refreshedAt") as? Date
+        sharedHosts = Set(defaults.stringArray(forKey: "sharedHosts") ?? Array(overviews.keys))
     }
 
     // Watchers from before the push field all have a key.
@@ -126,6 +130,11 @@ final class HostStore {
             alerts: overviews[host.id]?.alerts ?? [],
             lastSeen: overviews[host.id]?.lastSeen ?? readings[host.name]?.reachedAt
         )
+    }
+
+    func toggleCardSize(of host: Host) {
+        smallHosts.formSymmetricDifference([host.id])
+        defaults.set(Array(smallHosts), forKey: "smallHosts")
     }
 
     // The widget gets a copy, so its own refresh can never overwrite the app's host list.
@@ -209,7 +218,7 @@ final class HostStore {
         for watcher in watchers {
             guard let watched = try? await watcher.client.hosts(signedBy: readKey) else { continue }
             overviews = Dictionary(watched.map { ($0.spki, $0) }) { first, _ in first }
-            adoptSharedSettings()
+            adoptSharedHosts(watched, addsAndRemoves: watcher.isPrimary && !watched.isEmpty)
             return
         }
         guard !Task.isCancelled else { return }
@@ -217,17 +226,31 @@ final class HostStore {
         overviews = [:]
     }
 
-    private func adoptSharedSettings() {
+    private func adoptSharedHosts(_ watched: [WatchedHost], addsAndRemoves: Bool) {
         guard !needsHostPush else { return }
 
-        let shared = hosts.map { host in
-            guard let watched = overviews[host.id], let quiet = watched.quiet else { return host }
-            return Host(name: host.name, address: host.address, spkiId: host.spkiId, group: watched.group, device: watched.device, quiet: quiet)
+        let merged = Self.merge(hosts, with: watched, known: sharedHosts, addsAndRemoves: addsAndRemoves)
+        if addsAndRemoves {
+            sharedHosts = Set(watched.map(\.spki))
+            defaults.set(Array(sharedHosts), forKey: "sharedHosts")
         }
-        guard shared != hosts else { return }
+        guard merged != hosts else { return }
 
-        hosts = shared
+        hosts = merged
         try? saveHosts()
+    }
+
+    // Only the primary adds and removes hosts, because a secondary that was down during a change has an old list.
+    static func merge(_ hosts: [Host], with watched: [WatchedHost], known: Set<String>, addsAndRemoves: Bool) -> [Host] {
+        let updated = hosts.map { host in
+            guard let shared = watched.first(where: { $0.spki == host.id }), let quiet = shared.quiet else { return host }
+            return Host(name: host.name, address: host.address, spkiId: host.spkiId, group: shared.group, device: shared.device, quiet: quiet)
+        }
+        guard addsAndRemoves else { return updated }
+
+        let kept = updated.filter { host in watched.contains { $0.spki == host.id } || !known.contains(host.id) }
+        let added = watched.map(\.host).filter { host in !kept.contains { $0.id == host.id || $0.name == host.name } }
+        return kept + added
     }
 
     func history() async throws -> FleetHistory {
@@ -294,14 +317,15 @@ final class HostStore {
     }
 
     func remove(_ host: Host) async throws {
+        let actionKey: (any SigningKey)? = try await watchers.isEmpty ? nil : self.actionKey(reason: "Remove \(host.name) from your watchers.")
         hosts.removeAll { $0.id == host.id }
         try saveHosts()
-        try await pushHosts(dropping: [host])
+        if let actionKey { try await pushHosts(signedBy: actionKey, dropping: [host]) }
     }
 
-    func pushHosts(dropping removed: [Host] = []) async throws {
+    func pushHosts() async throws {
         guard !watchers.isEmpty else { return }
-        try await pushHosts(signedBy: self.actionKey(reason: "Send the host list to your watchers."), dropping: removed)
+        try await pushHosts(signedBy: self.actionKey(reason: "Send the host list to your watchers."))
     }
 
     func register(deviceToken: String) async {

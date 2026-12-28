@@ -107,6 +107,8 @@ h1 { margin-top: 28px; font-size: clamp(38px, 10.4vw, 64px); line-height: 1.04; 
 .ok { color: var(--ok) } .caution { color: var(--caution) } .bad { color: var(--bad) } .idle { color: var(--idle) }
 .summary { display: flex; align-items: center; gap: 12px; margin-top: 8px; padding: 0 4px }
 .summary .i { width: 38px; height: 38px }
+.summary > div { flex: 1 }
+.summary .sub { display: flex; justify-content: space-between }
 .summary b { display: block; font-size: 22px; line-height: 28px; font-weight: 700 }
 .sub { color: var(--muted); font-size: 15px }
 .fine { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums }
@@ -127,7 +129,6 @@ h1 { margin-top: 28px; font-size: clamp(38px, 10.4vw, 64px); line-height: 1.04; 
 .tile .line.quiet { color: var(--muted) }
 .dot { position: absolute; top: 16px; right: 16px; width: 10px; height: 10px; border-radius: 50%; background: currentColor; transition: color .3s }
 @media (prefers-color-scheme: dark) {
-  .device:has(img)::before { content: ""; position: absolute; inset: -14px; background: radial-gradient(closest-side, rgb(255 255 255 / .15), transparent) }
   .device img[src*=asleep] { filter: brightness(1.2) }
 }
 
@@ -563,7 +564,7 @@ const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" })
 const spoken = {
   age: elapsed => age(elapsed),
   up: elapsed => `up ${age(elapsed, "m")}`,
-  checked: elapsed => elapsed < 5000 ? "checked just now" : `checked ${age(elapsed)} ago`,
+  checked: elapsed => elapsed < 5000 ? "Checked just now" : `Checked ${age(elapsed)} ago`,
   since: elapsed => {
     if (elapsed < minute) return relative.format(-Math.max(1, Math.floor(elapsed / 1000)), "second")
     if (elapsed < hour) return relative.format(-Math.floor(elapsed / minute), "minute")
@@ -588,24 +589,23 @@ const summary = () => {
   const failing = fleet.hosts.filter(host => healthOf(host).failing > 0)
   const rebooting = fleet.hosts.find(host => host.rebooting)
   const total = failing.reduce((sum, host) => sum + healthOf(host).failing, 0)
-  const services = fleet.hosts.reduce((sum, host) => sum + host.services.length, 0)
   const [symbol, tone, title] = failing.length > 0
     ? ["warning", "caution", `${total} failing on ${failing.length === 1 ? failing[0].name : `${failing.length} hosts`}`]
     : rebooting ? ["reload", "idle", `${rebooting.name} rebooting`] : ["check", "ok", "All OK"]
 
-  return `<h3>Hosts</h3><div class="summary">${icon(symbol, tone)}<div><b>${title}</b><span class="sub">${fleet.hosts.length} hosts, ${services} services, ${live(fleet.checked, "checked")}</span></div></div>`
+  return `<h3>Hosts</h3><div class="summary">${icon(symbol, tone)}<div><b>${title}</b><span class="sub">${fleet.hosts.length} hosts${live(fleet.checked, "checked")}</span></div></div>`
 }
 
 const tile = (host, wide) => {
   const { title, tone, failing } = healthOf(host)
   const broken = host.services.find(({ state }) => state === "failed")
   const fits = failing === 1 && (wide || broken.name.length < 10)
-  const line = tone === "ok" ? host.os : fits ? `${broken.name} failing` : title
+  const line = fits ? `${broken.name} failing` : title
   const detail = host.asleep ? `Last seen ${live(host.lastSeen, "age")} ago`
-    : [["Disk", host.disk[0]], ["Memory", host.memory[0]]].filter(([, percent]) => percent > 80).map(([name, percent]) => `${name} ${percent}%`).join(", ")
+    : `Disk ${host.disk[0]}%, Memory ${host.memory[0]}%`
 
   return `<button type="button" class="tile ${wide ? "wide" : ""}" data-do="host" data-arg="${host.name}">${device(host)}
-    <span class="words"><b>${host.name}</b><span class="line ${tone === "ok" || host.asleep ? "quiet" : ""}">${line}</span>${detail ? `<span class="fine">${detail}</span>` : ""}</span>
+    <span class="words"><b>${host.name}</b><span class="line ${tone === "ok" || host.asleep ? "quiet" : ""}">${line}</span><span class="fine">${detail}</span></span>
     <span class="dot ${tone}"></span></button>`
 }
 

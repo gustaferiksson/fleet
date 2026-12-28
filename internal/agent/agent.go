@@ -25,6 +25,7 @@ type Host interface {
 type HostInfo struct {
 	OS       string    `json:"os"`
 	Model    string    `json:"model,omitempty"`
+	Tags     []string  `json:"tags,omitempty"`
 	BootID   string    `json:"bootId"`
 	BootTime time.Time `json:"bootTime"`
 	Load1    float64   `json:"load1"`

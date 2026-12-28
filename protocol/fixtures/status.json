@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "os": "Ubuntu 26.04 LTS",
   "model": "NUC11PAHi5",
+  "tags": [
+    "tag:home-lab"
+  ],
   "bootId": "5f1e2c7a-8d0b-4c3e-9a61-2b7f04d9e3a1",
   "bootTime": "2026-12-20T03:12:00Z",
   "load1": 0.4,

@@ -29,6 +29,12 @@ struct HostStatus: Codable {
     let disk: Disk
     let keysetVersion: Int
     let services: [Service]
+    var tags: [String]? = nil
+
+    var tagGroup: String? {
+        guard let name = tags?.first?.split(separator: ":").last?.replacing("-", with: " ") else { return nil }
+        return name.prefix(1).uppercased() + name.dropFirst()
+    }
 
     var shortOS: String {
         let words = os.split(separator: " ")

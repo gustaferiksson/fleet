@@ -18,6 +18,7 @@ struct ProtocolFixtureTests {
         #expect(!status.name.isEmpty)
         #expect(status.memory.totalBytes > 0)
         #expect(!status.services.isEmpty)
+        #expect(status.tagGroup == "Home lab")
     }
 
     @Test func servicesFallBackToAGroupWhenTheAgentSendsNone() throws {
@@ -54,6 +55,20 @@ struct ProtocolFixtureTests {
         #expect(hosts.contains { !$0.alerts.isEmpty })
         #expect(hosts.contains { $0.host.group == "Home" && $0.host.device == DeviceModel.piZero2W.rawValue })
         #expect(hosts.last?.host.quiet == true && hosts.last?.state == .asleep)
+    }
+
+    @Test func hostListFollowsThePrimaryWatcher() throws {
+        let host = { (name: String, spki: String) in Host(name: name, address: "192.0.2.1:7443", spkiId: spki) }
+        let watched = try ["atlas", "pi"].map { name in
+            try JSONDecoder.fleet.decode(WatchedHost.self, from: Data(#"{"name": "\#(name)", "addr": "192.0.2.9:7443", "spki": "\#(name)", "quiet": false, "state": "ok", "alerts": []}"#.utf8))
+        }
+        let own = [host("atlas", "atlas"), host("removed", "removed"), host("unsent", "unsent")]
+        let known: Set = ["atlas", "removed"]
+
+        #expect(HostStore.merge(own, with: watched, known: known, addsAndRemoves: true).map(\.name) == ["atlas", "unsent", "pi"])
+        #expect(HostStore.merge(own, with: watched, known: known, addsAndRemoves: true).first?.address == "192.0.2.1:7443")
+        #expect(HostStore.merge(own, with: watched, known: known, addsAndRemoves: false).map(\.name) == ["atlas", "removed", "unsent"])
+        #expect(HostStore.merge([host("pi", "other")], with: watched, known: [], addsAndRemoves: true).map(\.spkiId) == ["other", "atlas"])
     }
 
     @Test func decodesWatcherHistory() throws {

@@ -91,18 +91,12 @@ struct DevicePhoto: View {
                     .resizable()
                     .scaledToFit()
                     .foregroundStyle(.secondary)
-                    .padding(12)
+                    .scaleEffect(0.7)
             }
         }
         .brightness(health == .asleep && colorScheme == .dark ? 0.08 : 0)
         .grayscale(health == .unreachable ? 1 : 0)
         .opacity(health == .unreachable ? 0.55 : 1)
-        .background {
-            if colorScheme == .dark, photo != nil {
-                EllipticalGradient(colors: [.white.opacity(0.16), .clear])
-                    .padding(-14)
-            }
-        }
         .accessibilityHidden(true)
     }
 
