@@ -27,7 +27,7 @@ private struct BackdropModifier: ViewModifier {
                                     .scaledToFill()
                                     .frame(width: (size ?? proxy.size).width, height: (size ?? proxy.size).height)
                                     .offset(x: -origin.x, y: -origin.y)
-                                    .opacity(colorScheme == .dark ? 0.7 : 0.4)
+                                    .opacity(colorScheme == .dark ? 0.8 : 0.9)
                             }
                         }
                     }

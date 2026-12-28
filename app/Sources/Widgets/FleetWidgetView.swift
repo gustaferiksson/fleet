@@ -299,9 +299,11 @@ private struct WidgetGauges: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         } currentValueLabel: {
-            Text((fraction * 100).formatted(.number.precision(.fractionLength(0))))
-                .font(.subheadline.bold())
+            Text(fraction, format: .percent.precision(.fractionLength(0)))
+                .font(diameter < 50 ? .caption2.bold() : .footnote.bold())
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
         .gaugeStyle(ArcGaugeStyle(diameter: diameter))
         .tint(Color.usage(fraction))

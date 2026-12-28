@@ -346,8 +346,10 @@ struct HostGauges: View {
                     }
                     .lineLimit(1)
                 } currentValueLabel: {
-                    Text((metric.fraction * 100).formatted(.number.precision(.fractionLength(0))))
-                        .font(.title3.bold())
+                    Text(metric.fraction, format: .percent.precision(.fractionLength(0)))
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
                 .gaugeStyle(ArcGaugeStyle(diameter: diameter))
                 .tint(Color.usage(metric.fraction))
