@@ -54,16 +54,18 @@ struct HostsView: View {
             } message: {
                 Text(error ?? "")
             }
-            .task {
+            .task(id: isInBackground) {
+                guard !isInBackground else { return }
+
                 await refresh()
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(30))
+                    do { try await Task.sleep(for: .seconds(store.isConnected ? 30 : 5)) } catch { return }
                     await store.refresh()
                     await store.refreshTraces()
                 }
             }
-            .task {
-                while !Task.isCancelled {
+            .task(id: isInBackground) {
+                while !isInBackground, !Task.isCancelled {
                     await store.refreshApprovals()
                     try? await Task.sleep(for: .seconds(3))
                 }
@@ -79,6 +81,15 @@ struct HostsView: View {
                 closeRemovedHosts()
                 openLink()
             }
+    }
+
+    // iOS cuts off requests in the background, and a host then looks like it does not answer.
+    private var isInBackground: Bool {
+        #if os(iOS)
+        scenePhase == .background
+        #else
+        false
+        #endif
     }
 
     private var openDialogs: [OpenDialog] {
@@ -382,7 +393,7 @@ struct HostsView: View {
 
     private var delayedWatcher: WatcherSighting? {
         guard let primary = store.watchers.first(where: \.isPrimary), let sighting = store.sightings[primary.id] else { return nil }
-        guard let lastSeen = sighting.lastSeen, lastSeen > .now - 180 else { return sighting }
+        guard let lastSeen = sighting.lastSeen, lastSeen > sighting.checkedAt - 180 else { return sighting }
         return nil
     }
 
