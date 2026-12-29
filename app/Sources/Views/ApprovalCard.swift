@@ -6,6 +6,40 @@ struct ApprovalCard: View {
     let host: Host
     let dialog: Approvals.Dialog
     let showsHost: Bool
+
+    var body: some View {
+        Button { store.closedDialogs.remove(dialog.id) } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    let source = [showsHost ? host.displayName : nil, dialog.app].compactMap(\.self)
+                    if !source.isEmpty {
+                        Text(source.joined(separator: " · "))
+                            .font(.subheadline)
+                            .opacity(0.85)
+                    }
+                    Text(dialog.text.first ?? "")
+                        .font(.headline)
+                        .lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .imageScale(.small)
+                    .opacity(0.6)
+                    .accessibilityHidden(true)
+            }
+            .padding(16)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .glassCard()
+    }
+}
+
+struct ApprovalSheet: View {
+    @Environment(HostStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let host: Host
+    let dialog: Approvals.Dialog
     @State private var isAnswering = false
     @State private var isSettled = false
     @State private var error: String?
@@ -13,45 +47,60 @@ struct ApprovalCard: View {
     @State private var password = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            let source = [showsHost ? host.displayName : nil, dialog.app].compactMap(\.self)
-            if !source.isEmpty {
-                Text(source.joined(separator: " · "))
-                    .font(.subheadline)
-                    .opacity(0.85)
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 12) {
+                    DevicePhoto(model: store.model(of: host), health: .ok, scale: 1.4)
+                        .frame(height: 140)
+                    if let app = dialog.app {
+                        Text(app)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let question = dialog.text.first {
+                        Text(question)
+                            .font(.title3.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(dialog.text.dropFirst(), id: \.self) { Text($0) }
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(24)
             }
-            if let question = dialog.text.first {
-                Text(question)
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
+            .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 12) {
+                    if let error {
+                        Text(error)
+                            .font(.subheadline)
+                            .foregroundStyle(Color(.alarm))
+                    }
+                    let layout = dialog.buttons.count > 2 ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+                    layout { buttons }
+                        .controlSize(.large)
+                        .tint(.primary)
+                        .disabled(isAnswering)
+                        .allowsHitTesting(isSettled)
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 16)
             }
-            ForEach(dialog.text.dropFirst(), id: \.self) { line in
-                Text(line)
-                    .font(.subheadline)
-                    .opacity(0.85)
+            #if os(macOS)
+            .frame(minWidth: 420, idealWidth: 480, minHeight: 420, idealHeight: 480)
+            #endif
+            .navigationTitle(host.displayName)
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", systemImage: "xmark", role: .cancel) { dismiss() }
+                }
             }
-            if let error {
-                Text(error)
-                    .font(.subheadline)
-                    .foregroundStyle(Color(.alarm))
-            }
-
-            let layout = dialog.buttons.count > 2 ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-            layout { buttons }
-            .controlSize(.large)
-            .tint(.primary)
-            .disabled(isAnswering)
-            .allowsHitTesting(isSettled)
-            .padding(.top, 4)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .glassCard()
         // A dialog that opens as you tap must not take the tap.
-        .task(id: store.approvals.values.flatMap(\.dialogs).map(\.id).sorted()) {
-            isSettled = false
+        .task {
             try? await Task.sleep(for: .milliseconds(700))
-            isSettled = !Task.isCancelled
+            isSettled = true
         }
         .alert("Password for \(host.displayName)", isPresented: Binding(get: { buttonNeedingPassword != nil }, set: { if !$0 { buttonNeedingPassword = nil } }), presenting: buttonNeedingPassword) { button in
             SecureField("Password", text: $password)

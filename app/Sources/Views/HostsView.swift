@@ -7,6 +7,12 @@ enum Route: Hashable {
     case history
 }
 
+private struct OpenDialog: Identifiable {
+    let host: Host
+    let dialog: Approvals.Dialog
+    var id: String { dialog.id }
+}
+
 struct HostsView: View {
     @Binding var demo: HostStore?
     @Environment(HostStore.self) private var store
@@ -16,6 +22,7 @@ struct HostsView: View {
     @State private var isEnrolling = false
     @State private var isShowingSettings = false
     @State private var editing: Host?
+    @State private var shownDialog: OpenDialog?
     @State private var width: CGFloat = 400
     @State private var troubledGroups: Set<String> = []
     @State private var error: String?
@@ -33,6 +40,13 @@ struct HostsView: View {
             .sheet(isPresented: $isEnrolling) { EnrollView() }
             .sheet(isPresented: $isShowingSettings) { SettingsView() }
             .sheet(item: $editing) { HostEditView(host: $0) }
+            .sheet(item: $shownDialog) { ApprovalSheet(host: $0.host, dialog: $0.dialog) }
+            .onChange(of: openDialogs.map(\.id), initial: true) { _, open in
+                if !open.contains(where: { $0 == shownDialog?.id }) { shownDialog = openDialogs.first }
+            }
+            .onChange(of: shownDialog?.id) { _, shown in
+                if shown == nil { store.closedDialogs.formUnion(openDialogs.map(\.id)) }
+            }
             .alert("Could Not Update Watchers", isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") {}
             } message: {
@@ -64,6 +78,12 @@ struct HostsView: View {
                 closeRemovedHosts()
                 openLink()
             }
+    }
+
+    private var openDialogs: [OpenDialog] {
+        store.hosts.flatMap { host in
+            (store.approvals[host.id]?.dialogs ?? []).filter { !store.closedDialogs.contains($0.id) }.map { OpenDialog(host: host, dialog: $0) }
+        }
     }
 
     @ViewBuilder

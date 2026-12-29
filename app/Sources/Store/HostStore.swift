@@ -83,6 +83,7 @@ final class HostStore {
     private(set) var refreshedAt: Date?
     private(set) var traces: [String: MetricTrace] = [:]
     private(set) var approvals: [Host.ID: Approvals] = [:]
+    var closedDialogs: Set<String> = []
     private var isOffline = false
     var reboots: [String: PendingReboot] = [:]
     private(set) var needsHostPush: Bool
@@ -213,7 +214,7 @@ final class HostStore {
         var current: [Host.ID: Approvals] = [:]
         for read in reads {
             let (id, open) = await read.value
-            current[id] = open
+            current[id] = open ?? approvals[id]
         }
         guard !Task.isCancelled, current != approvals else { return }
 

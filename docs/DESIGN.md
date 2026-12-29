@@ -345,6 +345,7 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 - Host cards: CPU and memory now, with the last day from `/metrics?range=day` as a small graph, fetched again every 5 min while the host answers. A graph is scaled around its current value, so its end stays level with the number beside it. The overall status sits in the navigation bar and opens the first host that needs attention. Groups with a problem come first, and the order only changes on launch and on pull to refresh. When nothing answers, cards show when each host was last seen instead of calling it unreachable.
 - Glass: cards are clear glass over the background picture, and solid on a plain background when the picture is turned off, or with Reduce Transparency or Increase Contrast.
 - Host: its services (fetched from the agent directly), reboot (Face ID plus confirmation). Tapping CPU, memory or disk shows the last hour, day or week as a graph, averaged over 1, 5 or 30 min per point, with a break where the host recorded nothing.
+- Dialogs: a Mac's open dialog comes up as a sheet with its text and buttons. Its card in the list and on the host's page opens the sheet again after it was closed.
 - Service: state, restart count, image, logs (tail and follow), restart (Face ID).
 - A notification tap opens that service's logs.
 - History: every pushed event, newest first. It merges `/history` from all watchers, which never overlap because only one sends at a time.
