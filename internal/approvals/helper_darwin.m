@@ -40,8 +40,8 @@ static void collect(id element, Dialog *dialog, int depth, int *visited) {
         NSString *role = string(child, @"AXRole");
         if ([role isEqual:@"AXButton"]) {
             NSString *title = string(child, @"AXTitle");
-            NSString *label = title.length > 0 || dialog.owner != onePassword ? title : string(child, @"AXDescription");
-            if (label.length == 0) continue;
+            NSString *label = title.length > 0 ? title : string(child, @"AXDescription");
+            if (label.length == 0 || [label isEqual:@"Help"]) continue;
             [dialog.labels addObject:label];
             [dialog.buttons addObject:child];
         } else if ([role isEqual:@"AXStaticText"]) {
@@ -130,7 +130,7 @@ static NSArray<Dialog *> *readDialogs(void) {
             NSUInteger known = [shown indexOfObjectPassingTest:^BOOL(Dialog *old, NSUInteger _, BOOL *__) {
                 return CFEqual((__bridge CFTypeRef)old.window, (__bridge CFTypeRef)window) && [old.text isEqual:dialog.text] && [old.labels isEqual:dialog.labels];
             }];
-            dialog.identifier = known == NSNotFound ? NSUUID.UUID.UUIDString : shown[known].identifier;
+            dialog.identifier = known < shown.count ? shown[known].identifier : NSUUID.UUID.UUIDString;
             [dialogs addObject:dialog];
         }
     }
@@ -148,7 +148,7 @@ char *approvals_read(void) {
 
         NSMutableArray *dialogs = [NSMutableArray new];
         for (Dialog *dialog in shown) {
-            [dialogs addObject:@{ @"id" : dialog.identifier, @"text" : dialog.text, @"buttons" : dialog.labels, @"needsPassword" : @(dialog.passwordField != nil) }];
+            [dialogs addObject:@{ @"id" : dialog.identifier, @"text" : dialog.text, @"buttons" : dialog.labels, @"needsPassword" : @((BOOL)(dialog.passwordField != nil)) }];
         }
         NSDictionary *state = @{ @"trusted" : @((BOOL)AXIsProcessTrusted()), @"locked" : @(isLocked()), @"dialogs" : dialogs };
         NSData *json = [NSJSONSerialization dataWithJSONObject:state options:NSJSONWritingSortedKeys error:nil];
