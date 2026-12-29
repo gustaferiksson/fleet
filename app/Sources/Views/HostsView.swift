@@ -293,6 +293,7 @@ struct HostsView: View {
                 }
             }
         } else {
+            let columns = typeSize.isAccessibilitySize || width < 372 ? 1 : width < 600 ? 2 : Int(width / 220)
             ForEach(groups, id: \.name) { group in
                 VStack(alignment: .leading, spacing: 8) {
                     if !group.name.isEmpty {
@@ -303,28 +304,12 @@ struct HostsView: View {
                     }
                     let small = group.hosts.filter { store.smallHosts.contains($0.id) }
                     let large = group.hosts.filter { !small.contains($0) }
-                    ForEach([large, small].filter { !$0.isEmpty }, id: \.first?.id) { grid(of: $0) }
-                }
-            }
-        }
-    }
-
-    private func grid(of hosts: [Host]) -> some View {
-        let columns = typeSize.isAccessibilitySize || width < 372 ? 1 : width < 600 ? 2 : Int(width / 220)
-        let rows = stride(from: 0, to: hosts.count, by: columns).map { Array(hosts[$0..<min($0 + columns, hosts.count)]) }
-
-        return Grid(horizontalSpacing: 12, verticalSpacing: 12) {
-            ForEach(rows, id: \.first?.id) { row in
-                let isWide = columns == 2 && row.count == 1
-                GridRow {
-                    ForEach(row) { host in
-                        tile(for: host, peers: row, isWide: isWide)
-                            .gridCellColumns(isWide ? 2 : 1)
+                    let rows = [large, small].flatMap { hosts in
+                        stride(from: 0, to: hosts.count, by: columns).map { Array(hosts[$0..<min($0 + columns, hosts.count)]) }
                     }
-                    if !isWide {
-                        ForEach(row.count..<columns, id: \.self) { _ in
-                            Color.clear
-                                .gridCellUnsizedAxes(.vertical)
+                    CardRows(counts: rows.map(\.count), columns: columns) {
+                        ForEach(rows.flatMap { row in row.map { (host: $0, row: row) } }, id: \.host.id) { host, row in
+                            tile(for: host, peers: row, isWide: columns == 2 && row.count == 1)
                         }
                     }
                 }
@@ -357,7 +342,10 @@ struct HostsView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
             Button(isSmall ? "Large Card" : "Small Card", systemImage: isSmall ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left") {
-                withAnimation { store.toggleCardSize(of: host) }
+                // UIKit clips the card to its old shape until the menu has closed, and SwiftUI has no callback for that.
+                CATransaction.setCompletionBlock {
+                    withAnimation { store.toggleCardSize(of: host) }
+                }
             }
             Button("Edit", systemImage: "slider.horizontal.3") { editing = host }
         }
@@ -402,6 +390,33 @@ struct HostsView: View {
             try await store.pushHosts()
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+}
+
+private struct CardRows: Layout {
+    private let spacing: CGFloat = 12
+    let counts: [Int]
+    let columns: Int
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions().width
+        return CGSize(width: width, height: frames(of: subviews, width: width).last?.maxY ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
+        for (card, frame) in zip(subviews, frames(of: subviews, width: bounds.width)) {
+            card.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(of cards: Subviews, width: CGFloat) -> [CGRect] {
+        counts.reduce(into: []) { frames, count in
+            let row = cards[frames.count..<frames.count + count]
+            let cardWidth = (width + spacing) / CGFloat(columns == 2 ? count : columns) - spacing
+            let height = row.map { $0.sizeThatFits(ProposedViewSize(width: cardWidth, height: nil)).height }.max() ?? 0
+            let y = frames.last.map { $0.maxY + spacing } ?? 0
+            frames += (0..<count).map { CGRect(x: CGFloat($0) * (cardWidth + spacing), y: y, width: cardWidth, height: height) }
         }
     }
 }

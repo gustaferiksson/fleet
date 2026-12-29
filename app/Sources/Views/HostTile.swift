@@ -51,6 +51,7 @@ struct HostTile: View {
         }
         .padding(isSmall || typeSize >= .xLarge ? 10 : 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipShape(.rect(cornerRadius: 24))
         .glassCard(isDimmed: health.needsAttention)
         #if os(macOS)
         .contentShape([.interaction, .focusEffect], .rect(cornerRadius: 24))
