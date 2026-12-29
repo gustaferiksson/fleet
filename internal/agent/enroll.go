@@ -14,14 +14,12 @@ import (
 
 const (
 	enrollmentWindow           = 10 * time.Minute
-	maxEnrollmentFails         = 5
 	unauthenticatedReadTimeout = 10 * time.Second
 )
 
 type enrollment struct {
-	token    string
-	expires  time.Time
-	failures int
+	token   string
+	expires time.Time
 }
 
 type enrollRequest struct {
@@ -88,10 +86,6 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if subtle.ConstantTimeCompare([]byte(req.Token), []byte(s.enrollment.token)) != 1 {
-		s.enrollment.failures++
-		if s.enrollment.failures >= maxEnrollmentFails {
-			s.enrollment = enrollment{}
-		}
 		http.Error(w, "invalid enrollment token", http.StatusForbidden)
 		return
 	}

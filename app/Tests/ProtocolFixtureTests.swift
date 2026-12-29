@@ -60,18 +60,34 @@ struct ProtocolFixtureTests {
 
     @Test func hostListFollowsThePrimaryWatcher() throws {
         let host = { (name: String, spki: String) in Host(name: name, address: "192.0.2.1:7443", spkiId: spki) }
-        let watched = try ["atlas", "pi"].map { name in
-            try JSONDecoder.fleet.decode(WatchedHost.self, from: Data(#"{"name": "\#(name)", "addr": "192.0.2.9:7443", "spki": "\#(name)", "quiet": false, "state": "ok", "alerts": []}"#.utf8))
-        }
+        let shared = ["atlas", "pi"].map { Host(name: $0, address: "192.0.2.9:7443", spkiId: $0, quiet: false) }
         var atlas = host("atlas", "atlas")
         atlas.label = "Attic"
         let own = [atlas, host("removed", "removed"), host("unsent", "unsent")]
         let known: Set = ["atlas", "removed"]
 
-        #expect(HostStore.merge(own, with: watched, known: known, addsAndRemoves: true).map(\.name) == ["atlas", "unsent", "pi"])
-        #expect(HostStore.merge(own, with: watched, known: known, addsAndRemoves: true).first == Host(name: "atlas", address: "192.0.2.1:7443", spkiId: "atlas", quiet: false, label: "Attic"))
-        #expect(HostStore.merge(own, with: watched, known: known, addsAndRemoves: false).map(\.name) == ["atlas", "removed", "unsent"])
-        #expect(HostStore.merge([host("pi", "other")], with: watched, known: [], addsAndRemoves: true).map(\.spkiId) == ["other", "atlas"])
+        #expect(HostStore.merge(own, with: shared, known: known, addsAndRemoves: true).map(\.name) == ["atlas", "unsent", "pi"])
+        #expect(HostStore.merge(own, with: shared, known: known, addsAndRemoves: true).first == Host(name: "atlas", address: "192.0.2.1:7443", spkiId: "atlas", quiet: false, label: "Attic"))
+        #expect(HostStore.merge(own, with: shared, known: known, addsAndRemoves: false).map(\.name) == ["atlas", "removed", "unsent"])
+        #expect(HostStore.merge([host("pi", "other")], with: shared, known: [], addsAndRemoves: true).map(\.spkiId) == ["other", "atlas"])
+    }
+
+    @Test func onlyAnActionKeyCanSetTheHostList() throws {
+        let action = P256.Signing.PrivateKey(), watcher = P256.Signing.PrivateKey()
+        let trusted = [KeySet.Key(action.publicKey, role: .action, label: "iPhone"), KeySet.Key(watcher.publicKey, role: .status, label: "atlas watcher")]
+        let body = Data(#"[{"name": "mac-mini", "addr": "192.0.2.1:7443", "spki": "real", "quiet": false, "label": ""}]"#.utf8)
+        let signed = { (key: P256.Signing.PrivateKey, target: String, path: String, sent: Data) in
+            let headers = try RequestSigning.headers(method: "PUT", path: path, body: body, target: target, key: key)
+            return SignedHosts(key: headers["Fleet-Key"]!, time: Int(headers["Fleet-Time"]!)!, nonce: headers["Fleet-Nonce"]!, signature: headers["Fleet-Signature"]!, body: sent)
+        }
+        let swapped = Data(String(decoding: body, as: UTF8.self).replacing("real", with: "fake").utf8)
+
+        #expect(try signed(action, "atlas", "/hosts", body).hosts(on: "atlas", trusting: trusted)?.map(\.spkiId) == ["real"])
+        #expect(try signed(action, "atlas", "/hosts", swapped).hosts(on: "atlas", trusting: trusted) == nil)
+        #expect(try signed(watcher, "atlas", "/hosts", body).hosts(on: "atlas", trusting: trusted) == nil)
+        #expect(try signed(action, "juno", "/hosts", body).hosts(on: "atlas", trusting: trusted) == nil)
+        #expect(try signed(action, "atlas", "/keyset", body).hosts(on: "atlas", trusting: trusted) == nil)
+        #expect(try signed(action, "atlas", "/hosts", body).hosts(on: "atlas", trusting: []) == nil)
     }
 
     @Test func metricPointsAverageAndSplitAtGaps() throws {

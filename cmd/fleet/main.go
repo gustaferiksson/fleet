@@ -78,7 +78,11 @@ func run(ctx context.Context, command string, args []string) error {
 		return verifyManifest(args[0], args[1])
 	}
 	if command == "enroll" && slices.Equal(args, []string{"--watch"}) {
-		return printEnrollment(ctx, p.watchSocket, "/enroll")
+		link, err := openEnrollment(ctx, p.watchSocket, "/enroll")
+		if err != nil {
+			return err
+		}
+		return printQR(link)
 	}
 	if command == "approvals-helper" && len(args) == 1 {
 		uid, err := strconv.Atoi(args[0])
@@ -98,10 +102,10 @@ func run(ctx context.Context, command string, args []string) error {
 		return runWatch(ctx, p)
 	}
 	if command == "enroll" {
-		return printHostEnrollment(ctx, p)
+		return printHostEnrollment(ctx, p, "/enroll")
 	}
 	if command == "reset-keys" {
-		return printEnrollment(ctx, p.agentSocket, "/reset-keys")
+		return printHostEnrollment(ctx, p, "/reset-keys")
 	}
 	if command == "uninstall" {
 		return install.Uninstall(ctx)
@@ -267,8 +271,8 @@ func verifyManifest(manifestPath, signaturePath string) error {
 	return nil
 }
 
-func printHostEnrollment(ctx context.Context, p paths) error {
-	link, err := openEnrollment(ctx, p.agentSocket, "/enroll")
+func printHostEnrollment(ctx context.Context, p paths, path string) error {
+	link, err := openEnrollment(ctx, p.agentSocket, path)
 	if err != nil {
 		return err
 	}
@@ -276,7 +280,7 @@ func printHostEnrollment(ctx context.Context, p paths) error {
 		return printQR(link)
 	}
 
-	watchLink, err := openEnrollment(ctx, p.watchSocket, "/enroll")
+	watchLink, err := openEnrollment(ctx, p.watchSocket, path)
 	if err != nil {
 		return fmt.Errorf("watcher: %w", err)
 	}
@@ -293,14 +297,6 @@ func withWatcher(agentLink, watchLink string) string {
 	}
 	agentURL.RawQuery = query.Encode()
 	return agentURL.String()
-}
-
-func printEnrollment(ctx context.Context, socket, path string) error {
-	link, err := openEnrollment(ctx, socket, path)
-	if err != nil {
-		return err
-	}
-	return printQR(link)
 }
 
 func openEnrollment(ctx context.Context, socket, path string) (string, error) {

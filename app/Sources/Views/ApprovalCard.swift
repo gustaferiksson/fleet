@@ -7,6 +7,7 @@ struct ApprovalCard: View {
     let dialog: Approvals.Dialog
     let showsHost: Bool
     @State private var isAnswering = false
+    @State private var isSettled = false
     @State private var error: String?
     @State private var buttonNeedingPassword: String?
     @State private var password = ""
@@ -40,11 +41,18 @@ struct ApprovalCard: View {
             .controlSize(.large)
             .tint(.primary)
             .disabled(isAnswering)
+            .allowsHitTesting(isSettled)
             .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .glassCard()
+        // A dialog that opens as you tap must not take the tap.
+        .task(id: store.approvals.values.flatMap(\.dialogs).map(\.id).sorted()) {
+            isSettled = false
+            try? await Task.sleep(for: .milliseconds(700))
+            isSettled = !Task.isCancelled
+        }
         .alert("Password for \(host.displayName)", isPresented: Binding(get: { buttonNeedingPassword != nil }, set: { if !$0 { buttonNeedingPassword = nil } }), presenting: buttonNeedingPassword) { button in
             SecureField("Password", text: $password)
             Button(button) { Task { await answer(button, typed: password) } }

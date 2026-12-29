@@ -53,7 +53,7 @@ func (a *fakeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	keyset := a.keyset
 	a.mu.Unlock()
 
-	if _, err := a.verifier.Verify(r, keyset, keys.Status); err != nil {
+	if _, err := a.verifier.Verify(w, r, func() keys.Set { return keyset }, keys.Status); err != nil {
 		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return
 	}
@@ -227,6 +227,30 @@ func TestSecondaryTakesOverAfterThreeMinutes(t *testing.T) {
 	json.Unmarshal(e.do(&e.read, "GET", "/history", "").Body.Bytes(), &history)
 	if len(history) != 2 || history[0].Kind != watch.WatcherUnreachable || history[1].Kind != watch.ServiceFailed {
 		t.Fatalf("history %v, want only what this watcher pushed", history)
+	}
+}
+
+func TestAFlappingServiceDoesNotHideAnOutage(t *testing.T) {
+	e := newPollEnv(t, nil)
+	agent, addr := newFakeAgent(t, e.signedSet(1, e.read.Key, e.action.Key, e.statusKey), func() time.Time { return e.now })
+	e.setHosts(watch.Peer{Name: "juno", Addr: addr, SPKI: agent.spki})
+
+	for i := range 100 {
+		agent.state = []string{"failed", "running"}[i%2]
+		e.server.Poll(context.Background())
+		e.now = e.now.Add(5 * time.Second)
+	}
+	if got := len(e.push.take()); got != 61 {
+		t.Fatalf("%d pushes, want 60 and the one to the dead token", got)
+	}
+
+	agent.server.Close()
+	for range 3 {
+		e.server.Poll(context.Background())
+		e.now = e.now.Add(time.Minute)
+	}
+	if got := e.push.take(); !slices.Equal(got, []sent{{"beef", "juno: Unreachable"}}) {
+		t.Fatalf("pushed %v, want the outage", got)
 	}
 }
 

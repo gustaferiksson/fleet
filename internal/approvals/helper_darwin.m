@@ -9,6 +9,7 @@ static NSString *const settingsWarning = @"/System/Library/PrivateFrameworks/Uni
 static NSString *const securityAgent = @"/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent";
 static NSString *const localAuthentication = @"/System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha.bundle/Contents/MacOS/coreautha";
 static NSString *const systemSettings = @"/System/Applications/System Settings.app/Contents/MacOS/System Settings";
+static NSString *const settingsPages = @"/System/Library/ExtensionKit/Extensions/";
 static NSString *const onePassword = @"/Applications/1Password.app/Contents/MacOS/1Password";
 
 static NSString *const openSettings = @"Open System Settings";
@@ -21,6 +22,7 @@ static NSString *const allowInSettings = @"Allow in System Settings";
 @property id window;
 @property id passwordField;
 @property BOOL hasOtherControls;
+@property BOOL hasForeignParts;
 @property NSMutableArray<NSString *> *text;
 @property NSMutableArray<NSString *> *labels;
 @property NSMutableArray *buttons;
@@ -57,6 +59,17 @@ static NSArray *elements(id element, NSString *name) {
     }]];
 }
 
+static pid_t processOf(id element) {
+    pid_t pid = 0;
+    AXUIElementGetPid((__bridge AXUIElementRef)element, &pid);
+    return pid;
+}
+
+static NSString *programOf(pid_t pid) {
+    char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
+    return proc_pidpath(pid, path, sizeof path) > 0 ? @(path) : nil;
+}
+
 static BOOL press(id element) {
     AXError error = AXUIElementPerformAction((__bridge AXUIElementRef)element, kAXPressAction);
     return error == kAXErrorSuccess || error == kAXErrorCannotComplete;
@@ -68,13 +81,14 @@ static BOOL showsOnlyDialogs(NSString *owner) {
 
 // Other apps' password fields are never offered: any app can draw one.
 static BOOL takesPassword(Dialog *dialog) {
-    if ([dialog.owner isEqual:systemSettings]) return [dialog.labels containsObject:@"Modify Settings"];
+    if ([dialog.owner isEqual:systemSettings]) return [dialog.labels containsObject:@"Modify Settings"] && [programOf(processOf(dialog.passwordField)) hasPrefix:settingsPages];
     return [@[ securityAgent, localAuthentication ] containsObject:dialog.owner];
 }
 
 static void collect(id element, Dialog *dialog, int depth, int *visited) {
     for (id child in elements(element, @"AXChildren")) {
         if (depth > 40 || ++*visited > 400) return;
+        if (processOf(child) != processOf(dialog.window)) dialog.hasForeignParts = YES;
 
         NSString *role = string(child, @"AXRole");
         if ([role isEqual:@"AXButton"]) {
@@ -110,6 +124,8 @@ static Dialog *readWindow(id window, NSString *owner) {
     dialog.buttons = [NSMutableArray new];
     int visited = 0;
     collect(window, dialog, 0, &visited);
+    // An app can list the button of a macOS dialog as its own, next to harmless words. Only System Settings is really made of several processes.
+    if (dialog.hasForeignParts && ![owner isEqual:systemSettings]) return nil;
 
     if (isOnePassword) {
         NSUInteger cancel = [dialog.labels indexOfObject:@"Cancel"];
@@ -138,10 +154,7 @@ static NSArray<NSDictionary *> *windowsOnScreen(void) {
 
 static NSDictionary<NSNumber *, NSString *> *ownersOf(NSArray<NSDictionary *> *windows) {
     NSMutableDictionary *found = [NSMutableDictionary new];
-    for (NSNumber *pid in [NSSet setWithArray:[windows valueForKey:(id)kCGWindowOwnerPID]]) {
-        char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
-        if (proc_pidpath(pid.intValue, path, sizeof path) > 0) found[pid] = @(path);
-    }
+    for (NSNumber *pid in [NSSet setWithArray:[windows valueForKey:(id)kCGWindowOwnerPID]]) found[pid] = programOf(pid.intValue);
     return found;
 }
 
@@ -184,7 +197,7 @@ static NSArray<Dialog *> *readDialogs(void) {
             if (candidates.count == 0) [candidates addObject:window];
 
             for (id candidate in candidates) {
-                Dialog *dialog = readWindow(candidate, owners[pid]);
+                Dialog *dialog = processOf(candidate) == pid.intValue ? readWindow(candidate, owners[pid]) : nil;
                 if (!dialog) continue;
 
                 NSUInteger previous = [shown indexOfObjectPassingTest:^BOOL(Dialog *old, NSUInteger _, BOOL *__) {
@@ -197,6 +210,12 @@ static NSArray<Dialog *> *readDialogs(void) {
             }
         }
     }
+
+    // Keeps a card from moving under a finger when another dialog opens.
+    NSArray *order = [shown valueForKey:@"identifier"];
+    [dialogs sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(Dialog *a, Dialog *b) {
+        return [@([order indexOfObject:a.identifier]) compare:@([order indexOfObject:b.identifier])];
+    }];
     return dialogs;
 }
 
@@ -224,7 +243,10 @@ char *approvals_read(void) {
 }
 
 static NSRunningApplication *runningSettings(void) {
-    return [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.systempreferences"].firstObject;
+    for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.systempreferences"]) {
+        if ([programOf(app.processIdentifier) isEqual:systemSettings]) return app;
+    }
+    return nil;
 }
 
 // Without this, a page that was already open could have a switch with the same name.
@@ -248,13 +270,21 @@ static BOOL turnOnInSettings(NSString *question) {
     NSUInteger start = [question rangeOfString:@"“"].location;
     NSUInteger end = [question rangeOfString:@"”" options:NSBackwardsSearch].location;
     if (start == NSNotFound || end == NSNotFound || end <= start) return NO;
+    // The same app has a switch on several pages, and any program can turn to another page.
+    NSString *wish = [question substringFromIndex:end];
+    NSDictionary<NSString *, NSString *> *pages = @{ @"record" : @"Recording", @"keystrokes" : @"Input Monitoring", @"access your data" : @"Device Control and Data Access", @"accessibility" : @"Accessibility", @"remotely" : @"Remote Desktop" };
+    NSString *page = nil;
+    for (NSString *words in pages) page = [wish containsString:words] ? pages[words] : page;
+    if (!page) return NO;
     NSString *identifier = [[question substringWithRange:NSMakeRange(start + 1, end - start - 1)] stringByAppendingString:@"_Toggle"];
 
     for (int tenths = 0; tenths < 120; tenths++) {
         usleep(100000);
         id app = CFBridgingRelease(AXUIElementCreateApplication(runningSettings().processIdentifier));
         NSMutableArray *switches = [NSMutableArray new];
-        for (id window in elements(app, @"AXWindows")) findSwitches(window, identifier, switches, 0);
+        for (id window in elements(app, @"AXWindows")) {
+            if ([string(window, @"AXTitle") containsString:page]) findSwitches(window, identifier, switches, 0);
+        }
         if (switches.count == 0) continue;
         if (switches.count > 1) return NO;
         return isOn(switches[0], @"AXValue") || press(switches[0]);
@@ -263,8 +293,7 @@ static BOOL turnOnInSettings(NSString *question) {
 }
 
 static const char *outcome(Dialog *dialog, id button, BOOL typed) {
-    pid_t pid = 0;
-    AXUIElementGetPid((__bridge AXUIElementRef)dialog.window, &pid);
+    pid_t pid = processOf(dialog.window);
     BOOL wasChecked = NO;
     for (int tenths = 0; tenths < 100; tenths++) {
         usleep(100000);

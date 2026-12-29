@@ -5,11 +5,11 @@ final class DemoFleet {
     static var shared = DemoFleet()
 
     private static let hosts = [
-        Host(name: "birdhouse", address: "birdhouse.example:7443", spkiId: "demo-birdhouse", group: "Home", device: "pi-zero-2-w"),
-        Host(name: "juno", address: "juno.example:7443", spkiId: "demo-juno", group: "Home", device: "thinkcentre-m720q"),
-        Host(name: "studio", address: "studio.example:7443", spkiId: "demo-studio", group: "Office", device: "mac-mini"),
+        Host(name: "birdhouse", address: "birdhouse.example:7443", spkiId: "demo-birdhouse", group: "Home", device: "pi-zero-2-w", quiet: false),
+        Host(name: "juno", address: "juno.example:7443", spkiId: "demo-juno", group: "Home", device: "thinkcentre-m720q", quiet: false),
+        Host(name: "studio", address: "studio.example:7443", spkiId: "demo-studio", group: "Office", device: "mac-mini", quiet: false),
         Host(name: "notebook", address: "notebook.example:7443", spkiId: "demo-notebook", group: "Office", device: "macbook-pro-14", quiet: true),
-        Host(name: "vega", address: "vega.example:7443", spkiId: "demo-vega", group: "Off-site", device: "thinkcentre-m720q"),
+        Host(name: "vega", address: "vega.example:7443", spkiId: "demo-vega", group: "Off-site", device: "thinkcentre-m720q", quiet: false),
     ]
 
     private let start = Date.now

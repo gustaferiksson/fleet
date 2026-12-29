@@ -105,6 +105,7 @@ func (s *Server) observeHost(host Peer, observe func(st *hostState, now time.Tim
 
 	now := s.opts.Now()
 	events := observe(st, now)
+	events = slices.DeleteFunc(events, func(e Event) bool { return st.floods(e.Alert.Kind, now) })
 	if host.Quiet {
 		events = slices.DeleteFunc(events, func(e Event) bool { return e.Alert.Kind == Unreachable })
 	}
@@ -232,7 +233,8 @@ func (s *Server) signRequest(r *http.Request, target string, body []byte) error 
 }
 
 func pinnedClient(spki string) *http.Client {
-	return &http.Client{Transport: &http.Transport{
+	refuseRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &http.Client{CheckRedirect: refuseRedirect, Transport: &http.Transport{
 		DisableKeepAlives:     true,
 		ForceAttemptHTTP2:     true,
 		DialContext:           (&net.Dialer{Timeout: requestTimeout}).DialContext,

@@ -71,13 +71,17 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 
+	// The updater and fleet enroll use the control socket, also while the overlay address is missing.
+	errs := make(chan error, 2)
+	controlServer := &http.Server{Handler: srv.ControlHandler(), ReadHeaderTimeout: 10 * time.Second}
+	defer controlServer.Close()
+	go func() { errs <- controlServer.Serve(control) }()
+
 	network, err := listen(ctx, opts.Listen)
 	if err != nil {
-		control.Close()
 		return err
 	}
 
-	controlServer := &http.Server{Handler: srv.ControlHandler(), ReadHeaderTimeout: 10 * time.Second}
 	apiServer := &http.Server{
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -86,8 +90,6 @@ func Run(ctx context.Context, opts Options) error {
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 
-	errs := make(chan error, 2)
-	go func() { errs <- controlServer.Serve(control) }()
 	go func() { errs <- apiServer.ServeTLS(network, "", "") }()
 	go srv.Monitor(ctx)
 

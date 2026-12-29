@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gustaferiksson/fleet/internal/approvals"
+	"github.com/gustaferiksson/fleet/internal/atomicfile"
 	"github.com/gustaferiksson/fleet/internal/keys"
 	"github.com/gustaferiksson/fleet/internal/sign"
 	"github.com/gustaferiksson/fleet/internal/update"
@@ -66,7 +67,7 @@ type logFollow struct {
 func NewServer(opts Options) (*Server, error) {
 	keyset, err := loadKeyset(filepath.Join(opts.StateDir, "keyset.json"))
 	if err != nil {
-		return nil, err
+		log.Printf("starting without keys, run fleet enroll: %v", err)
 	}
 
 	return &Server{
@@ -102,7 +103,7 @@ func (s *Server) currentKeyset() keys.Set {
 }
 
 func (s *Server) authorize(w http.ResponseWriter, r *http.Request, roles ...keys.Role) (keys.Key, bool) {
-	key, err := s.verifier.Verify(r, s.currentKeyset(), roles...)
+	key, err := s.verifier.Verify(w, r, s.currentKeyset, roles...)
 	if errors.Is(err, sign.ErrRole) {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return keys.Key{}, false
@@ -216,6 +217,9 @@ func (s *Server) openFollow(f *logFollow) bool {
 		return false
 	}
 	s.follows[f] = struct{}{}
+	if current, found := s.keyset.Find(f.key.ID); !found || current.Role != f.key.Role {
+		f.cancel()
+	}
 	return true
 }
 
@@ -277,11 +281,7 @@ func (s *Server) storeKeyset(next keys.Set) error {
 		return err
 	}
 
-	path := filepath.Join(s.opts.StateDir, "keyset.json")
-	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(path+".tmp", path); err != nil {
+	if err := atomicfile.Write(filepath.Join(s.opts.StateDir, "keyset.json"), data); err != nil {
 		return err
 	}
 	s.keyset = next

@@ -135,6 +135,10 @@ func MoveWatchState(root string, uid, gid int) error {
 
 	for _, name := range watchStateFiles {
 		dest := filepath.Join(to, name)
+		if _, err := os.Lstat(dest); err == nil {
+			continue
+		}
+
 		err := os.Rename(filepath.Join(root, stateDir, name), dest)
 		if errors.Is(err, os.ErrNotExist) {
 			continue

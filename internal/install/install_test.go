@@ -80,7 +80,7 @@ func TestWriteFilesIsIdempotent(t *testing.T) {
 	}
 
 	rule := read(t, root, "etc/polkit-1/rules.d/50-fleet.rules")
-	for _, part := range []string{`subject.user !== "fleet"`, `action.lookup("verb") === "restart"`, `restartable(action.lookup("unit"))`, `"dbus-broker"`, `"systemd-"`, `"sshd@"`, `"tailscale"`, `"fleet-"`, "org.freedesktop.login1.reboot\"", "reboot-multiple-sessions", "reboot-ignore-inhibit"} {
+	for _, part := range []string{`subject.user !== "fleet"`, `action.lookup("verb") === "restart"`, `restartable(action.lookup("unit"))`, `"dbus-broker"`, `"systemd-"`, `"debug-shell"`, `/^[^@]+\.service$/`, `"tailscale"`, `"fleet-"`, "org.freedesktop.login1.reboot\"", "reboot-multiple-sessions", "reboot-ignore-inhibit"} {
 		if !strings.Contains(rule, part) {
 			t.Errorf("rule lacks %s", part)
 		}
@@ -318,7 +318,9 @@ func TestMoveWatchState(t *testing.T) {
 		if err := install.MoveWatchState(root, os.Getuid(), os.Getgid()); err != nil {
 			t.Fatal(err)
 		}
+		os.WriteFile(filepath.Join(agentState, "watch.json"), []byte("planted"), 0o600)
 	}
+	os.Remove(filepath.Join(agentState, "watch.json"))
 
 	for _, name := range []string{"watch.json", "watch-key.pem"} {
 		if got := read(t, root, "var/lib/fleet-watch/"+name); got != name {

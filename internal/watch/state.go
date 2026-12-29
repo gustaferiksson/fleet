@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/gustaferiksson/fleet/internal/atomicfile"
 	"github.com/gustaferiksson/fleet/internal/keys"
 )
 
@@ -29,10 +30,20 @@ type Device struct {
 }
 
 type state struct {
-	Hosts      []Peer                `json:"hosts"`
-	Keyset     keys.Set              `json:"keyset"`
-	Devices    []Device              `json:"devices"`
-	HostStates map[string]*hostState `json:"hostStates"`
+	Hosts        []Peer                `json:"hosts"`
+	HostsRequest *signedRequest        `json:"hostsRequest,omitempty"`
+	Keyset       keys.Set              `json:"keyset"`
+	Devices      []Device              `json:"devices"`
+	HostStates   map[string]*hostState `json:"hostStates"`
+}
+
+// The app checks the action key's signature itself, so a watcher cannot swap in a host of its own.
+type signedRequest struct {
+	Key       string `json:"key"`
+	Time      int64  `json:"time"`
+	Nonce     string `json:"nonce"`
+	Signature string `json:"signature"`
+	Body      []byte `json:"body"`
 }
 
 func loadState(path string) (state, error) {
@@ -77,9 +88,5 @@ func (s *Server) writeState(name string, value any) error {
 		return err
 	}
 
-	path := filepath.Join(s.opts.StateDir, name)
-	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(path+".tmp", path)
+	return atomicfile.Write(filepath.Join(s.opts.StateDir, name), data)
 }

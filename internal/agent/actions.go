@@ -12,9 +12,9 @@ import (
 )
 
 var (
-	ProtectedNames    = []string{"sshd", "ssh", "com.openssh.sshd", "dbus", "dbus-broker", "polkit", "networkmanager"}
+	ProtectedNames    = []string{"sshd", "ssh", "com.openssh.sshd", "dbus", "dbus-broker", "polkit", "networkmanager", "debug-shell", "rescue", "emergency"}
 	ProtectedVPNs     = []string{"tailscale", "zerotier", "netbird"}
-	ProtectedPrefixes = []string{"fleet-", "dev.gustaf.fleet.", "systemd-", "sshd@", "ssh@"}
+	ProtectedPrefixes = []string{"fleet-", "dev.gustaf.fleet.", "systemd-"}
 )
 
 func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +53,12 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 }
 
 func protected(id string) bool {
-	name := strings.ToLower(strings.TrimSuffix(id, ".service"))
+	unit, isUnit := strings.CutSuffix(id, ".service")
+	if isUnit && strings.Contains(unit, "@") {
+		return true
+	}
+
+	name := strings.ToLower(unit)
 	if slices.Contains(ProtectedNames, name) {
 		return true
 	}

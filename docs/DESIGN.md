@@ -27,7 +27,7 @@ One Go binary, `fleet`, built for linux/amd64, linux/arm64 and darwin/arm64 (sta
 | `fleet update [--now] [--check]` | root, daily timer | self-update with rollback (see Self-update) |
 | `fleet install [--listen <addr:port>] [--watch [--apns-key-id <id>]] [--approvals]` | root, once | installs everything below; idempotent (see Install) |
 | `fleet enroll [--watch]` | root | reopens the agent's enrollment window (and the watcher's, when it runs on this host) and prints one QR code; `--watch` opens only the watcher's |
-| `fleet reset-keys` | root | clears the key set and reopens enrollment (lost devices) |
+| `fleet reset-keys` | root | clears the key set of the agent, and of the watcher when it runs on this host, and reopens enrollment like `fleet enroll` (lost devices) |
 | `fleet uninstall` | root | stops and removes the services and the update timer, the polkit rule, the config (APNs key included), state, both binaries and the users |
 
 One SwiftUI app target for iPhone, iPad and Mac (a native macOS 26 destination with the same views, not Catalyst). On the Mac the window hides its title bar so it looks like the iPhone app, and enrollment scans with the Mac's camera or takes a pasted link.
@@ -58,7 +58,7 @@ One SwiftUI app target for iPhone, iPad and Mac (a native macOS 26 destination w
 
 `name` defaults to the hostname. `include`/`exclude` are unit names or launchd labels. `approvals` is on only where the Mac's dialogs are answered from the app (see Approvals), `watch` exists only on watcher hosts and `watch.primary` only on the secondary.
 
-The control sockets (mode 0600, owned by the service's user, so root and that service only) speak plain HTTP. The agent's carries `enroll` (`POST /enroll` answers `{url}`), `reset-keys` and `GET /health` (`{version}`, the updater's health check); the watcher's carries `POST /enroll` and the same `GET /health`. Nothing on them is reachable over the network.
+The control sockets (mode 0600, owned by the service's user, so root and that service only) speak plain HTTP. The agent's carries `enroll` (`POST /enroll` answers `{url}`), `reset-keys` and `GET /health` (`{version}`, the updater's health check); the watcher's carries `POST /enroll`, `reset-keys` and the same `GET /health`. Nothing on them is reachable over the network. They answer before the network listener is up, so an update on a host whose overlay is down still passes its health check.
 
 ## Agent
 
@@ -90,7 +90,7 @@ Accepting a key set (`PUT /keyset`, enrollment or `reset-keys`) immediately ends
 
 Failures: 401 for a bad or unknown signature, 403 for the wrong role, a closed enrollment window or a protected service, 409 for a rejected key set or a dialog that has closed, 422 for a password the Mac did not accept.
 
-Protected services are checked by the agent, so every adapter gets the same rule, and on Linux again by the polkit rule (rendered from the same lists in `internal/agent/actions.go`). Case-insensitive, `.service` suffix ignored: `sshd`, `ssh`, `com.openssh.sshd`, `dbus`, `dbus-broker`, `polkit`, `NetworkManager`, anything containing `tailscale`, `zerotier` or `netbird`, and anything starting with `fleet-`, `dev.gustaf.fleet.`, `systemd-`, `sshd@` or `ssh@`.
+Protected services are checked by the agent, so every adapter gets the same rule, and on Linux again by the polkit rule (rendered from the same lists in `internal/agent/actions.go`). Case-insensitive, `.service` suffix ignored: `sshd`, `ssh`, `com.openssh.sshd`, `dbus`, `dbus-broker`, `polkit`, `NetworkManager`, `debug-shell`, `rescue`, `emergency`, anything containing `tailscale`, `zerotier` or `netbird`, and anything starting with `fleet-`, `dev.gustaf.fleet.` or `systemd-`. So is every `.service` unit with an `@`: a template runs with whatever follows the `@`, and Podman's `podman-kube@` takes the path of a file to run as root.
 
 `/status` shape:
 
@@ -140,7 +140,7 @@ Permissions (written by `install`):
 
 - user `fleet` (the agent), system account, member of `systemd-journal`. On CoreOS that group lives in `/usr/lib/group`, so `install` first copies its line into `/etc/group`.
 - user `fleet-watch` (the watcher, with `--watch`), system account in no extra group and not in the polkit rule. It cannot read the agent's state or reach its socket, and the agent cannot read the watcher's, so code execution in one does not hand over the other.
-- polkit rule `/etc/polkit-1/rules.d/50-fleet.rules`: for subject user `fleet` only, allow `org.freedesktop.systemd1.manage-units` only when `action.lookup("verb") == "restart"` and `action.lookup("unit")` is a `.service` unit outside the protected list (any other `manage-units` request is denied), and allow `org.freedesktop.login1.reboot`, `reboot-multiple-sessions` and `reboot-ignore-inhibit`. polkit counts as present when `/usr/lib/polkit-1/polkitd` exists (CoreOS ships it). Otherwise `install` runs `apt-get install -y polkitd` (Debian, Raspberry Pi OS), or fails when there is no `apt-get`.
+- polkit rule `/etc/polkit-1/rules.d/50-fleet.rules`: for subject user `fleet` only, allow `org.freedesktop.systemd1.manage-units` only when `action.lookup("verb") == "restart"` and `action.lookup("unit")` is a `.service` unit without an `@` and outside the protected list (any other `manage-units` request is denied), and allow `org.freedesktop.login1.reboot`, `reboot-multiple-sessions` and `reboot-ignore-inhibit`. polkit counts as present when `/usr/lib/polkit-1/polkitd` exists (CoreOS ships it). Otherwise `install` runs `apt-get install -y polkitd` (Debian, Raspberry Pi OS), or fails when there is no `apt-get`.
 
 ### Install (Linux)
 
@@ -151,7 +151,7 @@ Permissions (written by `install`):
 1. Checks polkit (above) and copies `/usr/lib/group`'s `systemd-journal` line into `/etc/group` if needed.
 2. Writes `config.json` only when it is missing: `name` is the hostname, `listen` is `--listen` or the one detected overlay address on port 7443. An existing config is kept as is; `--listen` replaces only its `listen`, and `--watch` adds `watch.listen` (the agent's address, port 7444) when missing and sets `watch.apnsKeyId` when `--apns-key-id` is given. `--listen` must be `addr:port` with a specific address; wildcards are refused. Without a `watch.apnsKeyId` the watcher runs but sends no pushes; to add one later, run `fleet install --watch --apns-key-id <id>`.
 3. Writes the units (agent, watcher with `--watch`, `fleet-update.service` and `fleet-update.timer`) and the polkit rule, creates or updates user `fleet` (and `fleet-watch` with `--watch`), and copies its own executable to `/usr/local/bin/fleet` (write then rename; skipped when it already is that file).
-   With `--watch` it stops the watcher and moves `watch.json`, `watch-key.pem` and `watch-tls-key.pem` from `/var/lib/fleet` (where watchers installed before `fleet-watch` kept them) to `/var/lib/fleet-watch` (0700, owned by `fleet-watch`); it refuses a file that is a symlink or has other hard links. Until `fleet install --watch` runs again, a self-updated watcher keeps the old unit and `/var/lib/fleet` (it takes its state directory from systemd's `$STATE_DIRECTORY`).
+   With `--watch` it stops the watcher and moves `watch.json`, `watch-key.pem` and `watch-tls-key.pem` from `/var/lib/fleet` (where watchers installed before `fleet-watch` kept them) to `/var/lib/fleet-watch` (0700, owned by `fleet-watch`); it refuses a file that is a symlink or has other hard links, and never replaces one that is already there. Until `fleet install --watch` runs again, a self-updated watcher keeps the old unit and `/var/lib/fleet` (it takes its state directory from systemd's `$STATE_DIRECTORY`).
 4. `daemon-reload`, enables and restarts `fleet-agent.service`, enables and starts `fleet-update.timer` (and `fleet-watch.service` with `--watch`), then prints one enrollment QR (agent and, with `--watch`, watcher; see Enrolling a host), retrying for 15 s while they start.
 
 With a `watch.apnsKeyId` but no `/etc/fleet/apns.p8`, `--watch` still renders and enables `fleet-watch.service`, then stops with an error saying where to copy the key; rerun after copying it. When the key is there, `install` makes it root:root 0600. The unit then also has `AssertPathExists=/etc/fleet/apns.p8`, so a missing key fails it once and clearly instead of restart-looping.
@@ -182,14 +182,15 @@ Only system-domain daemons (`/Library/LaunchDaemons`), excluding `dev.gustaf.fle
 Off by default. `fleet install --approvals` sets `approvals` in `config.json`, and the agent then relays the Mac's own dialogs to the app, so an unattended Mac needs no screen sharing for them:
 
 - Every window of the processes macOS shows its own dialogs with: permissions, the ones that lead to System Settings, download warnings, and password, keychain and Touch ID prompts. They are recognised by their full path.
-- Alerts and sheets of any other app, shown with the app's name, when they hold nothing but text, checkboxes (shown with their state) and buttons. A window with other controls, such as a file picker, is left out.
+- Alerts and sheets of any other app, shown with the app's name, when they hold nothing but text, checkboxes (shown with their state) and buttons. A window with other controls, such as a file picker, is left out, and so is one with parts drawn by another process, because an app can embed a real macOS dialog's buttons under its own words.
 - 1Password's CLI prompt, by its Cancel and Authorize buttons.
-- For a permission that is a switch in System Settings, the button reads Allow in System Settings. The helper quits System Settings, presses it and turns on the one switch with the asking app's name; two with the same name fail. System Settings then asks for the password in a dialog of its own.
+- For a permission that is a switch in System Settings, the button reads Allow in System Settings. The helper quits System Settings, presses it and turns on the one switch with the asking app's name on the page the question is about; two with the same name fail. System Settings then asks for the password in a dialog of its own.
 - The agent starts `fleet approvals-helper <uid>` in the logged-in user's session with `launchctl asuser` and talks to it over its stdin and stdout. The helper refuses to start for anyone but root, so no other program can use its Accessibility grant, then drops to that user and reads and presses the dialogs. No socket or LaunchAgent is involved, so another program cannot pose as the helper and ask for a password. It stops when another user takes over the screen, and the agent starts a new one for them.
 - The Mac asks once for Accessibility for `fleet`. The grant follows the binary's Developer ID signature, so it survives updates.
-- Nothing is approved automatically. Every answer is a request signed by an action key (Face ID) and names the random id a dialog gets when the helper first sees it; a dialog whose words or buttons change gets a new id.
-- The Mac's password is kept in the device's keychain behind Face ID, sent inside the signed request over the pinned connection, and never stored or logged on the Mac. The helper fills it only into `SecurityAgent`, `coreautha` and the Modify Settings sheet of System Settings; another app's password dialog is never offered, because any app can draw one. The device forgets the password when the Mac turns it down.
+- Nothing is approved automatically. Every answer is a request signed by an action key (Face ID) and names the random id a dialog gets when the helper first sees it; a dialog whose words or buttons change gets a new id. The agent passes on until when an answer is valid, and the helper refuses it after that. The app ignores taps for 0.7 s after the dialogs change, so a new one cannot slip under a finger.
+- The Mac's password is kept in the device's keychain behind Face ID, sent inside the signed request over the pinned connection, and never stored or logged on the Mac. The helper fills it only into `SecurityAgent`, `coreautha` and the Modify Settings sheet of System Settings, whose field must belong to one of macOS's own extensions; another app's password dialog is never offered, because any app can draw one. The device forgets the password when the Mac turns it down.
 - `/status` carries only `needsApproval`, so watchers and pushes never learn what is being asked. It turns true once a dialog has been open, and the Mac unused, for `notifyAfter` seconds (20 unless changed in the app's host settings) and stays true until the dialog closes. With 0 it turns true at once, also on a Mac in use.
+- Any program can show a text of its choice through macOS's notification dialog, which then appears without an app name. Answering one only tells that program which button was pressed.
 - Buttons that decline, the System Settings switches and 1Password's prompt are recognised by their English text, so the Mac has to run in English.
 - macOS hides dialogs from every program while the screen is locked, so an unattended Mac has to stay logged in and unlocked.
 
@@ -200,7 +201,7 @@ Off by default. `fleet install --approvals` sets `approvals` in `config.json`, a
 Each client device creates two Secure Enclave P-256 keys:
 
 - read key: `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no prompt; signs `/status`, `/logs` and watcher reads.
-- action key: same, plus `.biometryAny`; signs restart, reboot and key set changes. `.biometryAny` survives adding a fingerprint; a Mac without Touch ID simply cannot act.
+- action key: same, plus `.biometryAny`; signs restart, reboot, dialog answers, the host list and key set changes. `.biometryAny` survives adding a fingerprint. On the Mac it is `.userPresence` instead, which also takes the login password, because a closed lid or a Mac without Touch ID has no fingerprint reader.
 
 A key's id is the base64url (unpadded) SHA-256 of its DER SubjectPublicKeyInfo; in a key set, `spki` is that DER in standard base64.
 
@@ -220,7 +221,7 @@ fleet-v1
 <hex SHA-256 of the body, empty body included>
 ```
 
-The path is the request target exactly as sent (percent-encoding and query untouched). The target SPKI id binds a request to one host, so a signed reboot cannot be replayed to another. Servers reject unknown keys, the wrong role, more than 60 s clock skew, a timestamp older than the server's own start time (so a restart does not reopen the replay window), and nonces seen in the last 120 s (in memory). Hosts without a real-time clock (a Raspberry Pi) reject requests until NTP syncs; that shows as about a minute of "unreachable" after boot.
+The path is the request target exactly as sent (percent-encoding and query untouched). The target SPKI id binds a request to one host, so a signed reboot cannot be replayed to another. The body has to arrive within 10 s, and the key and time are checked after it has, so a slow request does not outlive a revoked key. Servers reject unknown keys, the wrong role, more than 60 s clock skew, a timestamp older than the server's own start time (so a restart does not reopen the replay window), and nonces seen in the last 120 s (in memory). Hosts without a real-time clock (a Raspberry Pi) reject requests until NTP syncs; that shows as about a minute of "unreachable" after boot.
 
 ### Keys
 
@@ -242,28 +243,27 @@ fleet-keyset-v1
 <label>
 ```
 
-A server accepts a new key set only if `version` is higher than its current one, every key's id matches its P-256 `spki`, roles are known, ids are unique, and it is signed by an action key in its current set. Agents store it in `state/keyset.json`. Watchers store the latest and push it to any agent whose snapshot or `/status` reports an older version, so hosts that were offline during a change converge when they return. Revoking a lost device is publishing a version without it.
+A server accepts a new key set only if `version` is higher than its current one, every key's id matches its P-256 `spki`, roles are known, ids are unique, and it is signed by an action key in its current set. Agents store it in `state/keyset.json`, and start without keys when that file cannot be read, so `fleet enroll` still works. Watchers store the latest and push it to any agent whose snapshot or `/status` reports an older version, so hosts that were offline during a change converge when they return. Revoking a lost device is publishing a version without it.
 
 ### Enrolling a host
 
 1. `fleet install` (or `fleet enroll`) opens a 10-minute window and prints a terminal QR code plus a text fallback: `fleet://enroll?addr=…&spki=…&token=…` with a 128-bit one-time token. On a host that also runs the watcher (`fleet install --watch`, or `fleet enroll` while the watcher's control socket exists) both windows open and the one URL carries both: `fleet://enroll?addr=…&spki=…&token=…&waddr=…&wspki=…&wtoken=…`, the `w` keys being the watcher's address, SPKI id and token. Values are query-encoded (`addr=100.64.0.1%3A7443`). The app enrolls the agent, then the watcher (see Watcher API), with the same key set.
 2. The app scans it, connects to `addr`, checks the SPKI, and calls `POST /enroll` with the token and the current key set (for the very first host, the app creates version 1 with its own keys, signed by its action key).
-3. The window closes after one success or 5 failed tokens. With the right token the agent accepts any well-formed key set signed by an action key in that same set, and it replaces the current one (root opened the window). A rejected key set does not count as a failed token.
-4. The app adds the host (name, address, SPKI) to every watcher.
+3. The window closes after one success. Wrong tokens do not close it, or anyone on the overlay could; 128 bits cannot be guessed in 10 minutes. With the right token the agent accepts any well-formed key set signed by an action key in that same set, and it replaces the current one (root opened the window).4. The app adds the host (name, address, SPKI) to every watcher.
 
-The watcher is never in the trust path for a host's identity.
+The watcher is never in the trust path for a host's identity: devices take hosts from each other only out of a list signed by an action key (see `GET /hosts/signed`). A host that comes back under a known name with another key is refused until the old one is removed.
 
 ### Enrolling a device
 
 1. On an enrolled device: Add device shows `fleet://join?signer=…&addr=…&spki=…&host=…&haddr=…&hspki=…`: the action key ids that may sign the next key set, every watcher's address and SPKI, and every host's name, address and SPKI.
 2. The new device scans it, creates its keys and shows `fleet://device?name=…&read=…&action=…` with both public keys (SPKI, base64) and its name.
-3. The enrolled device scans that and, after Face ID, publishes key set version n+1 with exactly those keys. Watchers distribute it to agents. The new device polls the watchers' `/keyset` with its read key until it appears, signed by one of the listed signers, and takes its host list from the join code.
+3. The enrolled device scans that and, after Face ID, publishes key set version n+1 with exactly those keys. Watchers distribute it to agents. The new device polls the watchers' `/keyset` with its read key until it appears, signed by one of the listed signers, and takes its host list from the join code. A device that already has hosts asks before replacing them and needs Face ID.
 
 No key or host identity passes through a watcher unauthenticated: the two QR codes carry them.
 
 ### Recovery
 
-Losing every enrolled device, or a corrupt key set: `fleet reset-keys` as root on each host and watcher, then enroll as new. Root on the host is the recovery root.
+Losing every enrolled device, or a corrupt key set: `fleet reset-keys` as root on each host, then enroll as new. Root on the host is the recovery root.
 
 ### Self-update
 
@@ -303,6 +303,7 @@ Same TLS pinning and request signing. Enrolled with the agent's QR flow: `fleet 
 | `POST /enroll` `{token, keyset}` | one-time token | same rules as an agent; answers `{name, key}`, `key` being the watcher's status key, which the app then adds to the key set |
 | `GET /health` | status, read | `{name, primary, lastPoll, push}`; `lastPoll` is when it last heard from any agent, `push` whether it has an APNs key |
 | `GET /hosts` | read | bare array: `{name, addr, spki, group, device, quiet, label, state, lastSeen, alerts}` per host |
+| `GET /hosts/signed` | read | the last accepted `PUT /hosts` as it was signed, `{key, time, nonce, signature, body}`, or `null` before the first one; devices check it themselves |
 | `GET /history` | read | bare array, oldest first, of the last 500 events this watcher pushed: `{time, host, kind, service, message, resolved, since}`; `message` is the push body and `since` when the alert fired. Sample: `protocol/fixtures/history.json` |
 | `PUT /hosts` | action | bare array of `{name, addr, spki, group, device, quiet, label}`, the full list (the app writes it to every watcher); names unique, no `/` or control characters. `group` and `device` (the picture the user chose) are optional and only shown by the app; `quiet` hosts are expected to go away (a laptop); `label` is the display name, used as the push title, while links, history and collapse ids keep `name` |
 | `GET /keyset`, `PUT /keyset` | read / action | latest key set |
@@ -312,7 +313,7 @@ Host `state`: `ok`, `degraded` (any open alert), `unreachable`, `rebooting` (sen
 
 ### Alerts
 
-The watcher keeps one `GET /events` stream open per agent, signed with its status key (the watcher still connects to agents, never the reverse), and feeds every snapshot and service change into the alert state machine. A dropped stream is reopened after 5 s, then 25 s, then every 60 s. As a safety net it also fetches every agent's `/status` every 10 min and pushes a newer key set to any agent whose snapshot or `/status` reports an older `keysetVersion`. Alerts fire on transitions and again on recovery:
+The watcher keeps one `GET /events` stream open per agent, signed with its status key (the watcher still connects to agents, never the reverse), and feeds every snapshot and service change into the alert state machine. A dropped stream is reopened after 5 s, then 25 s, then every 60 s. As a safety net it also fetches every agent's `/status` every 10 min and pushes a newer key set to any agent whose snapshot or `/status` reports an older `keysetVersion`. A host that was broken into must not fill the watcher's disk, so at most 60 of its events of each kind in 10 min are sent and kept, and a status with more than 1000 services or an id over 256 characters counts as no answer. Alerts fire on transitions and again on recovery:
 
 | Alert (`kind`) | Fires | Clears | Interruption level |
 |---|---|---|---|
@@ -339,7 +340,7 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 
 ## App
 
-- Hosts: the device's own list (from enrollment or the join code), with state and alerts from the primary watcher's `/hosts` (secondary if the primary is down) matched by SPKI id, showing each watcher's last-seen time. A host the primary added is added here, and one it no longer lists is removed, unless this device enrolled it and has not sent it yet; an empty list changes nothing. For a host already in the list, the address and SPKI id from `/hosts` are never used, and a new host with a name already taken is ignored. A watcher that lies can so add a fake host or hide one, but a signed request to a fake host is bound to its SPKI id and works nowhere else. Display name, group, device picture and `quiet` are edited per host and kept on the watchers, so every device shows the same; a device with an unsent host list keeps its own until it is sent.
+- Hosts: the device's own list (from enrollment or the join code), with state and alerts from the primary watcher's `/hosts` (secondary if the primary is down) matched by SPKI id, showing each watcher's last-seen time. Hosts are added, removed and renamed only from the primary's `/hosts/signed`, when an action key in this device's key set signed it and it is at most 2 min older than the last one used or sent (device clocks differ); an empty list changes nothing. For a host already in the list, its address and SPKI id are never used, and a new host with a name already taken is ignored. A watcher that lies can so report a wrong state, but not add, swap or remove a host. When a watcher has no signed list, or the device that signed it was revoked, Hosts offers Send Host List. Sending replaces the whole list, so it stops and names the hosts when the primary has some from another device that this one cannot verify. Display name, group, device picture and `quiet` are edited per host and kept on the watchers, so every device shows the same; a device with an unsent host list keeps its own until it is sent.
 - Pictures: chosen from `model`, or by hand. The device pictures are rendered by `app/icon/render-devices.swift`, and other models show a server symbol.
 - Host cards: CPU and memory now, with the last day from `/metrics?range=day` as a small graph, fetched again every 5 min while the host answers. A graph is scaled around its current value, so its end stays level with the number beside it. The overall status sits in the navigation bar and opens the first host that needs attention. Groups with a problem come first, and the order only changes on launch and on pull to refresh. When nothing answers, cards show when each host was last seen instead of calling it unreachable.
 - Glass: cards are clear glass over the background picture, and solid on a plain background when the picture is turned off, or with Reduce Transparency or Increase Contrast.

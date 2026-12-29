@@ -23,6 +23,8 @@ const (
 	MaxSkew  = 60 * time.Second
 	NonceTTL = 120 * time.Second
 	MaxBody  = 1 << 20
+
+	bodyWithin = 10 * time.Second
 )
 
 var ErrRole = errors.New("key does not have the role for this request")
@@ -45,13 +47,27 @@ func NewVerifier(target string, now func() time.Time) *Verifier {
 	return &Verifier{target: target, start: now(), now: now, nonces: map[string]time.Time{}}
 }
 
-func (v *Verifier) Verify(r *http.Request, set keys.Set, roles ...keys.Role) (keys.Key, error) {
+func (v *Verifier) Verify(w http.ResponseWriter, r *http.Request, current func() keys.Set, roles ...keys.Role) (keys.Key, error) {
 	id := r.Header.Get("Fleet-Key")
 	timestamp := r.Header.Get("Fleet-Time")
 	nonce := r.Header.Get("Fleet-Nonce")
 	signature := r.Header.Get("Fleet-Signature")
 
-	key, ok := set.Find(id)
+	if _, ok := current().Find(id); !ok {
+		return keys.Key{}, errors.New("unknown key")
+	}
+
+	connection := http.NewResponseController(w)
+	connection.SetReadDeadline(time.Now().Add(bodyWithin))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBody))
+	if err != nil {
+		return keys.Key{}, fmt.Errorf("reading body: %w", err)
+	}
+	connection.SetReadDeadline(time.Time{})
+	r.Body = io.NopCloser(bytes.NewReader(body))
+
+	// The key can be revoked while the body arrives.
+	key, ok := current().Find(id)
 	if !ok {
 		return keys.Key{}, errors.New("unknown key")
 	}
@@ -66,7 +82,7 @@ func (v *Verifier) Verify(r *http.Request, set keys.Set, roles ...keys.Role) (ke
 	if at.Before(now.Add(-MaxSkew)) || at.After(now.Add(MaxSkew)) {
 		return keys.Key{}, fmt.Errorf("clock skew over %s (server time %d)", MaxSkew, now.Unix())
 	}
-	if at.Before(v.start.Truncate(time.Second)) {
+	if started := now.Add(-now.Sub(v.start)); at.Before(started.Truncate(time.Second)) {
 		return keys.Key{}, errors.New("request is older than the server")
 	}
 
@@ -78,12 +94,6 @@ func (v *Verifier) Verify(r *http.Request, set keys.Set, roles ...keys.Role) (ke
 	if err != nil {
 		return keys.Key{}, errors.New("Fleet-Signature is not base64")
 	}
-
-	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, MaxBody))
-	if err != nil {
-		return keys.Key{}, fmt.Errorf("reading body: %w", err)
-	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
 
 	pub, err := key.PublicKey()
 	if err != nil {

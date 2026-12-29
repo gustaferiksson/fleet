@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/x509"
@@ -9,11 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -102,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /health", s.handleHealth)
 	mux.HandleFunc("GET /hosts", s.handleHosts)
 	mux.HandleFunc("PUT /hosts", s.handlePutHosts)
+	mux.HandleFunc("GET /hosts/signed", s.handleSignedHosts)
 	mux.HandleFunc("GET /history", s.handleHistory)
 	mux.HandleFunc("GET /keyset", s.handleKeyset)
 	mux.HandleFunc("PUT /keyset", s.handlePutKeyset)
@@ -110,12 +114,14 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
-func (s *Server) authorize(w http.ResponseWriter, r *http.Request, roles ...keys.Role) (keys.Key, bool) {
+func (s *Server) currentKeyset() keys.Set {
 	s.mu.Lock()
-	keyset := s.state.Keyset
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	return s.state.Keyset
+}
 
-	key, err := s.verifier.Verify(r, keyset, roles...)
+func (s *Server) authorize(w http.ResponseWriter, r *http.Request, roles ...keys.Role) (keys.Key, bool) {
+	key, err := s.verifier.Verify(w, r, s.currentKeyset, roles...)
 	if errors.Is(err, sign.ErrRole) {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return keys.Key{}, false
@@ -169,12 +175,15 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePutHosts(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r, keys.Action); !ok {
+	key, ok := s.authorize(w, r, keys.Action)
+	if !ok {
 		return
 	}
 
+	body, bodyErr := io.ReadAll(r.Body)
+	signedAt, timeErr := strconv.ParseInt(r.Header.Get("Fleet-Time"), 10, 64)
 	var hosts []Peer
-	if err := json.NewDecoder(r.Body).Decode(&hosts); err != nil {
+	if err := cmp.Or(bodyErr, timeErr, json.Unmarshal(body, &hosts)); err != nil {
 		http.Error(w, "invalid host list: "+err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -187,6 +196,7 @@ func (s *Server) handlePutHosts(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 
 	s.state.Hosts = hosts
+	s.state.HostsRequest = &signedRequest{Key: key.ID, Time: signedAt, Nonce: r.Header.Get("Fleet-Nonce"), Signature: r.Header.Get("Fleet-Signature"), Body: body}
 	s.state.syncHostStates()
 	if err := s.saveLocked(); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -198,6 +208,19 @@ func (s *Server) handlePutHosts(w http.ResponseWriter, r *http.Request) {
 	default:
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleSignedHosts(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.authorize(w, r, keys.Read); !ok {
+		return
+	}
+
+	s.mu.Lock()
+	signed := s.state.HostsRequest
+	s.mu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(signed)
 }
 
 func validateHosts(hosts []Peer) error {
