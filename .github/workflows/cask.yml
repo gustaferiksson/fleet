@@ -1,0 +1,29 @@
+name: Homebrew cask
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: gustaferiksson/homebrew-tap
+          token: ${{ secrets.TAP_GITHUB_TOKEN }}
+
+      - name: Point the cask at the release
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=${TAG#v}
+          curl -fsSLo "$RUNNER_TEMP/Fleet.zip" "https://github.com/gustaferiksson/fleet/releases/download/$TAG/Fleet-$version.zip"
+          sum=$(sha256sum "$RUNNER_TEMP/Fleet.zip" | cut -d' ' -f1)
+          sed -i -E "s/^  version \".*\"/  version \"$version\"/; s/^  sha256 \".*\"/  sha256 \"$sum\"/" Casks/fleet.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "fleet $version"
+          git push
