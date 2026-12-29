@@ -25,7 +25,7 @@ One Go binary, `fleet`, built for linux/amd64, linux/arm64 and darwin/arm64 (sta
 | `fleet agent` | service, every host | reports on the host, performs actions |
 | `fleet watch` | service, watcher hosts | follows agents' event streams, sends pushes, holds the host list and key set |
 | `fleet update [--now] [--check]` | root, daily timer | self-update with rollback (see Self-update) |
-| `fleet install [--listen <addr:port>] [--watch [--apns-key-id <id>]]` | root, once | installs everything below; idempotent (see Install) |
+| `fleet install [--listen <addr:port>] [--watch [--apns-key-id <id>]] [--approvals]` | root, once | installs everything below; idempotent (see Install) |
 | `fleet enroll [--watch]` | root | reopens the agent's enrollment window (and the watcher's, when it runs on this host) and prints one QR code; `--watch` opens only the watcher's |
 | `fleet reset-keys` | root | clears the key set and reopens enrollment (lost devices) |
 | `fleet uninstall` | root | stops and removes the services and the update timer, the polkit rule, the config (APNs key included), state, both binaries and the users |
@@ -56,7 +56,7 @@ One SwiftUI app target for iPhone, iPad and Mac (a native macOS 26 destination w
            "primary": {"name": "server", "addr": "100.x.y.z:7444", "spki": "…"}}}
 ```
 
-`name` defaults to the hostname. `include`/`exclude` are unit names or launchd labels. `watch` exists only on watcher hosts and `watch.primary` only on the secondary.
+`name` defaults to the hostname. `include`/`exclude` are unit names or launchd labels. `approvals` is on only where the Mac's dialogs are answered from the app (see Approvals), `watch` exists only on watcher hosts and `watch.primary` only on the secondary.
 
 The control sockets (mode 0600, owned by the service's user, so root and that service only) speak plain HTTP. The agent's carries `enroll` (`POST /enroll` answers `{url}`), `reset-keys` and `GET /health` (`{version}`, the updater's health check); the watcher's carries `POST /enroll` and the same `GET /health`. Nothing on them is reachable over the network.
 
@@ -81,11 +81,13 @@ All requests are signed (see Security). Roles: `read`, `action` (device keys) an
 
 Accepting a key set (`PUT /keyset`, enrollment or `reset-keys`) immediately ends every open `/events` stream and log follow whose key is no longer in the set with the same role.
 | `POST /restart` `{service}` | action | waits for the job: 204 when it ends `done`, else 500 with the job result (`failed`, `timeout`, …); 404 for an undiscovered id, 403 for a protected one |
+| `GET /approvals` | read | `{trusted, locked, inUse, dialogs}` (see Approvals); 404 when approvals are off |
+| `POST /approvals` `{id, button, password}` | action | presses one button of one dialog: 204 when it closed, 409 when it is no longer open, 422 when the Mac did not take the password |
 | `POST /reboot` | action | answers 202 and flushes it, sends `shutdown` on every open event stream, then asks the host to reboot |
 | `PUT /keyset` | any enrolled key | installs a newer signed key set (see Keys) |
 | `POST /enroll` `{token, keyset}` | one-time token | key set, only while the window is open; answers `{name}` |
 
-Failures: 401 for a bad or unknown signature, 403 for the wrong role, a closed enrollment window or a protected service, 409 for a rejected key set.
+Failures: 401 for a bad or unknown signature, 403 for the wrong role, a closed enrollment window or a protected service, 409 for a rejected key set or a dialog that has closed, 422 for a password the Mac did not accept.
 
 Protected services are checked by the agent, so every adapter gets the same rule, and on Linux again by the polkit rule (rendered from the same lists in `internal/agent/actions.go`). Case-insensitive, `.service` suffix ignored: `sshd`, `ssh`, `com.openssh.sshd`, `dbus`, `dbus-broker`, `polkit`, `NetworkManager`, anything containing `tailscale`, `zerotier` or `netbird`, and anything starting with `fleet-`, `dev.gustaf.fleet.`, `systemd-`, `sshd@` or `ssh@`.
 
@@ -174,6 +176,22 @@ Only system-domain daemons (`/Library/LaunchDaemons`), excluding `dev.gustaf.fle
 - Restart: `launchctl kickstart -k system/<label>`; SIP refuses it for most `com.apple.*` jobs, which answers 500. Reboot: `shutdown -r now`.
 - Changes: rediscovery every 30 s per event stream (see Events).
 
+### Approvals
+
+Off by default. `fleet install --approvals` sets `approvals` in `config.json`, and the agent then relays the Mac's own dialogs to the app, so an unattended Mac needs no screen sharing for them:
+
+- Every window of the processes macOS shows its own dialogs with: permissions, the ones that lead to System Settings, download warnings, and password, keychain and Touch ID prompts. They are recognised by their full path.
+- Alerts and sheets of any other app, shown with the app's name, when they hold nothing but text, checkboxes (shown with their state) and buttons. A window with other controls, such as a file picker, is left out.
+- 1Password's CLI prompt, by its Cancel and Authorize buttons.
+- For a permission that is a switch in System Settings, the button reads Allow in System Settings. The helper quits System Settings, presses it and turns on the one switch with the asking app's name; two with the same name fail. System Settings then asks for the password in a dialog of its own.
+- The agent starts `fleet approvals-helper <uid>` in the logged-in user's session with `launchctl asuser` and talks to it over its stdin and stdout. The helper refuses to start for anyone but root, so no other program can use its Accessibility grant, then drops to that user and reads and presses the dialogs. No socket or LaunchAgent is involved, so another program cannot pose as the helper and ask for a password. It stops when another user takes over the screen, and the agent starts a new one for them.
+- The Mac asks once for Accessibility for `fleet`. The grant follows the binary's Developer ID signature, so it survives updates.
+- Nothing is approved automatically. Every answer is a request signed by an action key (Face ID) and names the random id a dialog gets when the helper first sees it; a dialog whose words or buttons change gets a new id.
+- The Mac's password is kept in the device's keychain behind Face ID, sent inside the signed request over the pinned connection, and never stored or logged on the Mac. The helper fills it only into `SecurityAgent`, `coreautha` and the Modify Settings sheet of System Settings; another app's password dialog is never offered, because any app can draw one. The device forgets the password when the Mac turns it down.
+- `/status` carries only `needsApproval`, true once a dialog has been open for 15 s and nobody has used the Mac for a minute, so watchers and pushes never learn what is being asked and a Mac in use sends none.
+- Buttons that decline, the System Settings switches and 1Password's prompt are recognised by their English text, so the Mac has to run in English.
+- macOS hides dialogs from every program while the screen is locked, so an unattended Mac has to stay logged in and unlocked.
+
 ## Security
 
 ### Device keys
@@ -255,7 +273,7 @@ Run by `fleet update` as root, never by the network-facing agent: on Linux `flee
 3. Download, verify the SHA-256, write `fleet.new` next to the binary, hard-link the current binary to `fleet.prev`, rename `fleet.new` over it (so the path always holds a complete binary), and restart the agent (and watcher) with `systemctl restart` or `launchctl kickstart -k`.
 4. Health check: within 30 s, `GET /health` on each restarted service's control socket must answer the new version. When it does not, or the restart fails, rename `fleet.prev` back, record `{"failedUpdate": "<version>"}` in `update.json` in the update state directory (see Files) and restart again. That directory belongs to root, never to the service users, and the file is written by opening a fresh temp name with `O_EXCL` inside it (after removing any old one) and renaming it into place, so root never follows a link the agent could plant. The agent reports it as `failedUpdate` in `/status` (absent otherwise), so the watcher alerts; the next successful update removes the file.
 
-The ed25519 private key lives in 1Password and is used only by `scripts/release.sh <version>` on the Mac. It cross-compiles the three binaries (`CGO_ENABLED=0`, version in `-ldflags`), builds the Mac app with `app/build.sh mac-release` (profile `Fleet Developer ID`), signs the macOS binary with the Developer ID (hardened runtime, timestamp), notarizes both when notarytool credentials are set, writes the manifest, signs it with `openssl pkeyutl -sign -rawin` using the key from `op read` in a temp file removed on exit, checks it with the hidden `fleet verify-manifest <manifest> <sig>`, and prints the `gh release create` command that publishes it all. Publishing starts `.github/workflows/cask.yml`, which updates the cask in `gustaferiksson/homebrew-tap`. CI never holds the key.
+The ed25519 private key lives in 1Password and is used only by `scripts/release.sh <version>` on the Mac. It builds the three binaries (version in `-ldflags`; cgo only on macOS, for Accessibility), builds the Mac app with `app/build.sh mac-release` (profile `Fleet Developer ID`), signs the macOS binary with the Developer ID (hardened runtime, timestamp), notarizes both when notarytool credentials are set, writes the manifest, signs it with `openssl pkeyutl -sign -rawin` using the key from `op read` in a temp file removed on exit, checks it with the hidden `fleet verify-manifest <manifest> <sig>`, and prints the `gh release create` command that publishes it all. Publishing starts `.github/workflows/cask.yml`, which updates the cask in `gustaferiksson/homebrew-tap`. CI never holds the key.
 
 ## Watcher
 
@@ -301,6 +319,7 @@ The watcher keeps one `GET /events` stream open per agent, signed with its statu
 | `crash-loop` | `restarts` rises by 3 or more within 10 min (same boot id) | no rise for 10 min, noticed at the next snapshot | time-sensitive |
 | `unreachable` | 3 failed connection attempts in a row (after a drop: at 5, 30 and 90 s), or no line, heartbeat included, for 90 s; held for 10 min after a `shutdown` event | next line on a stream | time-sensitive |
 | `watcher-unreachable` | the secondary fails 3 polls of the primary's `/health` | next successful one | time-sensitive |
+| `needs-approval` | `needsApproval` in a snapshot (see Approvals) | it is false again | time-sensitive |
 | `rebooted` | boot id changed | none | passive |
 | `disk` | 90% used | below 85% | active |
 | `update-failed` | `/status` reports a rolled-back version | next successful update | active |

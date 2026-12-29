@@ -9,9 +9,10 @@ struct AgentError: LocalizedError {
         case 403: "This device is not allowed to do that."
         case 404: "The server does not know this service."
         case 409: "The server refused the request."
+        case 422: "The Mac did not accept the password."
         default: "The server answered HTTP \(status)."
         }
-        return message.isEmpty ? summary : "\(summary) (\(message))"
+        return message.isEmpty || status == 422 ? summary : "\(summary) (\(message))"
     }
 }
 
@@ -57,6 +58,16 @@ struct AgentClient {
         _ = try await send(request(method: "POST", path: "/reboot", key: key))
     }
 
+    func approvals(signedBy key: any SigningKey) async throws -> Approvals {
+        let data = try await send(request(method: "GET", path: "/approvals", key: key))
+        return try JSONDecoder.fleet.decode(Approvals.self, from: data)
+    }
+
+    func answer(_ answer: ApprovalAnswer, signedBy key: any SigningKey) async throws {
+        let body = try JSONEncoder().encode(answer)
+        _ = try await send(request(method: "POST", path: "/approvals", body: body, key: key))
+    }
+
     func putKeySet(_ keySet: KeySet, signedBy key: any SigningKey) async throws {
         let body = try JSONEncoder().encode(keySet)
         _ = try await send(request(method: "PUT", path: "/keyset", body: body, key: key))
@@ -89,7 +100,8 @@ struct AgentClient {
     }
 
     func send(_ request: URLRequest) async throws -> Data {
-        let session = makeSession(idleTimeout: 15)
+        // The agent takes up to 30 s to answer a dialog.
+        let session = makeSession(idleTimeout: request.httpMethod == "POST" && request.url?.path == "/approvals" ? 40 : 15)
         defer { session.finishTasksAndInvalidate() }
 
         let (data, response) = try await session.data(for: request)

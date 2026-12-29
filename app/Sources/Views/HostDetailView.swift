@@ -69,6 +69,19 @@ struct HostDetailView: View {
                             .foregroundStyle(Color(.alarm))
                     }
 
+                    if let approvals = store.approvals[host.id] {
+                        if !approvals.trusted {
+                            Text("To answer this Mac\u{2019}s dialogs here, turn on fleet on the Mac under System Settings, Privacy & Security, Accessibility.")
+                                .font(.subheadline)
+                                .multilineTextAlignment(.center)
+                        } else if approvals.locked {
+                            Text("Locked, so its dialogs can\u{2019}t be answered here.")
+                                .font(.subheadline)
+                                .opacity(0.85)
+                        }
+                        ForEach(approvals.dialogs) { ApprovalCard(host: current, dialog: $0, showsHost: false) }
+                    }
+
                     if let status {
                         HostMetrics(status: status, trace: store.traces[host.id]) { shownMetric = $0 }
                         services(of: status)

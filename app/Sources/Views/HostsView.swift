@@ -46,6 +46,12 @@ struct HostsView: View {
                     await store.refreshTraces()
                 }
             }
+            .task {
+                while !Task.isCancelled {
+                    await store.refreshApprovals()
+                    try? await Task.sleep(for: .seconds(3))
+                }
+            }
             #if os(iOS)
             .task(id: scenePhase) {
                 guard scenePhase == .active, let available = await AppUpdate.available() else { return }
@@ -113,6 +119,12 @@ struct HostsView: View {
                 GlassEffectContainer(spacing: 0) {
                     VStack(alignment: .leading, spacing: 16) {
                         notices
+                        ForEach(store.hosts) { host in
+                            ForEach(store.approvals[host.id]?.dialogs ?? []) { dialog in
+                                ApprovalCard(host: host, dialog: dialog, showsHost: true)
+                                    .frame(maxWidth: 680)
+                            }
+                        }
                         cards
                     }
                     .padding(.horizontal, 16)
@@ -243,24 +255,20 @@ struct HostsView: View {
         return Button {
             if let affected { show([.host(affected)]) }
         } label: {
-            VStack(spacing: 1) {
-                Text("Hosts")
-                    .font(.headline)
-                HStack(spacing: 3) {
-                    Image(systemName: isOutdated ? "clock" : headline.health == .ok ? "checkmark.circle" : headline.health.symbol)
-                    if isOutdated {
-                        Text("Checked \(Duration.seconds(age).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1))) ago")
-                    } else {
-                        ViewThatFits(in: .horizontal) {
-                            Text(headline.title)
-                                .fixedSize()
-                            Text(headline.health.title)
-                        }
-                    }
+            HStack(spacing: 5) {
+                if isOutdated {
+                    Image(systemName: "clock")
+                    Text("Checked \(Duration.seconds(age).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1))) ago")
+                } else if headline.health == .ok || headline.health == .unknown {
+                    Text("Hosts")
+                } else {
+                    Image(systemName: headline.health.symbol)
+                    Text(headline.title)
+                        .minimumScaleFactor(0.7)
                 }
-                .font(.footnote.weight(isUrgent ? .semibold : .medium))
-                .foregroundStyle(isUrgent ? headline.health.color : .primary.opacity(0.85))
             }
+            .font(.headline)
+            .foregroundStyle(isUrgent ? headline.health.color : .primary)
             .lineLimit(1)
             .frame(minHeight: 44)
             .dynamicTypeSize(...DynamicTypeSize.large)

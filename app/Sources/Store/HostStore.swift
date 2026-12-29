@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import LocalAuthentication
 import Observation
 #if canImport(UIKit)
 import UIKit
@@ -46,7 +47,7 @@ struct PendingReboot {
 }
 
 enum HostHealth: Equatable {
-    case ok, failing(Int), unreachable, asleep, rebooting, offline, unknown
+    case ok, failing(Int), needsApproval, unreachable, asleep, rebooting, offline, unknown
 }
 
 struct FleetHistory {
@@ -80,6 +81,7 @@ final class HostStore {
     private(set) var readings: [String: HostReading]
     private(set) var refreshedAt: Date?
     private(set) var traces: [String: MetricTrace] = [:]
+    private(set) var approvals: [Host.ID: Approvals] = [:]
     private var isOffline = false
     var reboots: [String: PendingReboot] = [:]
     private(set) var needsHostPush: Bool
@@ -120,9 +122,27 @@ final class HostStore {
         return try DeviceKeys.readKey()
     }
 
-    func actionKey(reason: String) async throws -> any SigningKey {
+    func actionKey(reason: String, context: LAContext = LAContext()) async throws -> any SigningKey {
         if let demoKey { return demoKey }
-        return try await DeviceKeys.actionKey(reason: reason)
+        return try await DeviceKeys.actionKey(reason: reason, context: context)
+    }
+
+    // Returns false when the Mac's password is needed first.
+    func answer(_ button: String, to dialog: Approvals.Dialog, on host: Host, typed: String?) async throws -> Bool {
+        let context = LAContext()
+        let key = try await actionKey(reason: "\(button) on \(host.displayName).", context: context)
+        let needsPassword = dialog.needsPassword && !Approvals.refuses(button)
+        let password = needsPassword ? typed ?? (isDemo ? nil : MacPassword.load(for: host, context: context)) : nil
+        guard !needsPassword || password != nil else { return false }
+
+        do {
+            try await AgentClient(address: host.address, spkiId: host.spkiId).answer(ApprovalAnswer(id: dialog.id, button: button, password: password), signedBy: key)
+        } catch let error as AgentError where error.status == 422 {
+            MacPassword.remove(for: host)
+            throw error
+        }
+        if let typed, !isDemo { try MacPassword.save(typed, for: host) }
+        return true
     }
 
     func summary(of host: Host) -> HostSummary {
@@ -182,6 +202,22 @@ final class HostStore {
         defaults.set(refreshedAt, forKey: "refreshedAt")
     }
 
+    func refreshApprovals() async {
+        guard let readKey = try? self.readKey() else { return }
+
+        let reads = hosts.filter { readings[$0.name]?.isReachable == true && readings[$0.name]?.status?.needsApproval != nil }.map { host in
+            Task { (host.id, try? await AgentClient(address: host.address, spkiId: host.spkiId).approvals(signedBy: readKey)) }
+        }
+        var current: [Host.ID: Approvals] = [:]
+        for read in reads {
+            let (id, open) = await read.value
+            current[id] = open
+        }
+        guard !Task.isCancelled, current != approvals else { return }
+
+        approvals = current
+    }
+
     func refreshTraces() async {
         guard let readKey = try? self.readKey() else { return }
 
@@ -205,19 +241,23 @@ final class HostStore {
     func health(of host: Host) -> HostHealth {
         if let reboot = reboots[host.name], reboot.deadline > .now { return .rebooting }
         if isOffline, !isConnected { return .offline }
+        let isWaiting = approvals[host.id].map { !$0.dialogs.isEmpty }
 
         if let overview = overviews[host.spkiId] {
             if overview.state == .asleep { return .asleep }
             if overview.state == .unreachable { return host.quiet == true ? .asleep : .unreachable }
             if overview.state == .rebooting { return .rebooting }
             if overview.state == .unknown { return .unknown }
-            return overview.alerts.isEmpty ? .ok : .failing(overview.alerts.count)
+            let failing = overview.alerts.count { $0.kind != "needs-approval" }
+            if failing > 0 { return .failing(failing) }
+            return isWaiting ?? !overview.alerts.isEmpty ? .needsApproval : .ok
         }
 
         guard let reading = readings[host.name] else { return .unknown }
         guard reading.isReachable, let status = reading.status else { return host.quiet == true ? .asleep : .unreachable }
         let failed = status.services.count { $0.state == .failed }
-        return failed == 0 ? .ok : .failing(failed)
+        if failed > 0 { return .failing(failed) }
+        return isWaiting ?? (status.needsApproval == true) ? .needsApproval : .ok
     }
 
     func model(of host: Host) -> DeviceModel? {
@@ -258,6 +298,7 @@ final class HostStore {
         }
         guard merged != hosts else { return }
 
+        for host in hosts where !merged.contains(where: { $0.id == host.id }) { MacPassword.remove(for: host) }
         hosts = merged
         try? saveHosts()
     }
@@ -342,6 +383,7 @@ final class HostStore {
     func remove(_ host: Host) async throws {
         let actionKey: (any SigningKey)? = try await watchers.isEmpty ? nil : self.actionKey(reason: "Remove \(host.displayName) from your watchers.")
         hosts.removeAll { $0.id == host.id }
+        MacPassword.remove(for: host)
         try saveHosts()
         if let actionKey { try await pushHosts(signedBy: actionKey, dropping: [host]) }
     }

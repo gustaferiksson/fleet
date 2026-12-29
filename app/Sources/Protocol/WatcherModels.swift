@@ -35,6 +35,7 @@ struct HostAlert: Codable, Hashable {
         if kind == "crash-loop" { return "\(service) is crash looping" }
         if kind == "unreachable" { return "Unreachable" }
         if kind == "rebooted" { return "Rebooted" }
+        if kind == "needs-approval" { return "Needs approval" }
         if kind == "disk" { return "Disk \(detail ?? "") full" }
         if kind == "update-failed" { return "Update to \(detail ?? "a new version") failed" }
         return kind

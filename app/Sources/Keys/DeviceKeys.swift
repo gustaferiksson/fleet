@@ -17,8 +17,7 @@ enum DeviceKeys {
         try loadOrCreate(account: "read", flags: .privateKeyUsage, context: nil)
     }
 
-    static func actionKey(reason: String) async throws -> any SigningKey {
-        let context = LAContext()
+    static func actionKey(reason: String, context: LAContext = LAContext()) async throws -> any SigningKey {
         #if !targetEnvironment(simulator)
         try await context.evaluatePolicy(actionPolicy, localizedReason: reason)
         #endif

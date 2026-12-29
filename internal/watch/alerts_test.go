@@ -91,6 +91,21 @@ func TestServiceFailed(t *testing.T) {
 	)
 }
 
+func TestNeedsApproval(t *testing.T) {
+	got := run(t, &hostState{}, []poll{
+		{0, `{"bootId":"b1","needsApproval":false}`},
+		{time.Minute, `{"bootId":"b1","needsApproval":true}`},
+		{time.Minute, `{"bootId":"b1","needsApproval":true}`},
+		{time.Minute, `{"bootId":"b1"}`},
+	})
+	expect(t, got,
+		nil,
+		[]string{"firing atlas//needs-approval time-sensitive: Waiting for your approval"},
+		nil,
+		[]string{"resolved atlas//needs-approval passive: No longer waiting for approval"},
+	)
+}
+
 func TestAppleDaemonFailuresDoNotAlert(t *testing.T) {
 	failed := `{"bootId":"b1","services":[
 		{"id":"com.apple.wifiFirmwareLoader","kind":"launchd","group":"system","state":"failed"},

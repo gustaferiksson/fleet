@@ -85,6 +85,14 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return send(Event{Event: "snapshot", Status: &status})
 	}
 
+	approvalsChanged := func() <-chan struct{} {
+		if s.opts.Approver == nil {
+			return nil
+		}
+		return s.opts.Approver.Changed()
+	}
+
+	approvals := approvalsChanged()
 	if !snapshot(services) {
 		return
 	}
@@ -114,6 +122,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 				if !send(Event{Event: "service", Service: &svc}) {
 					return
 				}
+			}
+		case <-approvals:
+			approvals = approvalsChanged()
+			if !snapshot(services) {
+				return
 			}
 		case <-heartbeat.C:
 			if !send(Event{Event: "heartbeat"}) {

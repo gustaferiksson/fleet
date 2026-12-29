@@ -54,6 +54,7 @@ type Options struct {
 	Addrs     []net.Addr
 	Watch     bool
 	APNsKeyID string
+	Approvals bool
 }
 
 type unitData struct {
@@ -202,7 +203,7 @@ func writeNewConfig(path string, opts Options) error {
 		listen = detected
 	}
 
-	config := agent.Config{Name: opts.Name, Listen: listen, Include: []string{}, Exclude: []string{}}
+	config := agent.Config{Name: opts.Name, Listen: listen, Include: []string{}, Exclude: []string{}, Approvals: opts.Approvals}
 	if opts.Watch {
 		config.Watch = &watch.Config{Listen: watchListen(listen), APNsKeyID: opts.APNsKeyID}
 	}
@@ -215,7 +216,7 @@ func writeNewConfig(path string, opts Options) error {
 }
 
 func updateConfig(path string, existing []byte, opts Options) error {
-	if opts.Listen == "" && !opts.Watch {
+	if opts.Listen == "" && !opts.Watch && !opts.Approvals {
 		return nil
 	}
 
@@ -228,6 +229,9 @@ func updateConfig(path string, existing []byte, opts Options) error {
 	if opts.Listen != "" {
 		current.Listen = opts.Listen
 		raw["listen"], _ = json.Marshal(opts.Listen)
+	}
+	if opts.Approvals {
+		raw["approvals"] = json.RawMessage("true")
 	}
 	if opts.Watch {
 		section, err := watchSection(raw["watch"], current, opts.APNsKeyID)

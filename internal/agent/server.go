@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gustaferiksson/fleet/internal/approvals"
 	"github.com/gustaferiksson/fleet/internal/keys"
 	"github.com/gustaferiksson/fleet/internal/sign"
 	"github.com/gustaferiksson/fleet/internal/update"
@@ -25,6 +26,13 @@ const (
 	followDuration  = 10 * time.Minute
 )
 
+type Approver interface {
+	State() approvals.State
+	Waiting() bool
+	Changed() <-chan struct{}
+	Answer(ctx context.Context, answer approvals.Answer) error
+}
+
 type Options struct {
 	Name           string
 	Listen         string
@@ -33,6 +41,7 @@ type Options struct {
 	UpdateStateDir string
 	SPKIID         string
 	Host           Host
+	Approver       Approver
 	Now            func() time.Time
 }
 
@@ -77,6 +86,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.HandleFunc("POST /restart", s.handleRestart)
 	mux.HandleFunc("POST /reboot", s.handleReboot)
+	mux.HandleFunc("GET /approvals", s.handleApprovals)
+	mux.HandleFunc("POST /approvals", s.handleAnswer)
 	mux.HandleFunc("PUT /keyset", s.handlePutKeyset)
 	mux.HandleFunc("POST /enroll", s.handleEnroll)
 	return mux
@@ -128,11 +139,17 @@ func (s *Server) status(ctx context.Context, services []Service) (Status, error)
 		return Status{}, err
 	}
 
+	var needsApproval *bool
+	if s.opts.Approver != nil {
+		needsApproval = new(s.opts.Approver.Waiting())
+	}
+
 	return Status{
 		Name:          s.opts.Name,
 		Version:       s.opts.Version,
 		HostInfo:      info,
 		KeysetVersion: s.currentKeyset().Version,
+		NeedsApproval: needsApproval,
 		FailedUpdate:  update.FailedVersion(s.opts.UpdateStateDir),
 		Services:      services,
 	}, nil

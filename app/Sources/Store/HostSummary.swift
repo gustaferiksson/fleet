@@ -14,7 +14,7 @@ struct HostSummary: Identifiable {
     var isReporting: Bool {
         guard status != nil, isReachable else { return false }
         if case .failing = health { return true }
-        return health == .ok
+        return health == .ok || health == .needsApproval
     }
 
     var lastSeenText: String? {
@@ -40,7 +40,7 @@ struct HostSummary: Identifiable {
             return "\(problem) \(Duration.seconds(max(Date.now.timeIntervalSince(since), 1)).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1)))"
         case .offline:
             return lastSeenText ?? health.title
-        case .unreachable, .asleep, .rebooting, .unknown:
+        case .needsApproval, .unreachable, .asleep, .rebooting, .unknown:
             return health.title
         }
     }
@@ -95,10 +95,11 @@ struct FleetHeadline {
             title = "Not connected"
         } else if let first = troubled.first, troubled.count == 1 {
             health = first.health
-            title = "\(first.name) \(unreachable.isEmpty ? "failing" : "unreachable")"
+            title = "\(first.name) \(first.health == .needsApproval ? "needs approval" : unreachable.isEmpty ? "failing" : "unreachable")"
         } else if let first = troubled.first {
             health = unreachable.first?.health ?? first.health
-            title = "\(troubled.count) \(unreachable.isEmpty ? "failing" : unreachable.count == troubled.count ? "unreachable" : "need attention")"
+            let isMixed = troubled.contains { $0.health == .needsApproval } || (!unreachable.isEmpty && unreachable.count < troubled.count)
+            title = "\(troubled.count) \(isMixed ? "need attention" : unreachable.isEmpty ? "failing" : "unreachable")"
         } else if let first = rebooting.first {
             health = .rebooting
             title = rebooting.count == 1 ? "\(first.name) rebooting" : "\(rebooting.count) rebooting"

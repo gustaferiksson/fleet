@@ -30,6 +30,7 @@ const (
 	Rebooted           Kind = "rebooted"
 	DiskFull           Kind = "disk"
 	UpdateFailed       Kind = "update-failed"
+	NeedsApproval      Kind = "needs-approval"
 	WatcherUnreachable Kind = "watcher-unreachable"
 )
 
@@ -41,6 +42,7 @@ var kinds = map[Kind]struct {
 	ServiceFailed:      {apns.TimeSensitive, "{service} failed", "{service} recovered"},
 	CrashLoop:          {apns.TimeSensitive, "{service} is crash looping", "{service} stopped crash looping"},
 	Unreachable:        {apns.TimeSensitive, "Unreachable", "Reachable again"},
+	NeedsApproval:      {apns.TimeSensitive, "Waiting for your approval", "No longer waiting for approval"},
 	WatcherUnreachable: {apns.TimeSensitive, "Watcher unreachable", "Watcher reachable again"},
 	Rebooted:           {apns.Passive, "Rebooted", ""},
 	DiskFull:           {apns.Active, "Disk {detail} full", "Disk below 85%"},
@@ -66,6 +68,7 @@ type agentStatus struct {
 	Disk          diskUsage      `json:"disk"`
 	KeysetVersion int            `json:"keysetVersion"`
 	FailedUpdate  string         `json:"failedUpdate"`
+	NeedsApproval bool           `json:"needsApproval"`
 	Services      []agentService `json:"services"`
 }
 
@@ -124,6 +127,7 @@ func (st *hostState) observe(host string, status *agentStatus, now time.Time) []
 
 	events = append(events, st.observeServices(host, status.Services, now)...)
 	events = append(events, st.observeDisk(host, status.Disk, now)...)
+	events = append(events, st.observeApproval(host, status.NeedsApproval, now)...)
 	return append(events, st.observeUpdate(host, status.FailedUpdate, now)...)
 }
 
@@ -243,6 +247,13 @@ func (st *hostState) observeUpdate(host, failedVersion string, now time.Time) []
 		return st.open(host, Alert{Kind: UpdateFailed, Detail: failedVersion, Since: now})
 	}
 	return st.close(host, UpdateFailed, "")
+}
+
+func (st *hostState) observeApproval(host string, waiting bool, now time.Time) []Event {
+	if waiting {
+		return st.open(host, Alert{Kind: NeedsApproval, Since: now})
+	}
+	return st.close(host, NeedsApproval, "")
 }
 
 func (st *hostState) open(host string, alert Alert) []Event {

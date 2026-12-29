@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/gustaferiksson/fleet/internal/approvals"
 	"github.com/gustaferiksson/fleet/internal/keys"
 )
 
@@ -38,6 +39,13 @@ func Run(ctx context.Context, cfg Config, paths Paths, host Host, version string
 		return err
 	}
 
+	var approver Approver
+	if cfg.Approvals {
+		relay := approvals.NewRelay()
+		go relay.Run(ctx)
+		approver = relay
+	}
+
 	srv, err := NewServer(Options{
 		Name:           cfg.Name,
 		Listen:         cfg.Listen,
@@ -46,6 +54,7 @@ func Run(ctx context.Context, cfg Config, paths Paths, host Host, version string
 		UpdateStateDir: paths.UpdateState,
 		SPKIID:         spkiID,
 		Host:           host,
+		Approver:       approver,
 		Now:            time.Now,
 	})
 	if err != nil {

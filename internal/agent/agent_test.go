@@ -117,6 +117,8 @@ type env struct {
 	read    fleettest.Signer
 	action  fleettest.Signer
 	watcher fleettest.Signer
+
+	approver agent.Approver
 }
 
 func newEnv(t *testing.T) *env {
@@ -150,6 +152,7 @@ func (e *env) restart() {
 		UpdateStateDir: e.updates,
 		SPKIID:         spkiID,
 		Host:           e.host,
+		Approver:       e.approver,
 		Now:            func() time.Time { return e.now },
 	})
 	if err != nil {
