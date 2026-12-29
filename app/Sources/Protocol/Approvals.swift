@@ -3,6 +3,7 @@ import Foundation
 struct Approvals: Codable {
     struct Dialog: Codable, Hashable, Identifiable {
         let id: String
+        let app: String?
         let text: [String]
         let buttons: [String]
         let needsPassword: Bool
@@ -13,7 +14,7 @@ struct Approvals: Codable {
     let dialogs: [Dialog]
 
     static func refuses(_ button: String) -> Bool {
-        ["Don\u{2019}t Allow", "Deny", "Cancel"].contains(button)
+        ["Don\u{2019}t Allow", "Deny", "Cancel", "Not Now", "Later", "Ignore"].contains(button)
     }
 }
 

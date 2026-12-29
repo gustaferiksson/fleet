@@ -100,7 +100,8 @@ struct AgentClient {
     }
 
     func send(_ request: URLRequest) async throws -> Data {
-        let session = makeSession(idleTimeout: 15)
+        // The agent takes up to 30 s to answer a dialog.
+        let session = makeSession(idleTimeout: request.url?.path == "/approvals" ? 40 : 15)
         defer { session.finishTasksAndInvalidate() }
 
         let (data, response) = try await session.data(for: request)

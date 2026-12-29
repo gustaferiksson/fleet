@@ -15,7 +15,7 @@ import (
 
 const (
 	noticeAfter  = 15 * time.Second
-	answerWithin = 20 * time.Second
+	answerWithin = 30 * time.Second
 	restartAfter = 5 * time.Second
 )
 
@@ -27,6 +27,7 @@ var (
 
 type Dialog struct {
 	ID            string   `json:"id"`
+	App           string   `json:"app,omitempty"`
 	Text          []string `json:"text"`
 	Buttons       []string `json:"buttons"`
 	NeedsPassword bool     `json:"needsPassword"`
@@ -35,6 +36,7 @@ type Dialog struct {
 type State struct {
 	Trusted bool     `json:"trusted"`
 	Locked  bool     `json:"locked"`
+	InUse   bool     `json:"inUse"`
 	Dialogs []Dialog `json:"dialogs"`
 }
 
@@ -151,14 +153,14 @@ func (r *Relay) Changed() <-chan struct{} {
 func (r *Relay) State() State {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return State{Trusted: r.state.Trusted, Locked: r.state.Locked, Dialogs: append([]Dialog{}, r.state.Dialogs...)}
+	return State{Trusted: r.state.Trusted, Locked: r.state.Locked, InUse: r.state.InUse, Dialogs: append([]Dialog{}, r.state.Dialogs...)}
 }
 
 func (r *Relay) Waiting() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, at := range r.openedAt {
-		if time.Since(at) >= noticeAfter {
+		if !r.state.InUse && time.Since(at) >= noticeAfter {
 			return true
 		}
 	}

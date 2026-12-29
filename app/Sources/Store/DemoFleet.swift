@@ -17,7 +17,7 @@ final class DemoFleet {
     private var restarts: [String: Date] = [:]
     private var reboots: [String: Date] = [:]
     private var dialogs = [
-        Approvals.Dialog(id: "downloads", text: ["\u{201C}node\u{201D} would like to access files in your Downloads folder."], buttons: ["Don\u{2019}t Allow", "Allow"], needsPassword: false),
+        Approvals.Dialog(id: "downloads", app: nil, text: ["\u{201C}node\u{201D} would like to access files in your Downloads folder."], buttons: ["Don\u{2019}t Allow", "Allow"], needsPassword: false),
     ]
 
     static func makeStore() -> HostStore {

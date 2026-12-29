@@ -13,6 +13,11 @@ struct ApprovalCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let app = dialog.app {
+                Text(app)
+                    .font(.subheadline)
+                    .opacity(0.85)
+            }
             if let question = dialog.text.first {
                 Text(question)
                     .font(.headline)

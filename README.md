@@ -31,7 +31,7 @@ Fleet keeps an eye on a handful of personal servers. One small Go binary runs on
 | **Laptops** | Turn off Always On and the host shows as asleep when it goes away. |
 | **Logs** | The last lines of any service, or follow them live. They stay in memory. |
 | **Restart and reboot** | Behind Face ID or Touch ID. SSH, the VPN and Fleet itself are protected and can't be restarted from the app. |
-| **Mac dialogs** | Answer a Mac's permission, password and 1Password prompts from the app, behind Face ID. Off until you turn it on. |
+| **Mac dialogs** | Answer a Mac's permission and password prompts and its apps' alerts from your iPhone, behind Face ID. Off until you turn it on. |
 | **History** | Everything the watchers have noticed, newest first. |
 | **Widgets** | The state of every host on the Home Screen and Lock Screen. |
 | **Devices** | Add an iPad or a Mac by scanning a code. Every device has its own keys, and you can revoke one in Settings. |
