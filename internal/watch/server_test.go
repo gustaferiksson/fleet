@@ -6,7 +6,9 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
@@ -14,12 +16,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gustaferiksson/fleet/internal/fleettest"
 	"github.com/gustaferiksson/fleet/internal/keys"
+	"github.com/gustaferiksson/fleet/internal/sign"
 	"github.com/gustaferiksson/fleet/internal/watch"
 )
 
@@ -128,6 +132,8 @@ func TestAPIAuthorization(t *testing.T) {
 		{"health unsigned", nil, "GET", "/health", "", http.StatusUnauthorized},
 		{"hosts by read", &e.read, "GET", "/hosts", "", http.StatusOK},
 		{"hosts by watcher", &e.secondary, "GET", "/hosts", "", http.StatusForbidden},
+		{"signed hosts by read", &e.read, "GET", "/hosts/signed", "", http.StatusOK},
+		{"signed hosts by watcher", &e.secondary, "GET", "/hosts/signed", "", http.StatusForbidden},
 		{"history by read", &e.read, "GET", "/history", "", http.StatusOK},
 		{"history by watcher", &e.secondary, "GET", "/history", "", http.StatusForbidden},
 		{"put hosts by read", &e.read, "PUT", "/hosts", hosts, http.StatusForbidden},
@@ -186,6 +192,18 @@ func TestKeysetAndHostsPersist(t *testing.T) {
 	want := `[{"name":"juno","addr":"100.64.0.2:7443","spki":"` + strings.Repeat("A", 43) + `","quiet":false,"label":"","state":"unknown","alerts":[]}]`
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatalf("hosts after restart: %d %s", rec.Code, rec.Body)
+	}
+
+	var signed struct {
+		Key, Nonce, Signature string
+		Time                  int64
+		Body                  []byte
+	}
+	json.Unmarshal(e.do(&ipad, "GET", "/hosts/signed", "").Body.Bytes(), &signed)
+	signature, _ := base64.StdEncoding.DecodeString(signed.Signature)
+	digest := sha256.Sum256(sign.Message(watchSPKI, "PUT", "/hosts", strconv.FormatInt(signed.Time, 10), signed.Nonce, signed.Body))
+	if signed.Key != e.action.Key.ID || string(signed.Body) != hosts || !ecdsa.VerifyASN1(&e.action.Private.PublicKey, digest[:], signature) {
+		t.Fatalf("signed hosts after restart: %+v", signed)
 	}
 }
 

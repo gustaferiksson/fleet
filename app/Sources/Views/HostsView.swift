@@ -218,7 +218,7 @@ struct HostsView: View {
             .buttonStyle(.plain)
         }
 
-        if store.needsHostPush {
+        if store.needsHostPush || store.lacksSignedHosts {
             Button { Task { await pushHosts() } } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Send Host List")

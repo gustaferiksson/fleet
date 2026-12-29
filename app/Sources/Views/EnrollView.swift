@@ -10,6 +10,8 @@ struct EnrollView: View {
     @State private var deviceCode: Image?
     @State private var enrollment: Enrollment?
     @State private var error: String?
+    @State private var replacement: String?
+    @State private var joining: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
@@ -107,6 +109,12 @@ struct EnrollView: View {
             }
         }
         .formStyle(.grouped)
+        .confirmationDialog("Replace this device\u{2019}s hosts?", isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }), titleVisibility: .visible, presenting: replacement) { link in
+            Button("Replace", role: .destructive) { enroll(link, replacing: true) }
+        } message: { _ in
+            Text("This code is from another fleet. Its hosts take the place of the ones on this device.")
+        }
+        .onDisappear { joining?.cancel() }
     }
 
     private func summary(of enrollment: Enrollment) -> String {
@@ -115,7 +123,7 @@ struct EnrollView: View {
         return watching + " Not reached yet: \(enrollment.unreached.joined(separator: ", ")); open each to bring it up to date."
     }
 
-    private func enroll(_ text: String) {
+    private func enroll(_ text: String, replacing: Bool = false) {
         guard !isEnrolling else { return }
         let link = EnrollLink(text)
         let join = JoinLink(text)
@@ -124,9 +132,14 @@ struct EnrollView: View {
             return
         }
 
+        guard join == nil || replacing || !store.hasFleet else {
+            replacement = text
+            return
+        }
+
         isEnrolling = true
         error = nil
-        Task {
+        let task = Task {
             defer {
                 isEnrolling = false
                 device = nil
@@ -146,5 +159,6 @@ struct EnrollView: View {
                 self.error = error.localizedDescription
             }
         }
+        joining = join == nil ? nil : task
     }
 }

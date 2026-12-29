@@ -40,7 +40,7 @@ struct AgentClient {
 
         // The idle timeout must outlast a quiet follow stream, which the agent ends after 10 min.
         let session = makeSession(idleTimeout: follow ? 660 : 15)
-        let (bytes, response) = try await session.bytes(for: request(method: "GET", path: components.string ?? "/logs", key: key))
+        let (bytes, response) = try await session.bytes(for: request(method: "GET", path: components.string ?? "/logs", key: key), delegate: PinnedSessionDelegate(pin: spkiId))
         session.finishTasksAndInvalidate()
 
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -109,7 +109,8 @@ struct AgentClient {
         let session = makeSession(idleTimeout: request.httpMethod == "POST" && request.url?.path == "/approvals" ? 40 : 15)
         defer { session.finishTasksAndInvalidate() }
 
-        let (data, response) = try await session.data(for: request)
+        let (bytes, response) = try await session.bytes(for: request, delegate: PinnedSessionDelegate(pin: spkiId))
+        let data = try await Self.read(bytes)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             throw AgentError(status: status, message: String(decoding: data.prefix(500), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
@@ -117,14 +118,26 @@ struct AgentClient {
         return data
     }
 
+    // On the main actor this takes about 6 s per megabyte.
+    @concurrent private nonisolated static func read(_ bytes: URLSession.AsyncBytes) async throws -> Data {
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < 4_000_000 else { throw URLError(.dataLengthExceedsMaximum) }
+            data.append(byte)
+        }
+        return data
+    }
+
+    // Each task gets the pin itself, because bytes(for:) ignores the delegate of its session.
     private func makeSession(idleTimeout: TimeInterval) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = idleTimeout
+        configuration.timeoutIntervalForResource = max(idleTimeout, 60)
         if DemoServer.serves(address) {
             configuration.protocolClasses = [DemoServer.self]
         }
-        return URLSession(configuration: configuration, delegate: PinnedSessionDelegate(pin: spkiId), delegateQueue: nil)
+        return URLSession(configuration: configuration)
     }
 }
 

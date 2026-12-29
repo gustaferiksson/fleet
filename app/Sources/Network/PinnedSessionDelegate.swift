@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Security
 
-nonisolated final class PinnedSessionDelegate: NSObject, URLSessionDelegate, Sendable {
+nonisolated final class PinnedSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
     private let pin: String
 
     init(pin: String) {
@@ -20,5 +20,10 @@ nonisolated final class PinnedSessionDelegate: NSObject, URLSessionDelegate, Sen
         else { return (.cancelAuthenticationChallenge, nil) }
 
         return (.useCredential, URLCredential(trust: trust))
+    }
+
+    // A redirect could lead to a server without the pin.
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

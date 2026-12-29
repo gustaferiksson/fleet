@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/gustaferiksson/fleet/internal/atomicfile"
 	"github.com/gustaferiksson/fleet/internal/keys"
 )
 
@@ -130,12 +131,7 @@ func (s *Server) saveSamples() {
 		return
 	}
 
-	path := filepath.Join(s.opts.StateDir, samplesFile)
-	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
-		log.Printf("saving metrics: %v", err)
-		return
-	}
-	if err := os.Rename(path+".tmp", path); err != nil {
+	if err := atomicfile.Write(filepath.Join(s.opts.StateDir, samplesFile), data); err != nil {
 		log.Printf("saving metrics: %v", err)
 	}
 }

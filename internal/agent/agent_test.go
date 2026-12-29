@@ -452,24 +452,18 @@ func TestEnrollmentSucceedsOnce(t *testing.T) {
 	}
 }
 
-func TestEnrollmentClosesAfterFiveFailures(t *testing.T) {
+func TestWrongTokensDoNotCloseEnrollment(t *testing.T) {
 	e := newEnv(t)
 	token := e.openEnrollment()
 	set := e.action.SignSet(1, e.read, e.action)
 
-	for range 4 {
-		e.enroll("wrong", set)
+	for range 10 {
+		if rec := e.enroll("wrong", set); rec.Code != http.StatusForbidden {
+			t.Fatalf("wrong token: %d", rec.Code)
+		}
 	}
 	if rec := e.enroll(token, set); rec.Code != http.StatusOK {
-		t.Fatalf("after 4 failures: %d", rec.Code)
-	}
-
-	token = e.openEnrollment()
-	for range 5 {
-		e.enroll("wrong", set)
-	}
-	if rec := e.enroll(token, set); rec.Code != http.StatusForbidden {
-		t.Fatalf("after 5 failures: %d", rec.Code)
+		t.Fatalf("right token: %d", rec.Code)
 	}
 }
 
@@ -551,6 +545,8 @@ func TestRestartRejects(t *testing.T) {
 		{"dbus", e.action, `{"service":"dbus-broker.service"}`, http.StatusForbidden},
 		{"logind", e.action, `{"service":"systemd-logind.service"}`, http.StatusForbidden},
 		{"network manager", e.action, `{"service":"NetworkManager.service"}`, http.StatusForbidden},
+		{"template that runs a file as root", e.action, `{"service":"podman-kube@-var-lib-fleet-p.yaml.service"}`, http.StatusForbidden},
+		{"root shell", e.action, `{"service":"debug-shell.service"}`, http.StatusForbidden},
 		{"bad body", e.action, `not json`, http.StatusBadRequest},
 	}
 	for _, tt := range tests {

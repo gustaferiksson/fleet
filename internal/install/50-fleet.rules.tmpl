@@ -2,8 +2,9 @@ var protectedNames = {{json .ProtectedNames}};
 var protectedPrefixes = {{json .ProtectedPrefixes}};
 var protectedVPNs = {{json .ProtectedVPNs}};
 
+// A template runs with whatever comes after the @, and podman-kube@ takes a file to run as root.
 function restartable(unit) {
-  if (typeof unit !== "string" || !/\.service$/.test(unit)) {
+  if (typeof unit !== "string" || !/^[^@]+\.service$/.test(unit)) {
     return false;
   }
 

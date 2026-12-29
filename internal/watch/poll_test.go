@@ -53,7 +53,7 @@ func (a *fakeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	keyset := a.keyset
 	a.mu.Unlock()
 
-	if _, err := a.verifier.Verify(r, keyset, keys.Status); err != nil {
+	if _, err := a.verifier.Verify(w, r, func() keys.Set { return keyset }, keys.Status); err != nil {
 		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return
 	}

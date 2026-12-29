@@ -65,7 +65,11 @@ func Help(uid int, in io.Reader, out io.Writer) error {
 			}
 			return err
 		case next := <-requests:
-			if err := encoder.Encode(line{Request: next.Number, Result: answer(next.Answer)}); err != nil {
+			result := "failed"
+			if time.Now().Before(next.Before) {
+				result = answer(next.Answer)
+			}
+			if err := encoder.Encode(line{Request: next.Number, Result: result}); err != nil {
 				return err
 			}
 		case <-ticker.C:

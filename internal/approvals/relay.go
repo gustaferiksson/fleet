@@ -11,6 +11,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/gustaferiksson/fleet/internal/atomicfile"
 )
 
 const (
@@ -53,7 +55,8 @@ type Answer struct {
 
 type request struct {
 	Answer
-	Number int `json:"number"`
+	Number int       `json:"number"`
+	Before time.Time `json:"before"`
 }
 
 type line struct {
@@ -101,10 +104,7 @@ func (r *Relay) Set(settings Settings) error {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := os.WriteFile(r.settingsPath+".tmp", data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(r.settingsPath+".tmp", r.settingsPath); err != nil {
+	if err := atomicfile.Write(r.settingsPath, data); err != nil {
 		return err
 	}
 	r.settings = settings
@@ -252,7 +252,7 @@ func (r *Relay) Answer(ctx context.Context, answer Answer) error {
 		return ErrGone
 	}
 
-	if err := json.NewEncoder(helper).Encode(request{Answer: answer, Number: number}); err != nil {
+	if err := json.NewEncoder(helper).Encode(request{Answer: answer, Number: number, Before: time.Now().Add(answerWithin)}); err != nil {
 		return err
 	}
 

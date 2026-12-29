@@ -3,6 +3,7 @@ package sign_test
 import (
 	"encoding/json"
 	"flag"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -96,7 +97,7 @@ func TestVerify(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			now := start
-			_, err := newVerifier(&now).Verify(tt.request(), set, tt.roles...)
+			_, err := newVerifier(&now).Verify(httptest.NewRecorder(), tt.request(), func() keys.Set { return set }, tt.roles...)
 			if tt.ok && err != nil {
 				t.Fatalf("rejected: %v", err)
 			}
@@ -112,7 +113,9 @@ func TestVerifyWrongRole(t *testing.T) {
 	action := fleettest.NewSigner(keys.Action, "iPhone")
 	now := start
 
-	_, err := newVerifier(&now).Verify(signedRequest(read, "POST", "/reboot", "", start), action.SignSet(1, read, action), keys.Action)
+	set := action.SignSet(1, read, action)
+
+	_, err := newVerifier(&now).Verify(httptest.NewRecorder(), signedRequest(read, "POST", "/reboot", "", start), func() keys.Set { return set }, keys.Action)
 	if err != sign.ErrRole {
 		t.Fatalf("got %v, want ErrRole", err)
 	}
@@ -129,14 +132,33 @@ func TestVerifyRejectsReplay(t *testing.T) {
 	replay := httptest.NewRequest("GET", "/status", nil)
 	replay.Header = first.Header.Clone()
 
-	if _, err := verifier.Verify(first, set, keys.Read); err != nil {
+	if _, err := verifier.Verify(httptest.NewRecorder(), first, func() keys.Set { return set }, keys.Read); err != nil {
 		t.Fatalf("first request rejected: %v", err)
 	}
 	now = start.Add(59 * time.Second)
-	if _, err := verifier.Verify(replay, set, keys.Read); err == nil {
+	if _, err := verifier.Verify(httptest.NewRecorder(), replay, func() keys.Set { return set }, keys.Read); err == nil {
 		t.Fatal("replay accepted")
 	}
 }
+
+func TestVerifyRejectsAKeyRevokedWhileTheBodyArrives(t *testing.T) {
+	action := fleettest.NewSigner(keys.Action, "iPhone")
+	set := action.SignSet(1, action)
+	now := start
+
+	request := signedRequest(action, "POST", "/reboot", "{}", start)
+	request.Body = io.NopCloser(io.MultiReader(strings.NewReader("{"), readerFunc(func(p []byte) (int, error) {
+		set = keys.Set{}
+		return copy(p, "}"), io.EOF
+	})))
+	if _, err := newVerifier(&now).Verify(httptest.NewRecorder(), request, func() keys.Set { return set }, keys.Action); err == nil {
+		t.Fatal("accepted a revoked key")
+	}
+}
+
+type readerFunc func(p []byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestVerifyFixtures(t *testing.T) {
 	dir := filepath.Join("..", "..", "protocol", "fixtures")
@@ -183,7 +205,7 @@ func TestVerifyFixtures(t *testing.T) {
 					r.Header.Set(name, value)
 				}
 				verifier := sign.NewVerifier(req.Target, func() time.Time { return now })
-				if _, err := verifier.Verify(r, set, keys.Read); err != nil {
+				if _, err := verifier.Verify(httptest.NewRecorder(), r, func() keys.Set { return set }, keys.Read); err != nil {
 					t.Fatalf("%s %s: %v", req.Method, req.Path, err)
 				}
 			}

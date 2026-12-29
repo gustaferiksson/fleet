@@ -14,34 +14,22 @@ import (
 
 const (
 	tokenWindow                = 10 * time.Minute
-	maxTokenFailures           = 5
 	unauthenticatedReadTimeout = 10 * time.Second
 )
 
 type window struct {
-	token    string
-	expires  time.Time
-	failures int
+	token   string
+	expires time.Time
 }
 
-func (w *window) admit(token string, now time.Time) bool {
-	if w.token == "" || !now.Before(w.expires) {
-		return false
-	}
-	if subtle.ConstantTimeCompare([]byte(token), []byte(w.token)) == 1 {
-		return true
-	}
-
-	w.failures++
-	if w.failures >= maxTokenFailures {
-		*w = window{}
-	}
-	return false
+func (w window) admits(token string, now time.Time) bool {
+	return w.token != "" && now.Before(w.expires) && subtle.ConstantTimeCompare([]byte(token), []byte(w.token)) == 1
 }
 
 func (s *Server) ControlHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /enroll", s.handleOpenEnrollment)
+	mux.HandleFunc("POST /reset-keys", s.handleResetKeys)
 	mux.HandleFunc("GET /health", s.handleControlHealth)
 	return mux
 }
@@ -49,6 +37,18 @@ func (s *Server) ControlHandler() http.Handler {
 func (s *Server) handleControlHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"version": s.opts.Version})
+}
+
+func (s *Server) handleResetKeys(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	err := s.storeKeysetLocked(keys.Set{})
+	s.mu.Unlock()
+
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.handleOpenEnrollment(w, r)
 }
 
 func (s *Server) handleOpenEnrollment(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +79,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if !s.enrollment.admit(req.Token, s.opts.Now()) {
+	if !s.enrollment.admits(req.Token, s.opts.Now()) {
 		http.Error(w, "enrollment is closed or the token is wrong", http.StatusForbidden)
 		return
 	}

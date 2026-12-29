@@ -19,6 +19,10 @@ const (
 	diskFullAt        = 0.90
 	diskClearBelow    = 0.85
 	rebootGrace       = 10 * time.Minute
+	maxFlood          = 60
+	floodWindow       = 10 * time.Minute
+	maxServices       = 1000
+	maxTextLength     = 256
 )
 
 type Kind string
@@ -98,6 +102,8 @@ type hostState struct {
 	ShutdownAt time.Time                  `json:"shutdownAt,omitzero"`
 	Restarts   map[string]*restartHistory `json:"restarts,omitempty"`
 	Alerts     []Alert                    `json:"alerts,omitempty"`
+
+	notified []time.Time
 }
 
 type restartHistory struct {
@@ -112,6 +118,11 @@ type restartSample struct {
 
 func (st *hostState) observe(host string, status *agentStatus, now time.Time) []Event {
 	if status == nil {
+		return st.fail(host, Unreachable, now)
+	}
+
+	// An agent that was broken into must not fill the watcher's disk.
+	if len(status.BootID) > maxTextLength || len(status.FailedUpdate) > maxTextLength || len(status.Services) > maxServices || slices.ContainsFunc(status.Services, func(svc agentService) bool { return len(svc.ID) > maxTextLength }) {
 		return st.fail(host, Unreachable, now)
 	}
 
@@ -140,7 +151,7 @@ func (st *hostState) observeEvent(host string, event agentEvent, now time.Time) 
 	if event.Event == "shutdown" {
 		st.ShutdownAt = now
 	}
-	if event.Service != nil {
+	if event.Service != nil && st.Restarts[event.Service.ID] != nil {
 		events = append(events, st.observeService(host, *event.Service, now)...)
 	}
 	return events
