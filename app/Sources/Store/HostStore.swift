@@ -34,6 +34,7 @@ struct Watcher: Codable, Hashable, Identifiable {
 struct WatcherSighting {
     let lastSeen: Date?
     let isReachable: Bool
+    let checkedAt = Date.now
 }
 
 struct HostReading: Codable {
@@ -273,6 +274,8 @@ final class HostStore {
         }
         for check in checks {
             let (id, health) = await check.value
+            guard !Task.isCancelled else { return }
+
             sightings[id] = WatcherSighting(lastSeen: health?.lastPoll ?? sightings[id]?.lastSeen, isReachable: health != nil)
             if let health, let index = watchers.firstIndex(where: { $0.id == id }), watchers[index].push != health.push {
                 watchers[index].push = health.push
