@@ -37,6 +37,8 @@ struct HostsView: View {
 
     var body: some View {
         navigation
+            // Sheets attached before this would get pull to refresh too.
+            .refreshable { await refresh() }
             .sheet(isPresented: $isEnrolling) { EnrollView() }
             .sheet(isPresented: $isShowingSettings) { SettingsView() }
             .sheet(item: $editing) { HostEditView(host: $0) }
@@ -72,7 +74,6 @@ struct HostsView: View {
                 update = available
             }
             #endif
-            .refreshable { await refresh() }
             .onChange(of: store.openedLink, initial: true) { openLink() }
             .onChange(of: store.hosts) {
                 closeRemovedHosts()

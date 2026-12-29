@@ -48,28 +48,32 @@ struct ApprovalSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 12) {
-                    DevicePhoto(model: store.model(of: host), health: .ok, scale: 1.4)
-                        .frame(height: 140)
-                    if let app = dialog.app {
-                        Text(app)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+            VStack(spacing: 12) {
+                ScrollView {
+                    VStack(spacing: 12) {
+                        if dialog.buttons.count < 3 {
+                            DevicePhoto(model: store.model(of: host), health: .ok, scale: 1)
+                                .padding(.bottom, 8)
+                        }
+                        if let app = dialog.app {
+                            Text(app)
+                                .font(.subheadline)
+                                .opacity(0.85)
+                        }
+                        if let question = dialog.text.first {
+                            Text(question)
+                                .font(.title3.weight(.semibold))
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        ForEach(dialog.text.dropFirst(), id: \.self) { Text($0) }
                     }
-                    if let question = dialog.text.first {
-                        Text(question)
-                            .font(.title3.weight(.semibold))
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    ForEach(dialog.text.dropFirst(), id: \.self) { Text($0) }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 12)
                 }
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .padding(24)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .safeAreaInset(edge: .bottom) {
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicatorsFlash(onAppear: true)
                 VStack(spacing: 12) {
                     if let error {
                         Text(error)
@@ -97,6 +101,7 @@ struct ApprovalSheet: View {
                 }
             }
         }
+        .presentationDetents([.medium])
         // A dialog that opens as you tap must not take the tap.
         .task {
             try? await Task.sleep(for: .milliseconds(700))
