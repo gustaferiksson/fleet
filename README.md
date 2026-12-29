@@ -13,9 +13,9 @@ Services, logs, CPU, memory and disk for Linux servers and Macs. Restart and reb
 </div>
 
 <p align="center">
-  <img src="docs/images/hosts.webp" width="300" alt="Fleet's Hosts screen: servers as tiles in the groups Home, Off-site and Office">
+  <img src="docs/images/hosts.webp" width="300" alt="Fleet's Hosts screen: servers as glass cards with CPU and memory graphs, in the groups Home, Off-site and Office">
   &nbsp;&nbsp;
-  <img src="docs/images/host.webp" width="300" alt="A host in Fleet with CPU, memory and disk gauges and its failing service on top">
+  <img src="docs/images/host.webp" width="300" alt="A host in Fleet with CPU, memory and disk graphs and its failing service on top">
 </p>
 
 ## What it does
