@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"testing"
 	"testing/synctest"
 )
 
 func TestAnswerIgnoresTheResultOfAnAbandonedOne(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		relay := NewRelay()
+		relay := NewRelay(filepath.Join(t.TempDir(), "approvals.json"))
 		relay.update(State{Dialogs: []Dialog{{ID: "a"}, {ID: "b"}}}, io.Discard)
 
 		gone, leave := context.WithCancel(t.Context())

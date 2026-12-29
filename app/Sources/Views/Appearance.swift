@@ -200,7 +200,7 @@ extension HostHealth {
         switch self {
         case .ok: "checkmark.circle.fill"
         case .failing: "exclamationmark.triangle.fill"
-        case .needsApproval: "hand.raised.fill"
+        case .needsApproval: "questionmark.circle.fill"
         case .unreachable: "exclamationmark.circle.fill"
         case .asleep: "moon.fill"
         case .rebooting: "arrow.clockwise"

@@ -9,6 +9,8 @@ import (
 	"github.com/gustaferiksson/fleet/internal/keys"
 )
 
+const maxNotifyAfter = 3600
+
 func (s *Server) handleApprovals(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.authorize(w, r, keys.Read); !ok {
 		return
@@ -47,6 +49,28 @@ func (s *Server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleApprovalSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.authorize(w, r, keys.Action); !ok {
+		return
+	}
+	if s.opts.Approver == nil {
+		http.Error(w, "approvals are off", http.StatusNotFound)
+		return
+	}
+
+	settings := approvals.Settings{NotifyAfter: -1}
+	if json.NewDecoder(r.Body).Decode(&settings) != nil || settings.NotifyAfter < 0 || settings.NotifyAfter > maxNotifyAfter {
+		http.Error(w, "notifyAfter must be 0 to 3600 seconds", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.opts.Approver.Set(settings); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

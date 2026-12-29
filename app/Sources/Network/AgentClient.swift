@@ -68,6 +68,11 @@ struct AgentClient {
         _ = try await send(request(method: "POST", path: "/approvals", body: body, key: key))
     }
 
+    func setApprovals(_ settings: ApprovalSettings, signedBy key: any SigningKey) async throws {
+        let body = try JSONEncoder().encode(settings)
+        _ = try await send(request(method: "PUT", path: "/approvals", body: body, key: key))
+    }
+
     func putKeySet(_ keySet: KeySet, signedBy key: any SigningKey) async throws {
         let body = try JSONEncoder().encode(keySet)
         _ = try await send(request(method: "PUT", path: "/keyset", body: body, key: key))

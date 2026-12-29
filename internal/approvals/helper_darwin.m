@@ -205,8 +205,8 @@ static BOOL isLocked(void) {
     return [session[@"CGSSessionScreenIsLocked"] boolValue];
 }
 
-static BOOL isInUse(void) {
-    return CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType) < 60;
+static long long usedAt(void) {
+    return NSDate.date.timeIntervalSince1970 - CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType);
 }
 
 char *approvals_read(void) {
@@ -217,7 +217,7 @@ char *approvals_read(void) {
         for (Dialog *dialog in shown) {
             [dialogs addObject:@{ @"id" : dialog.identifier, @"app" : dialog.app ?: @"", @"text" : dialog.text, @"buttons" : dialog.labels, @"needsPassword" : @((BOOL)(dialog.passwordField != nil)) }];
         }
-        NSDictionary *state = @{ @"trusted" : @((BOOL)AXIsProcessTrusted()), @"locked" : @(isLocked()), @"inUse" : @(isInUse()), @"dialogs" : dialogs };
+        NSDictionary *state = @{ @"trusted" : @((BOOL)AXIsProcessTrusted()), @"locked" : @(isLocked()), @"usedAt" : @(shown.count > 0 ? usedAt() : 0), @"dialogs" : dialogs };
         NSData *json = [NSJSONSerialization dataWithJSONObject:state options:NSJSONWritingSortedKeys error:nil];
         return strndup(json.bytes, json.length);
     }

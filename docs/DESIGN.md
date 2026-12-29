@@ -81,7 +81,8 @@ All requests are signed (see Security). Roles: `read`, `action` (device keys) an
 
 Accepting a key set (`PUT /keyset`, enrollment or `reset-keys`) immediately ends every open `/events` stream and log follow whose key is no longer in the set with the same role.
 | `POST /restart` `{service}` | action | waits for the job: 204 when it ends `done`, else 500 with the job result (`failed`, `timeout`, …); 404 for an undiscovered id, 403 for a protected one |
-| `GET /approvals` | read | `{trusted, locked, inUse, dialogs}` (see Approvals); 404 when approvals are off |
+| `GET /approvals` | read | `{trusted, locked, dialogs, notifyAfter}` (see Approvals); 404 when approvals are off |
+| `PUT /approvals` `{notifyAfter}` | action | seconds a dialog waits before `needsApproval` turns true, 0 to 3600; kept in `state/approvals.json` |
 | `POST /approvals` `{id, button, password}` | action | presses one button of one dialog: 204 when it closed, 409 when it is no longer open, 422 when the Mac did not take the password |
 | `POST /reboot` | action | answers 202 and flushes it, sends `shutdown` on every open event stream, then asks the host to reboot |
 | `PUT /keyset` | any enrolled key | installs a newer signed key set (see Keys) |
@@ -188,7 +189,7 @@ Off by default. `fleet install --approvals` sets `approvals` in `config.json`, a
 - The Mac asks once for Accessibility for `fleet`. The grant follows the binary's Developer ID signature, so it survives updates.
 - Nothing is approved automatically. Every answer is a request signed by an action key (Face ID) and names the random id a dialog gets when the helper first sees it; a dialog whose words or buttons change gets a new id.
 - The Mac's password is kept in the device's keychain behind Face ID, sent inside the signed request over the pinned connection, and never stored or logged on the Mac. The helper fills it only into `SecurityAgent`, `coreautha` and the Modify Settings sheet of System Settings; another app's password dialog is never offered, because any app can draw one. The device forgets the password when the Mac turns it down.
-- `/status` carries only `needsApproval`, true once a dialog has been open for 15 s and nobody has used the Mac for a minute, so watchers and pushes never learn what is being asked and a Mac in use sends none.
+- `/status` carries only `needsApproval`, so watchers and pushes never learn what is being asked. It turns true once a dialog has been open, and the Mac unused, for `notifyAfter` seconds (20 unless changed in the app's host settings) and stays true until the dialog closes. With 0 it turns true at once, also on a Mac in use.
 - Buttons that decline, the System Settings switches and 1Password's prompt are recognised by their English text, so the Mac has to run in English.
 - macOS hides dialogs from every program while the screen is locked, so an unattended Mac has to stay logged in and unlocked.
 

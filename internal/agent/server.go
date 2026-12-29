@@ -31,6 +31,7 @@ type Approver interface {
 	Waiting() bool
 	Changed() <-chan struct{}
 	Answer(ctx context.Context, answer approvals.Answer) error
+	Set(settings approvals.Settings) error
 }
 
 type Options struct {
@@ -88,6 +89,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /reboot", s.handleReboot)
 	mux.HandleFunc("GET /approvals", s.handleApprovals)
 	mux.HandleFunc("POST /approvals", s.handleAnswer)
+	mux.HandleFunc("PUT /approvals", s.handleApprovalSettings)
 	mux.HandleFunc("PUT /keyset", s.handlePutKeyset)
 	mux.HandleFunc("POST /enroll", s.handleEnroll)
 	return mux
