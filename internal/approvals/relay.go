@@ -46,16 +46,23 @@ type Answer struct {
 	Password string `json:"password,omitempty"`
 }
 
+type request struct {
+	Answer
+	Number int `json:"number"`
+}
+
 type line struct {
-	State  *State `json:"state,omitempty"`
-	Result string `json:"result,omitempty"`
+	State   *State `json:"state,omitempty"`
+	Request int    `json:"request,omitempty"`
+	Result  string `json:"result,omitempty"`
 }
 
 type Relay struct {
 	answering sync.Mutex
-	results   chan string
 
 	mu       sync.Mutex
+	request  int
+	result   chan string
 	state    State
 	openedAt map[string]time.Time
 	helper   io.Writer
@@ -63,7 +70,7 @@ type Relay struct {
 }
 
 func NewRelay() *Relay {
-	return &Relay{results: make(chan string, 1), openedAt: map[string]time.Time{}, changed: make(chan struct{})}
+	return &Relay{openedAt: map[string]time.Time{}, changed: make(chan struct{})}
 }
 
 func (r *Relay) Run(ctx context.Context) {
@@ -111,7 +118,16 @@ func (r *Relay) follow(ctx context.Context) error {
 			r.update(*next.State, stdin)
 			continue
 		}
-		r.results <- next.Result
+		r.finish(next.Request, next.Result)
+	}
+}
+
+func (r *Relay) finish(number int, result string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if number == r.request && r.result != nil {
+		r.result <- result
+		r.result = nil
 	}
 }
 
@@ -174,16 +190,15 @@ func (r *Relay) Answer(ctx context.Context, answer Answer) error {
 	r.mu.Lock()
 	open := slices.ContainsFunc(r.state.Dialogs, func(d Dialog) bool { return d.ID == answer.ID })
 	helper := r.helper
+	r.request++
+	number, finished := r.request, make(chan string, 1)
+	r.result = finished
 	r.mu.Unlock()
 	if !open {
 		return ErrGone
 	}
 
-	select {
-	case <-r.results:
-	default:
-	}
-	if err := json.NewEncoder(helper).Encode(answer); err != nil {
+	if err := json.NewEncoder(helper).Encode(request{Answer: answer, Number: number}); err != nil {
 		return err
 	}
 
@@ -192,7 +207,7 @@ func (r *Relay) Answer(ctx context.Context, answer Answer) error {
 		return ctx.Err()
 	case <-time.After(answerWithin):
 		return ErrFailed
-	case result := <-r.results:
+	case result := <-finished:
 		switch result {
 		case "done":
 			return nil

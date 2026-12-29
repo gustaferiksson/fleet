@@ -37,13 +37,29 @@ static id attribute(id element, NSString *name) {
     return CFBridgingRelease(value);
 }
 
+// The JSON encoder refuses broken UTF-16, which another app can put in its window.
 static NSString *string(id element, NSString *name) {
     id value = attribute(element, name);
-    return [value isKindOfClass:NSString.class] ? value : @"";
+    if (![value isKindOfClass:NSString.class]) return @"";
+    return [[NSString alloc] initWithData:[value dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES] encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+static BOOL isOn(id element, NSString *name) {
+    id value = attribute(element, name);
+    return [value isKindOfClass:NSNumber.class] && [value boolValue];
+}
+
+static NSArray *elements(id element, NSString *name) {
+    id value = attribute(element, name);
+    if (![value isKindOfClass:NSArray.class]) return @[];
+    return [value filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id item, id _) {
+        return CFGetTypeID((__bridge CFTypeRef)item) == AXUIElementGetTypeID();
+    }]];
 }
 
 static BOOL press(id element) {
-    return AXUIElementPerformAction((__bridge AXUIElementRef)element, kAXPressAction) == kAXErrorSuccess;
+    AXError error = AXUIElementPerformAction((__bridge AXUIElementRef)element, kAXPressAction);
+    return error == kAXErrorSuccess || error == kAXErrorCannotComplete;
 }
 
 static BOOL showsOnlyDialogs(NSString *owner) {
@@ -51,12 +67,13 @@ static BOOL showsOnlyDialogs(NSString *owner) {
 }
 
 // Other apps' password fields are never offered: any app can draw one.
-static BOOL takesPassword(NSString *owner) {
-    return [@[ securityAgent, localAuthentication, systemSettings ] containsObject:owner];
+static BOOL takesPassword(Dialog *dialog) {
+    if ([dialog.owner isEqual:systemSettings]) return [dialog.labels containsObject:@"Modify Settings"];
+    return [@[ securityAgent, localAuthentication ] containsObject:dialog.owner];
 }
 
 static void collect(id element, Dialog *dialog, int depth, int *visited) {
-    for (id child in attribute(element, @"AXChildren")) {
+    for (id child in elements(element, @"AXChildren")) {
         if (depth > 40 || ++*visited > 400) return;
 
         NSString *role = string(child, @"AXRole");
@@ -68,10 +85,13 @@ static void collect(id element, Dialog *dialog, int depth, int *visited) {
             [dialog.buttons addObject:child];
         } else if ([role isEqual:@"AXStaticText"]) {
             [dialog.text addObject:string(child, @"AXValue")];
+        } else if ([role isEqual:@"AXCheckBox"]) {
+            NSString *title = string(child, @"AXTitle");
+            [dialog.text addObject:[isOn(child, @"AXValue") ? @"☑ " : @"☐ " stringByAppendingString:title.length > 0 ? title : string(child, @"AXDescription")]];
         } else if ([string(child, @"AXSubrole") isEqual:@"AXSecureTextField"]) {
             dialog.passwordField = child;
         } else {
-            if (![@[ @"AXGroup", @"AXImage", @"AXCheckBox" ] containsObject:role]) dialog.hasOtherControls = YES;
+            if (![@[ @"AXGroup", @"AXImage" ] containsObject:role]) dialog.hasOtherControls = YES;
             collect(child, dialog, depth + 1, visited);
         }
     }
@@ -101,13 +121,14 @@ static Dialog *readWindow(id window, NSString *owner) {
         dialog.text = [@[ title, [dialog.text componentsJoinedByString:@""] ] mutableCopy];
         dialog.buttons = [@[ dialog.buttons[cancel], dialog.buttons[authorize] ] mutableCopy];
         dialog.labels = [@[ @"Cancel", @"Authorize" ] mutableCopy];
-    } else if (dialog.passwordField ? !takesPassword(owner) : dialog.hasOtherControls && !showsOnlyDialogs(owner)) {
+    } else if (dialog.passwordField ? !takesPassword(dialog) : dialog.hasOtherControls && !showsOnlyDialogs(owner)) {
         return nil;
     }
 
     [dialog.text filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *line, id _) {
-        return line.length > 0 && ![line hasSuffix:@":"];
+        return line.length > 0 && ![line isEqual:@"Password:"];
     }]];
+    if ([dialog.text componentsJoinedByString:@""].length > 10000) return nil;
     return dialog.text.count > 0 && dialog.labels.count > 0 && dialog.labels.count < 6 ? dialog : nil;
 }
 
@@ -155,9 +176,9 @@ static NSArray<Dialog *> *readDialogs(void) {
     NSMutableArray<Dialog *> *dialogs = [NSMutableArray new];
     for (NSNumber *pid in owners) {
         id app = CFBridgingRelease(AXUIElementCreateApplication(pid.intValue));
-        for (id window in attribute(app, @"AXWindows")) {
+        for (id window in elements(app, @"AXWindows")) {
             NSMutableArray *candidates = [NSMutableArray new];
-            for (id child in showsOnlyDialogs(owners[pid]) ? @[] : attribute(window, @"AXChildren")) {
+            for (id child in showsOnlyDialogs(owners[pid]) ? @[] : elements(window, @"AXChildren")) {
                 if ([string(child, @"AXRole") isEqual:@"AXSheet"]) [candidates addObject:child];
             }
             if (candidates.count == 0) [candidates addObject:window];
@@ -217,7 +238,7 @@ static BOOL quitSettings(void) {
 }
 
 static void findSwitches(id element, NSString *identifier, NSMutableArray *found, int depth) {
-    for (id child in attribute(element, @"AXChildren")) {
+    for (id child in elements(element, @"AXChildren")) {
         if ([string(child, @"AXIdentifier") isEqual:identifier]) [found addObject:child];
         else if (depth < 30) findSwitches(child, identifier, found, depth + 1);
     }
@@ -233,26 +254,29 @@ static BOOL turnOnInSettings(NSString *question) {
         usleep(100000);
         id app = CFBridgingRelease(AXUIElementCreateApplication(runningSettings().processIdentifier));
         NSMutableArray *switches = [NSMutableArray new];
-        for (id window in attribute(app, @"AXWindows")) findSwitches(window, identifier, switches, 0);
+        for (id window in elements(app, @"AXWindows")) findSwitches(window, identifier, switches, 0);
         if (switches.count == 0) continue;
         if (switches.count > 1) return NO;
-        return [attribute(switches[0], @"AXValue") boolValue] || press(switches[0]);
+        return isOn(switches[0], @"AXValue") || press(switches[0]);
     }
     return NO;
 }
 
 static const char *outcome(Dialog *dialog, id button, BOOL typed) {
+    pid_t pid = 0;
+    AXUIElementGetPid((__bridge AXUIElementRef)dialog.window, &pid);
     BOOL wasChecked = NO;
     for (int tenths = 0; tenths < 100; tenths++) {
         usleep(100000);
         CFTypeRef role = NULL;
         AXError error = AXUIElementCopyAttributeValue((__bridge AXUIElementRef)dialog.window, kAXRoleAttribute, &role);
         if (role) CFRelease(role);
-        if (error == kAXErrorInvalidUIElement || error == kAXErrorCannotComplete) return "done";
+        if (error == kAXErrorInvalidUIElement || (kill(pid, 0) != 0 && errno == ESRCH)) return "done";
+        if (error != kAXErrorSuccess) continue;
 
         if (typed) {
             // The button is off while the password is checked, except in coreautha, which only stays open.
-            BOOL isEnabled = [attribute(button, @"AXEnabled") boolValue];
+            BOOL isEnabled = isOn(button, @"AXEnabled");
             wasChecked = wasChecked || !isEnabled;
             if (isEnabled && (wasChecked || tenths > 40)) return "rejected";
         } else if (tenths > 5) {
@@ -275,7 +299,7 @@ const char *approvals_answer(const char *identifier, const char *label, const ch
 
         BOOL typed = password[0] != 0;
         if (typed) {
-            if (!dialog.passwordField || !takesPassword(dialog.owner)) return "failed";
+            if (!dialog.passwordField || !takesPassword(dialog)) return "failed";
             if (AXUIElementSetAttributeValue((__bridge AXUIElementRef)dialog.passwordField, kAXValueAttribute, (__bridge CFStringRef)@(password)) != kAXErrorSuccess) return "failed";
             usleep(300000);
         }

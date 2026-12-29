@@ -1,6 +1,6 @@
 import Foundation
 
-struct Approvals: Codable {
+struct Approvals: Codable, Equatable {
     struct Dialog: Codable, Hashable, Identifiable {
         let id: String
         let app: String?

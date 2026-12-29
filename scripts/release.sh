@@ -25,7 +25,7 @@ for target in linux/amd64 linux/arm64 darwin/arm64; do
   echo "building $os/$arch"
   cgo=0
   [[ $os == darwin ]] && cgo=1
-  MACOSX_DEPLOYMENT_TARGET=13.0 CGO_ENABLED=$cgo GOOS=$os GOARCH=$arch mise exec -- go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$dist/fleet-$os-$arch" ./cmd/fleet
+  CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=-mmacosx-version-min=13.0 CGO_ENABLED=$cgo GOOS=$os GOARCH=$arch mise exec -- go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$dist/fleet-$os-$arch" ./cmd/fleet
 done
 
 mac="$dist/fleet-darwin-arm64"

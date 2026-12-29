@@ -27,12 +27,12 @@ func Help(uid int, in io.Reader, out io.Writer) error {
 	}
 	C.approvals_request_access()
 
-	requests := make(chan Answer)
+	requests := make(chan request)
 	closed := make(chan error, 1)
 	go func() {
 		decoder := json.NewDecoder(in)
 		for {
-			var next Answer
+			var next request
 			if err := decoder.Decode(&next); err != nil {
 				closed <- err
 				return
@@ -65,17 +65,21 @@ func Help(uid int, in io.Reader, out io.Writer) error {
 			}
 			return err
 		case next := <-requests:
-			if err := encoder.Encode(line{Result: answer(next)}); err != nil {
+			if err := encoder.Encode(line{Request: next.Number, Result: answer(next.Answer)}); err != nil {
 				return err
 			}
 		case <-ticker.C:
+			if owner, err := consoleUser(); err != nil || owner != uid {
+				return err
+			}
 		}
 	}
 }
 
 func becomeUser(uid int) error {
-	if os.Getuid() == uid {
-		return nil
+	// Anything else could start this binary to use its Accessibility grant.
+	if os.Getuid() != 0 {
+		return errors.New("only the agent can start the approvals helper")
 	}
 
 	account, err := user.LookupId(strconv.Itoa(uid))

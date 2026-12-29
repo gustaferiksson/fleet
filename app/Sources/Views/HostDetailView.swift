@@ -25,7 +25,6 @@ struct HostDetailView: View {
     @Environment(HostStore.self) private var store
     let host: Host
     @State private var status: HostStatus?
-    @State private var approvals: Approvals?
     @State private var error: String?
     @State private var isEditing = false
     @State private var shownMetric: Metric?
@@ -70,7 +69,7 @@ struct HostDetailView: View {
                             .foregroundStyle(Color(.alarm))
                     }
 
-                    if let approvals {
+                    if let approvals = store.approvals[host.id] {
                         if !approvals.trusted {
                             Text("To answer this Mac\u{2019}s dialogs here, turn on fleet on the Mac under System Settings, Privacy & Security, Accessibility.")
                                 .font(.subheadline)
@@ -80,7 +79,7 @@ struct HostDetailView: View {
                                 .font(.subheadline)
                                 .opacity(0.85)
                         }
-                        ForEach(approvals.dialogs) { ApprovalCard(host: current, dialog: $0) { await loadApprovals() } }
+                        ForEach(approvals.dialogs) { ApprovalCard(host: current, dialog: $0, showsHost: false) }
                     }
 
                     if let status {
@@ -140,12 +139,6 @@ struct HostDetailView: View {
                 return
             }
             await waitForBoot(after: bootId)
-        }
-        .task(id: status?.needsApproval != nil) {
-            while status?.needsApproval != nil, !Task.isCancelled {
-                await loadApprovals()
-                try? await Task.sleep(for: .seconds(3))
-            }
         }
         .refreshable { await load() }
     }
@@ -336,12 +329,6 @@ struct HostDetailView: View {
 
         store.reboots[host.name] = nil
         rebootError = "\(current.displayName) did not come back within 10 minutes."
-    }
-
-    private func loadApprovals() async {
-        guard let approvals = try? await AgentClient(address: host.address, spkiId: host.spkiId).approvals(signedBy: store.readKey()) else { return }
-        self.approvals = approvals
-        if approvals.dialogs.isEmpty, store.health(of: current) == .needsApproval { await store.refresh() }
     }
 
     private func load() async {

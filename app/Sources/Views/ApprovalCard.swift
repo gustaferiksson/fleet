@@ -5,7 +5,7 @@ struct ApprovalCard: View {
     @Environment(HostStore.self) private var store
     let host: Host
     let dialog: Approvals.Dialog
-    let onAnswer: () async -> Void
+    let showsHost: Bool
     @State private var isAnswering = false
     @State private var error: String?
     @State private var buttonNeedingPassword: String?
@@ -13,8 +13,9 @@ struct ApprovalCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let app = dialog.app {
-                Text(app)
+            let source = [showsHost ? host.displayName : nil, dialog.app].compactMap(\.self)
+            if !source.isEmpty {
+                Text(source.joined(separator: " · "))
                     .font(.subheadline)
                     .opacity(0.85)
             }
@@ -47,6 +48,7 @@ struct ApprovalCard: View {
         .alert("Password for \(host.displayName)", isPresented: Binding(get: { buttonNeedingPassword != nil }, set: { if !$0 { buttonNeedingPassword = nil } }), presenting: buttonNeedingPassword) { button in
             SecureField("Password", text: $password)
             Button(button) { Task { await answer(button, typed: password) } }
+                .disabled(password.isEmpty)
             Button("Cancel", role: .cancel) { password = "" }
         } message: { _ in
             Text("Kept on this device behind Face ID, and sent only when you approve.")
@@ -87,6 +89,6 @@ struct ApprovalCard: View {
         } catch {
             self.error = error.localizedDescription
         }
-        await onAnswer()
+        await store.refreshApprovals()
     }
 }

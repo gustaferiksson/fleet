@@ -181,14 +181,15 @@ Only system-domain daemons (`/Library/LaunchDaemons`), excluding `dev.gustaf.fle
 Off by default. `fleet install --approvals` sets `approvals` in `config.json`, and the agent then relays the Mac's own dialogs to the app, so an unattended Mac needs no screen sharing for them:
 
 - Every window of the processes macOS shows its own dialogs with: permissions, the ones that lead to System Settings, download warnings, and password, keychain and Touch ID prompts. They are recognised by their full path.
-- Alerts and sheets of any other app, shown with the app's name, when they hold nothing but text, checkboxes and buttons. A window with other controls, such as a file picker, is left out.
+- Alerts and sheets of any other app, shown with the app's name, when they hold nothing but text, checkboxes (shown with their state) and buttons. A window with other controls, such as a file picker, is left out.
 - 1Password's CLI prompt, by its Cancel and Authorize buttons.
 - For a permission that is a switch in System Settings, the button reads Allow in System Settings. The helper quits System Settings, presses it and turns on the one switch with the asking app's name; two with the same name fail. System Settings then asks for the password in a dialog of its own.
-- The agent starts `fleet approvals-helper <uid>` in the logged-in user's session with `launchctl asuser` and talks to it over its stdin and stdout. The helper drops to that user and reads and presses the dialogs through Accessibility. No socket or LaunchAgent is involved, so another program cannot pose as the helper and ask for a password.
+- The agent starts `fleet approvals-helper <uid>` in the logged-in user's session with `launchctl asuser` and talks to it over its stdin and stdout. The helper refuses to start for anyone but root, so no other program can use its Accessibility grant, then drops to that user and reads and presses the dialogs. No socket or LaunchAgent is involved, so another program cannot pose as the helper and ask for a password. It stops when another user takes over the screen, and the agent starts a new one for them.
 - The Mac asks once for Accessibility for `fleet`. The grant follows the binary's Developer ID signature, so it survives updates.
 - Nothing is approved automatically. Every answer is a request signed by an action key (Face ID) and names the random id a dialog gets when the helper first sees it; a dialog whose words or buttons change gets a new id.
-- The Mac's password is kept in the device's keychain behind Face ID, sent inside the signed request over the pinned connection, and never stored or logged on the Mac. The helper fills it only into `SecurityAgent`, `coreautha` and System Settings; another app's password dialog is never offered, because any app can draw one. The device forgets the password when the Mac turns it down.
+- The Mac's password is kept in the device's keychain behind Face ID, sent inside the signed request over the pinned connection, and never stored or logged on the Mac. The helper fills it only into `SecurityAgent`, `coreautha` and the Modify Settings sheet of System Settings; another app's password dialog is never offered, because any app can draw one. The device forgets the password when the Mac turns it down.
 - `/status` carries only `needsApproval`, true once a dialog has been open for 15 s and nobody has used the Mac for a minute, so watchers and pushes never learn what is being asked and a Mac in use sends none.
+- Buttons that decline, the System Settings switches and 1Password's prompt are recognised by their English text, so the Mac has to run in English.
 - macOS hides dialogs from every program while the screen is locked, so an unattended Mac has to stay logged in and unlocked.
 
 ## Security

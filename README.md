@@ -67,7 +67,7 @@ To answer the permission and password dialogs of a Mac nobody sits at, run this 
 sudo fleet install --approvals
 ```
 
-The Mac has to stay logged in and unlocked. Its password stays on your iPhone behind Face ID and is only sent when you approve.
+The Mac has to run in English and stay logged in and unlocked. Its password stays on your iPhone behind Face ID and is only sent when you approve.
 
 ### The app
 
