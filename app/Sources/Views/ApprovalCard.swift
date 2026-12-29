@@ -38,6 +38,11 @@ struct ApprovalCard: View {
 struct ApprovalSheet: View {
     @Environment(HostStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    #if os(macOS)
+    @Environment(\.appearsActive) private var appearsActive
+    #else
+    private let appearsActive = true
+    #endif
     let host: Host
     let dialog: Approvals.Dialog
     @State private var isAnswering = false
@@ -91,17 +96,18 @@ struct ApprovalSheet: View {
                 .padding(.bottom, 16)
             }
             #if os(macOS)
-            .frame(minWidth: 420, idealWidth: 480, minHeight: 420, idealHeight: 480)
+            .frame(width: 420, height: 320)
             #endif
             .navigationTitle(host.displayName)
             .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", systemImage: "xmark", role: .cancel) { dismiss() }
+                    Button(role: .close) { dismiss() }
                 }
             }
         }
         .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
         // A dialog that opens as you tap must not take the tap.
         .task {
             try? await Task.sleep(for: .milliseconds(700))
@@ -125,12 +131,12 @@ struct ApprovalSheet: View {
                 .minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity)
 
-            if Approvals.refuses(button) {
+            if button == dialog.buttons.last(where: { !Approvals.refuses($0) }) {
+                Button { Task { await answer(button) } } label: { label.foregroundStyle(appearsActive ? Color.canvas : .primary) }
+                    .buttonStyle(.borderedProminent)
+            } else {
                 Button { Task { await answer(button) } } label: { label }
                     .buttonStyle(.bordered)
-            } else {
-                Button { Task { await answer(button) } } label: { label.foregroundStyle(Color.canvas) }
-                    .buttonStyle(.borderedProminent)
             }
         }
     }
