@@ -9,13 +9,15 @@ import (
 	"testing"
 
 	"github.com/gustaferiksson/fleet/internal/approvals"
+	"github.com/gustaferiksson/fleet/internal/fleettest"
 )
 
 type fakeApprover struct {
-	dialogs []approvals.Dialog
-	waiting bool
-	changed chan struct{}
-	answers []approvals.Answer
+	dialogs  []approvals.Dialog
+	waiting  bool
+	changed  chan struct{}
+	answers  []approvals.Answer
+	settings approvals.Settings
 }
 
 func (a *fakeApprover) State() approvals.State {
@@ -34,6 +36,11 @@ func (a *fakeApprover) Answer(_ context.Context, answer approvals.Answer) error 
 	if answer.Password == "wrong" {
 		return approvals.ErrRejected
 	}
+	return nil
+}
+
+func (a *fakeApprover) Set(settings approvals.Settings) error {
+	a.settings = settings
 	return nil
 }
 
@@ -64,6 +71,17 @@ func TestApprovalsAccess(t *testing.T) {
 	}
 	if rec := e.do(e.watcher, "POST", "/approvals", answer); rec.Code != http.StatusForbidden {
 		t.Fatalf("watcher answered: %d", rec.Code)
+	}
+	for _, key := range []fleettest.Signer{e.read, e.watcher} {
+		if rec := e.do(key, "PUT", "/approvals", `{"notifyAfter":3600}`); rec.Code != http.StatusForbidden {
+			t.Fatalf("a key without the action role changed the settings: %d", rec.Code)
+		}
+	}
+	if rec := e.do(e.action, "PUT", "/approvals", `{"notifyAfter":60}`); rec.Code != http.StatusNoContent || approver.settings.NotifyAfter != 60 {
+		t.Fatalf("action key: %d, settings %+v", rec.Code, approver.settings)
+	}
+	if rec := e.do(e.action, "PUT", "/approvals", `{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("settings without a delay: %d", rec.Code)
 	}
 	if len(approver.answers) != 0 {
 		t.Fatalf("answers reached the Mac: %+v", approver.answers)

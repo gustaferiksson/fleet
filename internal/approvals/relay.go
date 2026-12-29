@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	noticeAfter  = 15 * time.Second
-	answerWithin = 30 * time.Second
-	restartAfter = 5 * time.Second
+	defaultNotifyAfter = 20
+	answerWithin       = 30 * time.Second
+	restartAfter       = 5 * time.Second
 )
 
 var (
@@ -36,8 +36,13 @@ type Dialog struct {
 type State struct {
 	Trusted bool     `json:"trusted"`
 	Locked  bool     `json:"locked"`
-	InUse   bool     `json:"inUse"`
+	UsedAt  int64    `json:"usedAt,omitempty"`
 	Dialogs []Dialog `json:"dialogs"`
+	Settings
+}
+
+type Settings struct {
+	NotifyAfter int `json:"notifyAfter"`
 }
 
 type Answer struct {
@@ -58,19 +63,53 @@ type line struct {
 }
 
 type Relay struct {
-	answering sync.Mutex
+	settingsPath string
+	answering    sync.Mutex
 
 	mu       sync.Mutex
+	settings Settings
 	request  int
 	result   chan string
 	state    State
-	openedAt map[string]time.Time
+	idleFrom map[string]time.Time
+	waiting  bool
+	due      *time.Timer
 	helper   io.Writer
 	changed  chan struct{}
 }
 
-func NewRelay() *Relay {
-	return &Relay{openedAt: map[string]time.Time{}, changed: make(chan struct{})}
+func NewRelay(settingsPath string) *Relay {
+	settings := Settings{NotifyAfter: defaultNotifyAfter}
+	data, err := os.ReadFile(settingsPath)
+	if err == nil {
+		err = json.Unmarshal(data, &settings)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("approvals settings: %v", err)
+	}
+
+	r := &Relay{settingsPath: settingsPath, settings: settings, changed: make(chan struct{})}
+	r.due = time.AfterFunc(time.Hour, r.recheck)
+	return r
+}
+
+func (r *Relay) Set(settings Settings) error {
+	data, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := os.WriteFile(r.settingsPath+".tmp", data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(r.settingsPath+".tmp", r.settingsPath); err != nil {
+		return err
+	}
+	r.settings = settings
+	r.recheckLocked()
+	return nil
 }
 
 func (r *Relay) Run(ctx context.Context) {
@@ -135,29 +174,49 @@ func (r *Relay) update(state State, helper io.Writer) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	openedAt := map[string]time.Time{}
+	idleFrom := map[string]time.Time{}
 	for _, dialog := range state.Dialogs {
-		at, known := r.openedAt[dialog.ID]
+		from, known := r.idleFrom[dialog.ID]
 		if !known {
-			at = time.Now()
-			time.AfterFunc(noticeAfter, r.announce)
+			from = time.Now()
 		}
-		openedAt[dialog.ID] = at
+		if usedAt := time.Unix(state.UsedAt, 0); r.untilNotice(from) > 0 && usedAt.After(from) {
+			from = usedAt
+		}
+		idleFrom[dialog.ID] = from
 	}
 
-	r.state, r.openedAt, r.helper = state, openedAt, helper
-	r.announceLocked()
+	r.state, r.idleFrom, r.helper = state, idleFrom, helper
+	r.recheckLocked()
 }
 
-func (r *Relay) announce() {
+func (r *Relay) untilNotice(idleFrom time.Time) time.Duration {
+	return time.Duration(r.settings.NotifyAfter)*time.Second - time.Since(idleFrom)
+}
+
+func (r *Relay) recheck() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.announceLocked()
+	r.recheckLocked()
 }
 
-func (r *Relay) announceLocked() {
-	close(r.changed)
-	r.changed = make(chan struct{})
+func (r *Relay) recheckLocked() {
+	waiting, next := false, time.Hour
+	for _, from := range r.idleFrom {
+		left := r.untilNotice(from)
+		if left <= 0 {
+			waiting = true
+			continue
+		}
+		next = min(next, left)
+	}
+	r.due.Reset(next)
+
+	if waiting != r.waiting {
+		r.waiting = waiting
+		close(r.changed)
+		r.changed = make(chan struct{})
+	}
 }
 
 func (r *Relay) Changed() <-chan struct{} {
@@ -169,18 +228,13 @@ func (r *Relay) Changed() <-chan struct{} {
 func (r *Relay) State() State {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return State{Trusted: r.state.Trusted, Locked: r.state.Locked, InUse: r.state.InUse, Dialogs: append([]Dialog{}, r.state.Dialogs...)}
+	return State{Trusted: r.state.Trusted, Locked: r.state.Locked, Dialogs: append([]Dialog{}, r.state.Dialogs...), Settings: r.settings}
 }
 
 func (r *Relay) Waiting() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, at := range r.openedAt {
-		if !r.state.InUse && time.Since(at) >= noticeAfter {
-			return true
-		}
-	}
-	return false
+	return r.waiting
 }
 
 func (r *Relay) Answer(ctx context.Context, answer Answer) error {

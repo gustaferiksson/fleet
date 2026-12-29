@@ -5,6 +5,7 @@ struct HostEditView: View {
     @Environment(HostStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var host: Host
+    @State private var notifyAfter: Int?
     @State private var newGroup = ""
     @State private var isNamingGroup = false
     @State private var isConfirmingRemoval = false
@@ -81,6 +82,20 @@ struct HostEditView: View {
                         : "Turn off for a laptop. It shows as asleep when it goes away.")
                 }
 
+                if let current = store.approvals[host.id]?.notifyAfter {
+                    Section {
+                        Picker("Notify About Dialogs", selection: Binding(get: { notifyAfter ?? current }, set: { notifyAfter = $0 })) {
+                            Text("Right Away").tag(0)
+                            Text("After 20 Seconds").tag(20)
+                            Text("After 1 Minute").tag(60)
+                            Text("After 5 Minutes").tag(300)
+                            Text("After 15 Minutes").tag(900)
+                        }
+                    } footer: {
+                        Text("Using the Mac restarts the wait. Right Away notifies you even while you use it.")
+                    }
+                }
+
                 Section {
                     Button("Remove Host", role: .destructive) { isConfirmingRemoval = true }
                         .confirmationDialog("Remove \(host.displayName)?", isPresented: $isConfirmingRemoval, titleVisibility: .visible) {
@@ -110,7 +125,7 @@ struct HostEditView: View {
                     if isSaving {
                         ProgressView()
                     } else {
-                        Button("Save", systemImage: "checkmark") { Task { await submit { try await store.update(host) } } }
+                        Button("Save", systemImage: "checkmark") { Task { await submit { try await store.update(host, notifyAfter: notifyAfter) } } }
                     }
                 }
             }

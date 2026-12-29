@@ -12,10 +12,15 @@ struct Approvals: Codable, Equatable {
     let trusted: Bool
     let locked: Bool
     let dialogs: [Dialog]
+    let notifyAfter: Int?
 
     static func refuses(_ button: String) -> Bool {
         ["Don\u{2019}t Allow", "Deny", "Cancel", "Not Now", "Later", "Ignore"].contains(button)
     }
+}
+
+struct ApprovalSettings: Codable {
+    let notifyAfter: Int
 }
 
 struct ApprovalAnswer: Codable {

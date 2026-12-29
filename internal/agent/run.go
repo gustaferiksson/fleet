@@ -41,7 +41,7 @@ func Run(ctx context.Context, cfg Config, paths Paths, host Host, version string
 
 	var approver Approver
 	if cfg.Approvals {
-		relay := approvals.NewRelay()
+		relay := approvals.NewRelay(filepath.Join(paths.State, "approvals.json"))
 		go relay.Run(ctx)
 		approver = relay
 	}

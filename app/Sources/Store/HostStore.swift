@@ -370,8 +370,12 @@ final class HostStore {
         }
     }
 
-    func update(_ host: Host) async throws {
-        let actionKey: (any SigningKey)? = try await watchers.isEmpty ? nil : self.actionKey(reason: "Change \(host.displayName) on your watchers.")
+    func update(_ host: Host, notifyAfter: Int? = nil) async throws {
+        let actionKey: (any SigningKey)? = try await watchers.isEmpty && notifyAfter == nil ? nil : self.actionKey(reason: "Change \(host.displayName).")
+        if let actionKey, let notifyAfter {
+            try await AgentClient(address: host.address, spkiId: host.spkiId).setApprovals(ApprovalSettings(notifyAfter: notifyAfter), signedBy: actionKey)
+            await refreshApprovals()
+        }
         guard let index = hosts.firstIndex(where: { $0.id == host.id }) else { return }
 
         hosts[index] = host

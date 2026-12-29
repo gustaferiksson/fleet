@@ -16,6 +16,7 @@ final class DemoFleet {
     private var peers = hosts.map { Peer(name: $0.name, addr: $0.address, spki: $0.spkiId, group: $0.group, device: $0.device, quiet: $0.quiet == true, label: $0.label) }
     private var restarts: [String: Date] = [:]
     private var reboots: [String: Date] = [:]
+    private var notifyAfter = 20
     private var dialogs = [
         Approvals.Dialog(id: "downloads", app: nil, text: ["\u{201C}node\u{201D} would like to access files in your Downloads folder."], buttons: ["Don\u{2019}t Allow", "Allow"], needsPassword: false),
     ]
@@ -52,7 +53,9 @@ final class DemoFleet {
             guard let service = try JSONDecoder().decode([String: String].self, from: body)["service"] else { throw URLError(.badServerResponse) }
             restarts["\(host)/\(service)"] = .now
         case ("GET", "/approvals"):
-            return try encoder.encode(Approvals(trusted: true, locked: false, dialogs: dialogs))
+            return try encoder.encode(Approvals(trusted: true, locked: false, dialogs: dialogs, notifyAfter: notifyAfter))
+        case ("PUT", "/approvals"):
+            notifyAfter = try JSONDecoder().decode(ApprovalSettings.self, from: body).notifyAfter
         case ("POST", "/approvals"):
             let answer = try JSONDecoder().decode(ApprovalAnswer.self, from: body)
             dialogs.removeAll { $0.id == answer.id }
