@@ -369,9 +369,9 @@ struct HostMetrics: View {
                         Text(reading.detail)
                             .font(.caption)
                             .monospacedDigit()
-                            .multilineTextAlignment(.center)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                             .opacity(0.86)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 14)
@@ -396,9 +396,13 @@ struct HostMetrics: View {
         ]
     }
 
-    private func amount(_ used: Int64, of total: Int64, style: ByteCountFormatStyle.Style) -> String {
-        let used = used.formatted(.byteCount(style: style))
-        let total = total.formatted(.byteCount(style: style))
+    private func amount(_ used: Int64, of total: Int64, style: ByteCountFormatter.CountStyle) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = style
+        // Three digits instead of two decimals, so a disk's sizes fit on one line.
+        formatter.isAdaptive = false
+        let used = formatter.string(fromByteCount: used)
+        let total = formatter.string(fromByteCount: total)
         guard let unit = total.split(whereSeparator: \.isWhitespace).last, used.hasSuffix(unit) else { return "\(used) of \(total)" }
         return "\(used.dropLast(unit.count).trimmingCharacters(in: .whitespaces)) of \(total)"
     }
