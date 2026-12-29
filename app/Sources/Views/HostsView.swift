@@ -16,7 +16,8 @@ struct HostsView: View {
     @State private var isEnrolling = false
     @State private var isShowingSettings = false
     @State private var editing: Host?
-    @State private var columns = 2
+    @State private var width: CGFloat = 400
+    @State private var troubledGroups: Set<String> = []
     @State private var error: String?
     @FocusState private var focusedHost: Host.ID?
     @AppStorage("groupsByTag") private var groupsByTag = false
@@ -38,9 +39,11 @@ struct HostsView: View {
                 Text(error ?? "")
             }
             .task {
+                await refresh()
                 while !Task.isCancelled {
-                    await store.refresh()
                     try? await Task.sleep(for: .seconds(30))
+                    await store.refresh()
+                    await store.refreshTraces()
                 }
             }
             #if os(iOS)
@@ -49,7 +52,7 @@ struct HostsView: View {
                 update = available
             }
             #endif
-            .refreshable { await store.refresh() }
+            .refreshable { await refresh() }
             .onChange(of: store.openedLink, initial: true) { openLink() }
             .onChange(of: store.hosts) {
                 closeRemovedHosts()
@@ -67,7 +70,7 @@ struct HostsView: View {
         #else
         NavigationSplitView(preferredCompactColumn: $column) {
             hostList
-                .navigationSplitViewColumnWidth(min: 340, ideal: 380, max: 420)
+                .navigationSplitViewColumnWidth(min: 340, ideal: 400, max: 420)
                 // The sidebar material dims secondary text below a readable contrast.
                 .environment(\.backgroundMaterial, nil)
         } detail: {
@@ -107,43 +110,19 @@ struct HostsView: View {
     private var hostList: some View {
         ScrollView {
             if !store.hosts.isEmpty {
-                VStack(alignment: .leading, spacing: 26) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        #if os(macOS)
-                        Text("Hosts")
-                            .font(.largeTitle.bold())
-                        #endif
-                        FleetSummary(
-                            hosts: store.hosts.map { ($0.displayName, store.health(of: $0)) },
-                            checkedAt: store.refreshedAt
-                        )
+                GlassEffectContainer(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        notices
+                        cards
                     }
-                    .padding(.horizontal, 4)
-
-                    notices
-
-                    ForEach(groups, id: \.name) { group in
-                        VStack(alignment: .leading, spacing: 12) {
-                            if !group.name.isEmpty {
-                                Text(group.name)
-                                    .font(.title3.bold())
-                                    .padding(.horizontal, 4)
-                                    .accessibilityAddTraits(.isHeader)
-                            }
-                            let small = group.hosts.filter { store.smallHosts.contains($0.id) }
-                            let large = group.hosts.filter { !small.contains($0) }
-                            ForEach([large, small].filter { !$0.isEmpty }, id: \.first?.id) { grid(of: $0) }
-                        }
-                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 20)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
             }
         }
         .frame(maxWidth: .infinity)
-        .onGeometryChange(for: Int.self) { proxy in
-            proxy.size.width < 600 ? 2 : Int(proxy.size.width / 220)
-        } action: { columns = $0 }
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .backdrop()
         .overlay {
             if store.hosts.isEmpty {
@@ -152,6 +131,7 @@ struct HostsView: View {
                 } description: {
                     if !store.isDemo {
                         Text("Run fleet install on a server, then scan the code it prints.")
+                            .foregroundStyle(Color.primary.opacity(0.85))
                     }
                 } actions: {
                     if store.isDemo {
@@ -173,14 +153,17 @@ struct HostsView: View {
         .onChange(of: focusedHost) {
             if NSApp.currentEvent?.type != .keyDown { focusedHost = nil }
         }
+        #else
+        .toolbarTitleDisplayMode(.inline)
         #endif
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button("Settings", systemImage: "gearshape") { isShowingSettings = true }
             }
-            #if os(macOS)
-            ToolbarSpacer(.flexible)
-            #endif
+            if !store.hosts.isEmpty {
+                ToolbarItem(placement: .principal) { overallStatus }
+                    .sharedBackgroundVisibility(.hidden)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button("History", systemImage: "clock.arrow.circlepath") { show([.history]) }
             }
@@ -199,7 +182,7 @@ struct HostsView: View {
                 Button("Exit Demo") { demo = nil }
             }
             .padding(16)
-            .background(Color.card, in: .rect(cornerRadius: 26))
+            .glassCard()
         }
 
         #if os(iOS)
@@ -208,7 +191,7 @@ struct HostsView: View {
                 Label("Update to Fleet \(update.version)", systemImage: "arrow.down.circle")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
-                    .background(Color.card, in: .rect(cornerRadius: 26))
+                    .glassCard()
             }
         }
         #endif
@@ -218,7 +201,7 @@ struct HostsView: View {
                 WatcherDelayRow(lastSeen: delayedWatcher.lastSeen, hasPush: store.hasPush)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
-                    .background(Color.card, in: .rect(cornerRadius: 26))
+                    .glassCard()
             }
             .buttonStyle(.plain)
         }
@@ -234,7 +217,7 @@ struct HostsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
-                .background(Color.card, in: .rect(cornerRadius: 26))
+                .glassCard()
             }
             .buttonStyle(.plain)
         }
@@ -243,11 +226,91 @@ struct HostsView: View {
     private var groups: [(name: String, hosts: [Host])] {
         Dictionary(grouping: store.hosts) { host in (groupsByTag ? store.readings[host.name]?.status?.tagGroup : nil) ?? host.group ?? "" }
             .map { (name: $0.key, hosts: $0.value) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .sorted { left, right in
+                let isTroubled = troubledGroups.contains(left.name)
+                guard isTroubled == troubledGroups.contains(right.name) else { return isTroubled }
+                return left.name.localizedStandardCompare(right.name) == .orderedAscending
+            }
+    }
+
+    private var overallStatus: some View {
+        let headline = FleetHeadline(hosts: store.hosts.map { ($0.displayName, store.health(of: $0)) })
+        let age = Date.now.timeIntervalSince(store.refreshedAt ?? .now)
+        let isOutdated = headline.health != .offline && age > 120
+        let isUrgent = !isOutdated && headline.health.needsAttention
+        let affected = isOutdated ? nil : groups.flatMap(\.hosts).first { store.health(of: $0).needsAttention || store.health(of: $0) == .rebooting }
+
+        return Button {
+            if let affected { show([.host(affected)]) }
+        } label: {
+            VStack(spacing: 1) {
+                Text("Hosts")
+                    .font(.headline)
+                HStack(spacing: 3) {
+                    Image(systemName: isOutdated ? "clock" : headline.health == .ok ? "checkmark.circle" : headline.health.symbol)
+                    if isOutdated {
+                        Text("Checked \(Duration.seconds(age).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1))) ago")
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            Text(headline.title)
+                                .fixedSize()
+                            Text(headline.health.title)
+                        }
+                    }
+                }
+                .font(.footnote.weight(isUrgent ? .semibold : .medium))
+                .foregroundStyle(isUrgent ? headline.health.color : .primary.opacity(0.85))
+            }
+            .lineLimit(1)
+            .frame(minHeight: 44)
+            .dynamicTypeSize(...DynamicTypeSize.large)
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(affected != nil)
+    }
+
+    @ViewBuilder
+    private var cards: some View {
+        let hosts = groups.flatMap(\.hosts)
+
+        if width >= 1_120, !typeSize.isAccessibilitySize, hosts.count <= Int((width - 28) / 204), store.smallHosts.isDisjoint(with: hosts.map(\.id)) {
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                GridRow {
+                    ForEach(groups, id: \.name) { group in
+                        Text(group.name)
+                            .font(.title3.bold())
+                            .fixedSize()
+                            .padding(.horizontal, 4)
+                            .accessibilityAddTraits(.isHeader)
+                            .gridCellColumns(group.hosts.count)
+                    }
+                }
+                GridRow {
+                    ForEach(hosts) { host in
+                        tile(for: host, peers: hosts, isWide: false)
+                            .frame(minWidth: 0, maxWidth: 340)
+                    }
+                }
+            }
+        } else {
+            ForEach(groups, id: \.name) { group in
+                VStack(alignment: .leading, spacing: 8) {
+                    if !group.name.isEmpty {
+                        Text(group.name)
+                            .font(.title3.bold())
+                            .padding(.horizontal, 4)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    let small = group.hosts.filter { store.smallHosts.contains($0.id) }
+                    let large = group.hosts.filter { !small.contains($0) }
+                    ForEach([large, small].filter { !$0.isEmpty }, id: \.first?.id) { grid(of: $0) }
+                }
+            }
+        }
     }
 
     private func grid(of hosts: [Host]) -> some View {
-        let columns = typeSize.isAccessibilitySize ? 1 : columns
+        let columns = typeSize.isAccessibilitySize || width < 372 ? 1 : width < 600 ? 2 : Int(width / 220)
         let rows = stride(from: 0, to: hosts.count, by: columns).map { Array(hosts[$0..<min($0 + columns, hosts.count)]) }
 
         return Grid(horizontalSpacing: 12, verticalSpacing: 12) {
@@ -255,7 +318,7 @@ struct HostsView: View {
                 let isWide = columns == 2 && row.count == 1
                 GridRow {
                     ForEach(row) { host in
-                        tile(for: host, isWide: isWide)
+                        tile(for: host, peers: row, isWide: isWide)
                             .gridCellColumns(isWide ? 2 : 1)
                     }
                     if !isWide {
@@ -269,15 +332,25 @@ struct HostsView: View {
         }
     }
 
-    private func tile(for host: Host, isWide: Bool) -> some View {
+    private func tile(for host: Host, peers: [Host], isWide: Bool) -> some View {
         let isSelected = if case .host(let shown) = path.first { sizeClass == .regular && shown.id == host.id } else { false }
         let isSmall = store.smallHosts.contains(host.id)
+        let hasLaptop = peers.contains { store.model(of: $0) == .macBookPro14 }
+        let scale = width >= 1_120 ? 1.29 : width >= 470 ? 1.18 : 1
         return Button { show([.host(host)]) } label: {
-            HostTile(summary: store.summary(of: host), isWide: isWide, isSmall: isSmall)
-                .overlay {
-                    RoundedRectangle(cornerRadius: isSmall ? 20 : 26)
-                        .strokeBorder(.tint, lineWidth: isSelected ? 2 : 0)
-                }
+            HostTile(
+                summary: store.summary(of: host),
+                trace: store.traces[host.id],
+                peers: peers.map(store.summary),
+                isWide: isWide,
+                isSmall: isSmall,
+                scale: scale,
+                photoHeight: (hasLaptop ? 103 : 64) * scale
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 24)
+                    .strokeBorder(.tint, lineWidth: isSelected ? 2 : 0)
+            }
         }
         .buttonStyle(.plain)
         .focused($focusedHost, equals: host.id)
@@ -294,6 +367,12 @@ struct HostsView: View {
         guard let primary = store.watchers.first(where: \.isPrimary), let sighting = store.sightings[primary.id] else { return nil }
         guard let lastSeen = sighting.lastSeen, lastSeen > .now - 180 else { return sighting }
         return nil
+    }
+
+    private func refresh() async {
+        await store.refresh()
+        troubledGroups = Set(groups.filter { $0.hosts.contains { store.health(of: $0).needsAttention } }.map(\.name))
+        await store.refreshTraces()
     }
 
     private func openLink() {
@@ -324,43 +403,6 @@ struct HostsView: View {
         } catch {
             self.error = error.localizedDescription
         }
-    }
-}
-
-struct FleetSummary: View {
-    let hosts: [(name: String, health: HostHealth)]
-    let checkedAt: Date?
-
-    var body: some View {
-        let headline = FleetHeadline(hosts: hosts)
-        HStack(spacing: 12) {
-            Image(systemName: headline.health == .unreachable ? "xmark.circle.fill" : headline.health.symbol)
-                .font(.largeTitle)
-                .foregroundStyle(headline.health.color)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(headline.title)
-                    .font(.title2.bold())
-
-                HStack {
-                    Text("\(hosts.count) \(hosts.count == 1 ? "host" : "hosts")")
-                    Spacer()
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        if let checked = checked(at: context.date) { Text(checked) }
-                    }
-                }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func checked(at date: Date) -> String? {
-        guard let checkedAt else { return nil }
-
-        let elapsed = date.timeIntervalSince(checkedAt)
-        return elapsed < 5 ? "Checked just now" : "Checked \(Duration.seconds(elapsed).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1))) ago"
     }
 }
 

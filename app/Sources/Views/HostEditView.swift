@@ -20,8 +20,8 @@ struct HostEditView: View {
             Form {
                 Section {
                     VStack(spacing: 12) {
-                        DevicePhoto(model: store.model(of: host), health: .ok)
-                            .frame(width: 220, height: 112)
+                        DevicePhoto(model: store.model(of: host), health: .ok, scale: 1.4)
+                            .frame(height: 140)
                         Text(store.model(of: host)?.title ?? store.readings[host.name]?.status?.model ?? "Unknown Device")
                             .font(.footnote)
                             .foregroundStyle(.secondary)

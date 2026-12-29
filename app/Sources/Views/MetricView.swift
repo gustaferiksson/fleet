@@ -9,7 +9,7 @@ struct MetricView: View {
     @State private var samples: [String: [MetricSample]]
     @State private var error: String?
     @State private var selection: Date?
-    @AppStorage("metricSpan") private var span = MetricSpan.day
+    @State private var span = MetricSpan.day
 
     init(host: Host, metric: Metric, samples: [String: [MetricSample]] = [:]) {
         self.host = host

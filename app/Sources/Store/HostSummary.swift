@@ -7,29 +7,69 @@ struct HostSummary: Identifiable {
     let status: HostStatus?
     let alerts: [HostAlert]
     let lastSeen: Date?
+    let isReachable: Bool
 
     var id: String { host.id }
+
+    var isReporting: Bool {
+        guard status != nil, isReachable else { return false }
+        if case .failing = health { return true }
+        return health == .ok
+    }
+
+    var lastSeenText: String? {
+        lastSeen.map { "Last seen \(Duration.seconds(max(Date.now.timeIntervalSince($0), 1)).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1))) ago" }
+    }
 
     var problem: String? {
         guard case .failing(1) = health else { return nil }
 
         guard let alert = alerts.first(where: { $0.kind != "unreachable" }) else {
-            return status?.services.first { $0.state == .failed }.map { "\($0.name) failing" }
+            return status?.services.first { $0.state == .failed }.map { "\($0.name) failed" }
         }
-        return alert.service.map { "\(Service.displayName(of: $0)) failing" } ?? alert.summary
+        return alert.service.map { "\(Service.displayName(of: $0)) \(alert.kind == "crash-loop" ? "crash looping" : "failed")" } ?? alert.summary
     }
 
-    var usage: String? { usage(above: 0) }
+    var issue: String? {
+        switch health {
+        case .ok:
+            return nil
+        case .failing:
+            let since = alerts.first { $0.kind != "unreachable" }?.since ?? status?.services.first { $0.state == .failed }?.since
+            guard let problem, let since else { return problem ?? health.title }
+            return "\(problem) \(Duration.seconds(max(Date.now.timeIntervalSince(since), 1)).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1)))"
+        case .offline:
+            return lastSeenText ?? health.title
+        case .unreachable, .asleep, .rebooting, .unknown:
+            return health.title
+        }
+    }
 
-    var highUsage: String? { usage(above: 0.8) }
+    var spec: String? {
+        guard let status else { return nil }
 
-    private func usage(above threshold: Double) -> String? {
+        // Linux reports less memory than the machine has, because the kernel keeps some for itself.
+        let gibibytes = Double(status.memory.totalBytes) / 1_073_741_824
+        let step = gibibytes < 1 ? 0.25 : gibibytes < 8 ? 1 : gibibytes <= 32 ? 2 : 4
+        let nominal = (gibibytes / step).rounded(.up) * step
+        let memory = nominal < 1 ? "\(Int(nominal * 1_024)) MB" : "\(Int(nominal)) GB"
+        return status.cpu.map { "\($0.cores) \($0.cores == 1 ? "core" : "cores") · \(memory)" } ?? memory
+    }
+
+    var highDisk: String? {
+        guard let status, isReporting, problem?.hasPrefix("Disk") != true else { return nil }
+
+        let fraction = Double(status.disk.usedBytes) / Double(max(status.disk.totalBytes, 1))
+        return fraction > 0.8 ? "Disk \(fraction.formatted(.percent.precision(.fractionLength(0))))" : nil
+    }
+
+    var highUsage: String? {
         guard let status else { return nil }
 
         let parts = [
             ("Disk", Double(status.disk.usedBytes) / Double(max(status.disk.totalBytes, 1))),
             ("Memory", Double(status.memory.usedBytes) / Double(max(status.memory.totalBytes, 1))),
-        ].filter { $0.1 > threshold }
+        ].filter { $0.1 > 0.8 }
         return parts.isEmpty ? nil : parts.map { "\($0.0) \($0.1.formatted(.percent.precision(.fractionLength(0))))" }.joined(separator: ", ")
     }
 
@@ -46,23 +86,22 @@ struct FleetHeadline {
     let title: String
 
     init(hosts: [(name: String, health: HostHealth)]) {
-        let unreachable = hosts.filter { $0.health == .unreachable }
-        let failing = hosts.compactMap { host -> (name: String, count: Int)? in
-            guard case .failing(let count) = host.health else { return nil }
-            return (host.name, count)
-        }
+        let troubled = hosts.filter(\.health.needsAttention)
+        let unreachable = troubled.filter { $0.health == .unreachable }
         let rebooting = hosts.filter { $0.health == .rebooting }
 
-        if let first = unreachable.first {
-            health = .unreachable
-            title = unreachable.count == 1 ? "\(first.name) unreachable" : "\(unreachable.count) hosts unreachable"
-        } else if let first = failing.first {
-            let total = failing.map(\.count).reduce(0, +)
-            health = .failing(total)
-            title = failing.count == 1 ? "\(total) failing on \(first.name)" : "\(total) failing on \(failing.count) hosts"
+        if hosts.contains(where: { $0.health == .offline }) {
+            health = .offline
+            title = "Not connected"
+        } else if let first = troubled.first, troubled.count == 1 {
+            health = first.health
+            title = "\(first.name) \(unreachable.isEmpty ? "failing" : "unreachable")"
+        } else if let first = troubled.first {
+            health = unreachable.first?.health ?? first.health
+            title = "\(troubled.count) \(unreachable.isEmpty ? "failing" : unreachable.count == troubled.count ? "unreachable" : "need attention")"
         } else if let first = rebooting.first {
             health = .rebooting
-            title = rebooting.count == 1 ? "\(first.name) rebooting" : "\(rebooting.count) hosts rebooting"
+            title = rebooting.count == 1 ? "\(first.name) rebooting" : "\(rebooting.count) rebooting"
         } else if hosts.contains(where: { $0.health == .unknown }) {
             health = .unknown
             title = "Checking"

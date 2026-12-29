@@ -545,9 +545,9 @@ struct Shot {
 }
 
 let shots = [
-    Shot(name: "thinkcentre-m720q", device: 0, azimuth: 0.50, elevation: 0.36, distance: 62, tangent: 0.115, target: [0, -0.1, 0], size: (1800, 900), exposure: 1.35, top: 0.9, left: 3.4, right: 6.0, front: 3.6),
-    Shot(name: "pi-zero-2-w", device: 1, azimuth: -0.42, elevation: 0.80, distance: 24, tangent: 0.116, target: [0, 0, 0.05], size: (1800, 1300), exposure: 0.74, top: 1.2, left: 2.6, right: 2.4, front: 0.9),
-    Shot(name: "pi-4", device: 5, azimuth: 0.52, elevation: 0.62, distance: 34, tangent: 0.135, target: [0, 0, 0], size: (1800, 1300), exposure: 0.8, top: 1.2, left: 2.6, right: 3.0, front: 2.6),
+    Shot(name: "thinkcentre-m720q", device: 0, azimuth: 0, elevation: 0.17, distance: 62, tangent: 0.115, target: [0, -0.1, 0], size: (1800, 900), exposure: 2.1, top: 1.15, left: 3.4, right: 6.0, front: 5.2),
+    Shot(name: "pi-zero-2-w", device: 1, azimuth: 0, elevation: 1.03, distance: 24, tangent: 0.116, target: [0, 0, 0.05], size: (1800, 1300), exposure: 0.74, top: 1.2, left: 2.6, right: 2.4, front: 0.9),
+    Shot(name: "pi-4", device: 5, azimuth: 0, elevation: 0.80, distance: 34, tangent: 0.135, target: [0, 0, 0], size: (1800, 1300), exposure: 0.8, top: 1.2, left: 2.6, right: 3.0, front: 2.6),
     Shot(name: "macbook-pro-14", device: 2, azimuth: 0, elevation: 0.16, distance: 105, tangent: 0.132, target: [0, -1.6, -2], size: (1800, 1300), exposure: 1.0, top: 3.0, left: 1.6, right: 2.0, front: 0.0),
     Shot(name: "macbook-pro-14-asleep", device: 3, azimuth: 0, elevation: 0.16, distance: 105, tangent: 0.132, target: [0, -1.6, -2], size: (1800, 1300), exposure: 1.0, top: 3.0, left: 1.6, right: 2.0, front: 0.0),
     Shot(name: "mac-mini", device: 4, azimuth: 0, elevation: 0.30, distance: 48, tangent: 0.098, target: [0, 0, 0], size: (1800, 1000), exposure: 1.02, top: 1.8, left: 1.35, right: 1.7, front: 1.75),

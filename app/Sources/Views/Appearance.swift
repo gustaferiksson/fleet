@@ -9,8 +9,10 @@ enum Backdrop: String, CaseIterable, Identifiable {
 }
 
 private struct BackdropModifier: ViewModifier {
-    @AppStorage("backdrop") private var backdrop = Backdrop.none
+    @AppStorage("backdrop") private var backdrop = Backdrop.goldenGate
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.backdropSize) private var size
 
     func body(content: Content) -> some View {
@@ -19,15 +21,21 @@ private struct BackdropModifier: ViewModifier {
             .background {
                 Color.canvas
                     .overlay {
-                        if backdrop != .none {
+                        if backdrop != .none, !reduceTransparency, contrast == .standard {
                             GeometryReader { proxy in
                                 let origin = size == nil ? .zero : proxy.frame(in: .global).origin
+                                let area = size ?? proxy.size
+                                let isDark = colorScheme == .dark
+                                let isWide = area.width > area.height
+                                let width = area.width * (isWide ? (isDark ? 1 : 1.34) : (isDark ? 1.56 : 1.64))
+                                let shift = isWide ? 0 : (isDark ? 0.48 : 0.37) * (area.width - width)
                                 Image(photo: backdrop.rawValue)?
                                     .resizable()
-                                    .scaledToFill()
-                                    .frame(width: (size ?? proxy.size).width, height: (size ?? proxy.size).height)
-                                    .offset(x: -origin.x, y: -origin.y)
-                                    .opacity(colorScheme == .dark ? 0.8 : 0.9)
+                                    .frame(width: width, height: area.height * (isWide ? 1.54 : 1))
+                                    .saturation(isDark ? 1 : 0.7)
+                                    .contrast(isDark ? 1 : 1.3)
+                                    .colorMultiply(Color(white: isDark ? 0.8 : 0.88))
+                                    .offset(x: shift - origin.x, y: -origin.y)
                             }
                         }
                     }
@@ -38,6 +46,24 @@ private struct BackdropModifier: ViewModifier {
     }
 }
 
+private struct GlassCardModifier: ViewModifier {
+    @AppStorage("backdrop") private var backdrop = Backdrop.goldenGate
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    let isDimmed: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 24)
+
+        if backdrop == .none || reduceTransparency || contrast == .increased {
+            content.background(Color.card, in: shape)
+        } else {
+            content.glassEffect(colorScheme == .dark ? .clear.tint(.black.opacity(isDimmed ? 0.45 : 0.3)) : .clear, in: shape)
+        }
+    }
+}
+
 extension EnvironmentValues {
     @Entry var backdropSize: CGSize?
 }
@@ -45,6 +71,10 @@ extension EnvironmentValues {
 extension View {
     func backdrop() -> some View {
         modifier(BackdropModifier())
+    }
+
+    func glassCard(isDimmed: Bool = false) -> some View {
+        modifier(GlassCardModifier(isDimmed: isDimmed))
     }
 }
 
@@ -58,7 +88,7 @@ extension Color {
     #endif
 
     static func usage(_ fraction: Double) -> Color {
-        if fraction > 0.9 { return .red }
+        if fraction > 0.9 { return Color(.alarm) }
         if fraction > 0.8 { return Color(.caution) }
         return .accentColor
     }
@@ -76,9 +106,9 @@ extension Image {
 }
 
 struct DevicePhoto: View {
-    @Environment(\.colorScheme) private var colorScheme
     let model: DeviceModel?
     let health: HostHealth
+    let scale: CGFloat
 
     var body: some View {
         Group {
@@ -91,12 +121,12 @@ struct DevicePhoto: View {
                     .resizable()
                     .scaledToFit()
                     .foregroundStyle(.secondary)
-                    .scaleEffect(0.7)
             }
         }
-        .brightness(health == .asleep && colorScheme == .dark ? 0.08 : 0)
-        .grayscale(health == .unreachable ? 1 : 0)
-        .opacity(health == .unreachable ? 0.55 : 1)
+        .frame(width: (model?.pictureWidth ?? 56) * scale)
+        .saturation(health == .ok || health.needsAttention && health != .unreachable ? 1 : 0.25)
+        .opacity(health == .unreachable ? 0.62 : 1)
+        .shadow(color: .black.opacity(0.35), radius: 4, y: 5)
         .accessibilityHidden(true)
     }
 
@@ -130,6 +160,16 @@ struct ArcGaugeStyle: GaugeStyle {
 }
 
 extension DeviceModel {
+    var pictureWidth: CGFloat {
+        switch self {
+        case .piZero2W: 82
+        case .pi4: 92
+        case .macMini: 103
+        case .thinkCentreM720q: 124
+        case .macBookPro14: 134
+        }
+    }
+
     func photo(health: HostHealth) -> String {
         self == .macBookPro14 && health == .asleep ? "\(rawValue)-asleep" : rawValue
     }
@@ -139,7 +179,7 @@ extension HostHealth {
     var needsAttention: Bool {
         switch self {
         case .failing, .unreachable: true
-        case .ok, .asleep, .rebooting, .unknown: false
+        case .ok, .asleep, .rebooting, .offline, .unknown: false
         }
     }
 
@@ -150,7 +190,8 @@ extension HostHealth {
         case .unreachable: "Unreachable"
         case .asleep: "Asleep"
         case .rebooting: "Rebooting"
-        case .unknown: "Unknown"
+        case .offline: "Not Connected"
+        case .unknown: "Checking"
         }
     }
 
@@ -158,10 +199,11 @@ extension HostHealth {
         switch self {
         case .ok: "checkmark.circle.fill"
         case .failing: "exclamationmark.triangle.fill"
-        case .unreachable: "xmark.octagon.fill"
-        case .asleep: "moon.circle.fill"
+        case .unreachable: "exclamationmark.circle.fill"
+        case .asleep: "moon.fill"
         case .rebooting: "arrow.clockwise"
-        case .unknown: "questionmark.circle.fill"
+        case .offline: "wifi.slash"
+        case .unknown: "clock"
         }
     }
 
@@ -169,8 +211,8 @@ extension HostHealth {
         switch self {
         case .ok: .green
         case .failing: Color(.caution)
-        case .unreachable: .red
-        case .asleep, .rebooting, .unknown: .gray
+        case .unreachable: Color(.alarm)
+        case .asleep, .rebooting, .offline, .unknown: .gray
         }
     }
 }

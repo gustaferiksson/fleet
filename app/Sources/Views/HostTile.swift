@@ -1,73 +1,216 @@
 import SwiftUI
 
 struct HostTile: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .title3) private var nameSize = 19
+    @ScaledMetric(relativeTo: .footnote) private var specSize = 13
     let summary: HostSummary
+    let trace: MetricTrace?
+    let peers: [HostSummary]
     let isWide: Bool
     let isSmall: Bool
+    let scale: CGFloat
+    let photoHeight: CGFloat
 
     var body: some View {
         let health = summary.health
-        let isRow = isWide || isSmall
-        let layout = isRow ? AnyLayout(HStackLayout(spacing: isSmall ? 10 : 16)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+        let isRow = (isWide || isSmall) && typeSize < .xxLarge
+        let layout = isRow ? AnyLayout(HStackLayout(alignment: isSmall ? .top : .center, spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 7))
 
         layout {
-            DevicePhoto(model: summary.model, health: health)
-                .frame(width: isSmall ? 44 : isWide ? 104 : nil, height: isSmall ? 34 : isWide ? 66 : 84)
+            DevicePhoto(model: summary.model, health: health, scale: isSmall ? 0.35 : scale)
+                .frame(width: isSmall ? 48 : isRow ? 136 * scale : nil, height: isSmall ? 36 : photoHeight)
                 .frame(maxWidth: isRow ? nil : .infinity)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(summary.host.displayName)
-                    .font(isSmall ? .subheadline.bold() : .headline)
-                    .lineLimit(1)
-                    .padding(.trailing, isRow ? 16 : 0)
+                    .font(isSmall ? .headline : .system(size: nameSize, weight: .bold))
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .truncationMode(.middle)
+                    .accessibilityValue(health == .ok ? health.title : "")
 
-                ViewThatFits(in: .horizontal) {
-                    Text(summary.problem ?? health.title)
-                    Text(health.title)
+                ZStack(alignment: .topLeading) {
+                    if !isSmall, summary.isReporting {
+                        ForEach(peers.filter { $0.isReporting && $0.health != .ok }) { peer in
+                            HostIssue(summary: peer)
+                                .hidden()
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    HostIssue(summary: summary)
                 }
-                .font(isSmall ? .footnote : .subheadline)
-                .foregroundStyle(health == .ok || health == .asleep ? .secondary : .primary)
-                .lineLimit(1)
 
-                if !isSmall {
+                if isSmall {
+                    smallDetail
+                        .font(.subheadline)
+                } else {
                     detail
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(isSmall ? 12 : 16)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.card, in: .rect(cornerRadius: isSmall ? 20 : 26))
-        .overlay(alignment: .topTrailing) {
-            Circle()
-                .fill(health.color)
-                .frame(width: 10, height: 10)
-                .padding(isSmall ? 12 : 16)
-        }
+        .padding(isSmall || typeSize >= .xLarge ? 10 : 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .glassCard(isDimmed: health.needsAttention)
         #if os(macOS)
-        .contentShape([.interaction, .focusEffect], .rect(cornerRadius: isSmall ? 20 : 26))
+        .contentShape([.interaction, .focusEffect], .rect(cornerRadius: 24))
         #else
-        .contentShape([.interaction, .contextMenuPreview], .rect(cornerRadius: isSmall ? 20 : 26))
+        .contentShape([.interaction, .contextMenuPreview], .rect(cornerRadius: 24))
         #endif
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
-    private var detail: some View {
-        let health = summary.health
-        let lastSeen = summary.lastSeen
-        let isStale = lastSeen.map { $0 < .now - 120 } ?? false
-        if !isStale, health != .unreachable, health != .asleep, let usage = summary.usage {
-            Text(usage)
-                .monospacedDigit()
-        } else if let lastSeen {
-            Text("Last seen \(Text(lastSeen, format: .relative(presentation: .numeric, unitsStyle: .narrow)))")
-        } else {
-            Text(summary.host.address)
+    private var smallDetail: some View {
+        if summary.health == .ok {
+            if let highDisk = summary.highDisk {
+                Text(highDisk)
+            } else if summary.isReporting, let cpu = summary.status?.cpu {
+                Text("CPU \(cpu.percent / 100, format: .percent.precision(.fractionLength(0)))")
+            } else if let lastSeen = summary.lastSeenText {
+                Text(lastSeen)
+            }
         }
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let spec = summary.spec {
+                ViewThatFits(in: .horizontal) {
+                    if let highDisk = summary.highDisk {
+                        Text("\(spec) · \(highDisk)")
+                            .fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(spec)
+                        if let highDisk = summary.highDisk { Text(highDisk) }
+                    }
+                }
+            }
+            if !summary.isReporting, summary.health != .offline, summary.health != .rebooting, let lastSeen = summary.lastSeenText {
+                Text(lastSeen)
+            }
+        }
+        .font(.system(size: specSize))
+        .opacity(0.89)
+
+        if summary.isReporting, let status = summary.status {
+            Spacer(minLength: 0)
+            HostReadings(status: status, trace: trace)
+                .padding(.top, 2)
+        }
+    }
+}
+
+struct HostIssue: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var size = 14
+    let summary: HostSummary
+
+    var body: some View {
+        if let issue = summary.issue {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: summary.health.symbol)
+                Text(issue)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    .truncationMode(.middle)
+            }
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(summary.health.needsAttention ? summary.health.color : .primary.opacity(0.85))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct HostReadings: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .caption) private var labelSize = 12
+    @ScaledMetric(relativeTo: .footnote) private var valueSize = 14
+    let status: HostStatus
+    let trace: MetricTrace?
+
+    #if os(macOS)
+    private let spacing: CGFloat = 6
+    #else
+    private let spacing: CGFloat = 3
+    #endif
+
+    var body: some View {
+        let readings = [
+            status.cpu.map { (metric: Metric.cpu, fraction: $0.percent / 100) },
+            (metric: Metric.memory, fraction: Double(status.memory.usedBytes) / Double(max(status.memory.totalBytes, 1))),
+        ].compactMap(\.self)
+
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(readings, id: \.metric) { reading in
+                    Text(reading.metric.title)
+                        .font(.footnote)
+                        .opacity(0.89)
+                    Text(reading.fraction, format: .percent.precision(.fractionLength(0)))
+                        .font(.headline)
+                }
+            }
+        } else {
+            Grid(horizontalSpacing: typeSize >= .xLarge ? 0 : spacing, verticalSpacing: 2) {
+                ForEach(readings, id: \.metric) { reading in
+                    GridRow {
+                        Text(reading.metric.title)
+                            .font(.system(size: labelSize, weight: .medium))
+                            .opacity(0.89)
+                            .fixedSize()
+                            .gridColumnAlignment(.leading)
+                        if typeSize < .xLarge {
+                            Sparkline(values: trace?.values[reading.metric] ?? [], current: reading.fraction)
+                                .frame(minWidth: 22, idealWidth: 60, maxWidth: .infinity)
+                                .frame(height: 22)
+                        } else {
+                            Spacer(minLength: 3)
+                        }
+                        Text(1.0, format: .percent.precision(.fractionLength(0)))
+                            .hidden()
+                            .overlay(alignment: .trailing) { Text(reading.fraction, format: .percent.precision(.fractionLength(0))) }
+                            .font(.system(size: valueSize, weight: .bold))
+                            .monospacedDigit()
+                            .fixedSize()
+                            .gridColumnAlignment(.trailing)
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct Sparkline: View {
+    let values: [Double?]
+    let current: Double
+
+    var body: some View {
+        Canvas { context, size in
+            guard !values.isEmpty else { return }
+
+            let points = (values + [current]).enumerated().map { index, value in
+                value.map { value in
+                    CGPoint(
+                        x: 2.5 + (size.width - 5) * Double(index) / Double(values.count),
+                        y: min(max(size.height / 2 + (current - value) * 24, 1), size.height - 1)
+                    )
+                }
+            }
+            var path = Path()
+            for (point, previous) in zip(points, [nil] + points) {
+                guard let point else { continue }
+                if previous == nil { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            context.stroke(
+                path,
+                with: .linearGradient(Gradient(colors: [.primary.opacity(0.35), .primary]), startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)),
+                style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+            )
+            context.fill(Path(ellipseIn: CGRect(x: size.width - 4.8, y: size.height / 2 - 2.3, width: 4.6, height: 4.6)), with: .color(.primary))
+        }
+        .accessibilityHidden(true)
     }
 }

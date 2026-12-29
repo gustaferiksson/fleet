@@ -106,7 +106,7 @@ struct ServiceStateLabel: View {
 extension Service.State {
     var symbol: String {
         switch self {
-        case .running: "checkmark.circle.fill"
+        case .running: "checkmark.circle"
         case .starting, .stopping: "arrow.trianglehead.2.clockwise"
         case .stopped: "stop.circle"
         case .failed: "exclamationmark.triangle.fill"
@@ -115,10 +115,9 @@ extension Service.State {
 
     var color: Color {
         switch self {
-        case .running: .green
+        case .running, .stopped: .secondary
         case .starting, .stopping: .orange
-        case .stopped: .secondary
-        case .failed: .red
+        case .failed: Color(.caution)
         }
     }
 }

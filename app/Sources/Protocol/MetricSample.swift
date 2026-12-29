@@ -7,7 +7,7 @@ struct MetricSample: Codable {
     let disk: Double
 }
 
-enum Metric: String, Identifiable {
+enum Metric: String, CaseIterable, Identifiable {
     case cpu, memory, disk
 
     var id: Self { self }
@@ -20,6 +20,24 @@ enum Metric: String, Identifiable {
         case .memory: sample.memory / 100
         case .disk: sample.disk / 100
         }
+    }
+}
+
+struct MetricTrace {
+    let loadedAt = Date.now
+    let values: [Metric: [Double?]]
+
+    init(samples: [MetricSample]) {
+        let count = 40
+        let start = (samples.last?.time ?? .now) - 86_400
+        let bins = Dictionary(grouping: samples.filter { $0.time > start }) { min(Int($0.time.timeIntervalSince(start) / 86_400 * Double(count)), count - 1) }
+
+        values = Dictionary(uniqueKeysWithValues: Metric.allCases.map { metric in
+            (metric, (0..<count).map { bin in
+                guard let readings = bins[bin]?.map(metric.fraction) else { return nil }
+                return metric == .cpu ? readings.max() : readings.reduce(0, +) / Double(readings.count)
+            })
+        })
     }
 }
 
