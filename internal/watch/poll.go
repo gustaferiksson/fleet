@@ -105,11 +105,7 @@ func (s *Server) observeHost(host Peer, observe func(st *hostState, now time.Tim
 
 	now := s.opts.Now()
 	events := observe(st, now)
-	st.notified = slices.DeleteFunc(st.notified, func(at time.Time) bool { return now.Sub(at) > floodWindow })
-	events = events[:min(len(events), maxFlood-len(st.notified))]
-	for range events {
-		st.notified = append(st.notified, now)
-	}
+	events = slices.DeleteFunc(events, func(e Event) bool { return st.floods(e.Alert.Kind, now) })
 	if host.Quiet {
 		events = slices.DeleteFunc(events, func(e Event) bool { return e.Alert.Kind == Unreachable })
 	}

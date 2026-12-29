@@ -230,6 +230,30 @@ func TestSecondaryTakesOverAfterThreeMinutes(t *testing.T) {
 	}
 }
 
+func TestAFlappingServiceDoesNotHideAnOutage(t *testing.T) {
+	e := newPollEnv(t, nil)
+	agent, addr := newFakeAgent(t, e.signedSet(1, e.read.Key, e.action.Key, e.statusKey), func() time.Time { return e.now })
+	e.setHosts(watch.Peer{Name: "juno", Addr: addr, SPKI: agent.spki})
+
+	for i := range 100 {
+		agent.state = []string{"failed", "running"}[i%2]
+		e.server.Poll(context.Background())
+		e.now = e.now.Add(5 * time.Second)
+	}
+	if got := len(e.push.take()); got != 61 {
+		t.Fatalf("%d pushes, want 60 and the one to the dead token", got)
+	}
+
+	agent.server.Close()
+	for range 3 {
+		e.server.Poll(context.Background())
+		e.now = e.now.Add(time.Minute)
+	}
+	if got := e.push.take(); !slices.Equal(got, []sent{{"beef", "juno: Unreachable"}}) {
+		t.Fatalf("pushed %v, want the outage", got)
+	}
+}
+
 func TestHostsGolden(t *testing.T) {
 	e := newPollEnv(t, nil)
 	e.now = e.now.UTC()

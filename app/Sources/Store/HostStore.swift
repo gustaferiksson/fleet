@@ -294,13 +294,11 @@ final class HostStore {
         // Watchers before 0.8.2 do not answer this.
         let list: SignedHosts?
         do { list = try await watcher.client.signedHosts(signedBy: readKey) } catch { return }
-        lacksSignedHosts = list == nil
-        guard !needsHostPush, let list, let shared = await verified(list, of: watcher) else { return }
+        let shared: [Host]? = if let list { await verified(list, of: watcher) } else { nil }
+        if watcher.isPrimary { lacksSignedHosts = shared == nil }
+        guard !needsHostPush, let list, let shared else { return }
 
-        if let index = watchers.firstIndex(where: { $0.id == watcher.id }), watchers[index].hostsSignedAt != list.time {
-            watchers[index].hostsSignedAt = list.time
-            try? saveWatchers()
-        }
+        raiseSigningTime(of: watcher, to: list.time)
         let addsAndRemoves = watcher.isPrimary && !shared.isEmpty
         let merged = Self.merge(hosts, with: shared, known: sharedHosts, addsAndRemoves: addsAndRemoves)
         if addsAndRemoves { setSharedHosts(shared) }
@@ -330,6 +328,12 @@ final class HostStore {
         // Two devices' clocks can differ by a minute each. An older list than that is one the watcher should have replaced.
         guard let keySet, list.time > (watcher.hostsSignedAt ?? 0) - 120 else { return nil }
         return list.hosts(on: watcher.spkiId, trusting: keySet.keys)
+    }
+
+    private func raiseSigningTime(of watcher: Watcher, to time: Int) {
+        guard let index = watchers.firstIndex(where: { $0.id == watcher.id }), time > watchers[index].hostsSignedAt ?? 0 else { return }
+        watchers[index].hostsSignedAt = time
+        try? saveWatchers()
     }
 
     private func setSharedHosts(_ shared: [Host]) {
@@ -377,7 +381,7 @@ final class HostStore {
         let needsActionKey = current == nil || newWatcher != nil || !watchers.isEmpty
         let reason = current == nil ? "Create the key set that controls your servers." : "Add this server to your fleet."
         let actionKey: (any SigningKey)? = try await needsActionKey ? self.actionKey(reason: reason) : nil
-        guard let keySet = try current ?? actionKey.map({ try KeySet.first(read: self.readKey(), action: $0, label: deviceName) }) else {
+        guard let keySet = try ownKeySet() ?? actionKey.map({ try KeySet.first(read: self.readKey(), action: $0, label: deviceName) }) else {
             throw StoreError("This device has no key set.")
         }
 
@@ -468,23 +472,23 @@ final class HostStore {
 
     func approve(_ device: DeviceLink) async throws -> [String] {
         await syncKeySet()
+        let actionKey = try await self.actionKey(reason: "Let \(device.label) control your servers.")
         guard let keySet else { throw StoreError("This device has no key set.") }
         guard !keySet.keys.contains(where: { key in device.keys.contains { $0.id == key.id } }) else {
             throw StoreError("\(device.label) is already one of your devices.")
         }
 
-        let actionKey = try await self.actionKey(reason: "Let \(device.label) control your servers.")
         return try await publish(keys: keySet.keys + device.keys, signedBy: actionKey)
     }
 
     func revoke(_ device: KeySet.Device) async throws -> [String] {
         await syncKeySet()
-        guard let keySet else { throw StoreError("This device has no key set.") }
-
         let actionKey = try await self.actionKey(reason: "Remove \(device.label) from your servers.")
         let readKey = try self.readKey()
         // The removed device keeps its access to a host it added that this device does not know yet.
         for watcher in watchers { await adoptSharedHosts(of: watcher, signedBy: readKey) }
+        guard let keySet else { throw StoreError("This device has no key set.") }
+
         let unreached = try await publish(keys: keySet.keys.filter { !device.keys.contains($0) }, signedBy: actionKey)
         // The removed device may have signed the host list. A failure here shows as Send Host List.
         try? await pushHosts(signedBy: actionKey)
@@ -541,7 +545,7 @@ final class HostStore {
         }
         let previous = hosts.first { $0.spkiId == endpoint.spkiId || $0.name == name }
         hosts.removeAll { $0.spkiId == endpoint.spkiId || $0.name == name }
-        hosts.append(Host(name: name, address: endpoint.address, spkiId: endpoint.spkiId, group: previous?.group, device: previous?.device, quiet: previous?.quiet, label: previous?.label))
+        hosts.append(Host(name: name, address: endpoint.address, spkiId: endpoint.spkiId, group: previous?.group, device: previous?.device, quiet: previous?.quiet ?? false, label: previous?.label))
         try saveHosts()
         return name
     }
@@ -597,20 +601,36 @@ final class HostStore {
             let held = try await watcher.client.hosts(signedBy: readKey).map(\.host)
             allKeepSettings = allKeepSettings && held.allSatisfy { $0.quiet != nil }
             allKeepLabels = allKeepLabels && held.allSatisfy { $0.label != nil }
-            var shared: [Host] = []
-            if let list = try? await watcher.client.signedHosts(signedBy: readKey) { shared = await verified(list, of: watcher) ?? [] }
-            // One this device knew before and no longer has was removed here.
-            let unknown = shared.filter { other in !sharedHosts.contains(other.id) && !hosts.contains { $0.id == other.id || $0.name == other.name } }
-            pushed = hosts + unknown
+            if watcher.isPrimary { pushed = try await hosts + hostsOfOtherDevices(on: watcher, holding: held, signedBy: readKey) }
+            let time = Int(Date.now.timeIntervalSince1970)
             try await watcher.client.putHosts(pushed, signedBy: actionKey)
+            raiseSigningTime(of: watcher, to: time)
         }
-        if !watchers.isEmpty { setSharedHosts(pushed) }
+        if !watchers.isEmpty { setSharedHosts(hosts) }
         lacksSignedHosts = false
 
         let hasSettings = hosts.contains { $0.group != nil || $0.device != nil || $0.quiet == true }
         let hasLabels = hosts.contains { $0.displayName != $0.name }
         needsHostPush = (!allKeepSettings && hasSettings) || (!allKeepLabels && hasLabels)
         defaults.set(needsHostPush, forKey: "hostsNeedPush")
+    }
+
+    // A push replaces the whole list, so it stops when that would lose something this device cannot verify.
+    private func hostsOfOtherDevices(on watcher: Watcher, holding held: [Host], signedBy readKey: any SigningKey) async throws -> [Host] {
+        let list = try? await watcher.client.signedHosts(signedBy: readKey)
+        let shared = if let list { await verified(list, of: watcher) ?? [] } else { [Host]() }
+        // One this device knew before and no longer has was removed here.
+        let isNew = { (other: Host) in !self.sharedHosts.contains(other.id) && !self.hosts.contains { $0.id == other.id || $0.name == other.name } }
+        // Join codes carry no settings, so `quiet` is nil until the first signed list arrives.
+        let hasUnknownSettings = { (other: Host) in
+            (other.quiet == true || other.group != nil || other.device != nil || other.label?.isEmpty == false) && self.hosts.contains { $0.id == other.id && $0.quiet == nil }
+        }
+
+        let unverified = held.filter { other in hasUnknownSettings(other) || isNew(other) && !shared.contains { $0.id == other.id } }
+        guard unverified.isEmpty else {
+            throw StoreError("\(watcher.name) has changes from another device that this one cannot verify: \(unverified.map(\.displayName).formatted()). Update Fleet on \(watcher.name), then send the host list from that device, or enroll the host here.")
+        }
+        return shared.filter(isNew)
     }
 
     private func register(deviceToken: String, with watcher: Watcher?) async {

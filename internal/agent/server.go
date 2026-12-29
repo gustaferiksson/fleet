@@ -217,6 +217,9 @@ func (s *Server) openFollow(f *logFollow) bool {
 		return false
 	}
 	s.follows[f] = struct{}{}
+	if current, found := s.keyset.Find(f.key.ID); !found || current.Role != f.key.Role {
+		f.cancel()
+	}
 	return true
 }
 

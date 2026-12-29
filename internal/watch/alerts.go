@@ -103,7 +103,7 @@ type hostState struct {
 	Restarts   map[string]*restartHistory `json:"restarts,omitempty"`
 	Alerts     []Alert                    `json:"alerts,omitempty"`
 
-	notified []time.Time
+	notified map[Kind][]time.Time
 }
 
 type restartHistory struct {
@@ -177,6 +177,19 @@ func (st *hostState) succeed(host string, kind Kind, now time.Time) []Event {
 	st.Failures = 0
 	st.LastSeen = now
 	return st.close(host, kind, "")
+}
+
+func (st *hostState) floods(kind Kind, now time.Time) bool {
+	if st.notified == nil {
+		st.notified = map[Kind][]time.Time{}
+	}
+	st.notified[kind] = slices.DeleteFunc(st.notified[kind], func(at time.Time) bool { return now.Sub(at) > floodWindow })
+	if len(st.notified[kind]) >= maxFlood {
+		return true
+	}
+
+	st.notified[kind] = append(st.notified[kind], now)
+	return false
 }
 
 func (st *hostState) observeServices(host string, services []agentService, now time.Time) []Event {

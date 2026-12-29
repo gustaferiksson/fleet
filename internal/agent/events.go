@@ -150,6 +150,9 @@ func (s *Server) openStream(keyID string, stream *eventStream) bool {
 		return false
 	}
 	s.streams[keyID] = stream
+	if current, found := s.keyset.Find(keyID); !found || current.Role != stream.key.Role {
+		stream.cancel()
+	}
 	return true
 }
 
