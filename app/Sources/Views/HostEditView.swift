@@ -6,6 +6,8 @@ struct HostEditView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var host: Host
     @State private var notifyAfter: Int?
+    @State private var delaySelection: TextSelection?
+    @FocusState private var isEditingDelay: Bool
     @State private var newGroup = ""
     @State private var isNamingGroup = false
     @State private var isConfirmingRemoval = false
@@ -84,15 +86,29 @@ struct HostEditView: View {
 
                 if let current = store.approvals[host.id]?.notifyAfter {
                     Section {
-                        Picker("Notify About Dialogs", selection: Binding(get: { notifyAfter ?? current }, set: { notifyAfter = $0 })) {
-                            Text("Right Away").tag(0)
-                            Text("After 20 Seconds").tag(20)
-                            Text("After 1 Minute").tag(60)
-                            Text("After 5 Minutes").tag(300)
-                            Text("After 15 Minutes").tag(900)
+                        LabeledContent("Notify About Dialogs After") {
+                            HStack(spacing: 4) {
+                                TextField("Seconds", text: Binding(get: { String(notifyAfter ?? current) }, set: { notifyAfter = min(Int($0) ?? 0, 3600) }), selection: $delaySelection)
+                                    .focused($isEditingDelay)
+                                    .frame(width: 48)
+                                    .labelsHidden()
+                                    .multilineTextAlignment(.trailing)
+                                    .monospacedDigit()
+                                    #if os(iOS)
+                                    .keyboardType(.numberPad)
+                                    #endif
+                                Text((notifyAfter ?? current) == 1 ? "second" : "seconds")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .contentShape(.rect)
+                        .onTapGesture { isEditingDelay = true }
+                        .onChange(of: isEditingDelay) {
+                            let text = String(notifyAfter ?? current)
+                            delaySelection = isEditingDelay ? TextSelection(range: text.startIndex..<text.endIndex) : nil
                         }
                     } footer: {
-                        Text("Using the Mac restarts the wait. Right Away notifies you even while you use it.")
+                        Text("Using the Mac restarts the wait. With 0 you are notified right away, even while you use it.")
                     }
                 }
 
