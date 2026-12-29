@@ -26,6 +26,7 @@ static NSString *const allowInSettings = @"Allow in System Settings";
 @property NSMutableArray<NSString *> *text;
 @property NSMutableArray<NSString *> *labels;
 @property NSMutableArray *buttons;
+@property NSMutableArray *lines;
 @end
 
 @implementation Dialog
@@ -70,6 +71,29 @@ static NSString *programOf(pid_t pid) {
     return proc_pidpath(pid, path, sizeof path) > 0 ? @(path) : nil;
 }
 
+static CGPoint positionOf(id element) {
+    CGPoint position = CGPointZero;
+    CFTypeRef value = NULL;
+    AXUIElementCopyAttributeValue((__bridge AXUIElementRef)element, kAXPositionAttribute, &value);
+    if (value && CFGetTypeID(value) == AXValueGetTypeID()) AXValueGetValue(value, kAXValueTypeCGPoint, &position);
+    if (value) CFRelease(value);
+    return position;
+}
+
+// Accessibility lists a dialog's title last, and often OK before the Cancel on its left.
+static NSMutableArray *sortedAsShown(NSArray *values, NSArray *shownElements) {
+    NSMutableArray<NSDictionary *> *items = [NSMutableArray new];
+    for (NSUInteger index = 0; index < values.count; index++) {
+        CGPoint position = positionOf(shownElements[index]);
+        [items addObject:@{ @"value" : values[index], @"x" : @(position.x), @"y" : @(position.y) }];
+    }
+    [items sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        BOOL isSameRow = fabs([a[@"y"] doubleValue] - [b[@"y"] doubleValue]) < 10;
+        return isSameRow ? [a[@"x"] compare:b[@"x"]] : [a[@"y"] compare:b[@"y"]];
+    }];
+    return [[items valueForKey:@"value"] mutableCopy];
+}
+
 static BOOL press(id element) {
     AXError error = AXUIElementPerformAction((__bridge AXUIElementRef)element, kAXPressAction);
     return error == kAXErrorSuccess || error == kAXErrorCannotComplete;
@@ -99,9 +123,11 @@ static void collect(id element, Dialog *dialog, int depth, int *visited) {
             [dialog.buttons addObject:child];
         } else if ([role isEqual:@"AXStaticText"]) {
             [dialog.text addObject:string(child, @"AXValue")];
+            [dialog.lines addObject:child];
         } else if ([role isEqual:@"AXCheckBox"]) {
             NSString *title = string(child, @"AXTitle");
             [dialog.text addObject:[isOn(child, @"AXValue") ? @"☑ " : @"☐ " stringByAppendingString:title.length > 0 ? title : string(child, @"AXDescription")]];
+            [dialog.lines addObject:child];
         } else if ([string(child, @"AXSubrole") isEqual:@"AXSecureTextField"]) {
             dialog.passwordField = child;
         } else {
@@ -122,6 +148,7 @@ static Dialog *readWindow(id window, NSString *owner) {
     dialog.text = [NSMutableArray new];
     dialog.labels = [NSMutableArray new];
     dialog.buttons = [NSMutableArray new];
+    dialog.lines = [NSMutableArray new];
     int visited = 0;
     collect(window, dialog, 0, &visited);
     // An app can list the button of a macOS dialog as its own, next to harmless words. Only System Settings is really made of several processes.
@@ -139,6 +166,10 @@ static Dialog *readWindow(id window, NSString *owner) {
         dialog.labels = [@[ @"Cancel", @"Authorize" ] mutableCopy];
     } else if (dialog.passwordField ? !takesPassword(dialog) : dialog.hasOtherControls && !showsOnlyDialogs(owner)) {
         return nil;
+    } else {
+        dialog.text = sortedAsShown(dialog.text, dialog.lines);
+        dialog.labels = sortedAsShown(dialog.labels, dialog.buttons);
+        dialog.buttons = sortedAsShown(dialog.buttons, dialog.buttons);
     }
 
     [dialog.text filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *line, id _) {
@@ -338,7 +369,10 @@ const char *approvals_answer(const char *identifier, const char *label, const ch
         if (!press(dialog.buttons[button])) return "failed";
 
         const char *result = outcome(dialog, dialog.buttons[button], typed);
-        return opensSettings && strcmp(result, "done") == 0 && !turnOnInSettings(dialog.text[0]) ? "failed" : result;
+        if (!opensSettings || strcmp(result, "done") != 0) return result;
+
+        NSUInteger question = [dialog.text indexOfObjectPassingTest:^BOOL(NSString *line, NSUInteger _, BOOL *__) { return [line containsString:@"“"]; }];
+        return question != NSNotFound && turnOnInSettings(dialog.text[question]) ? "done" : "failed";
     }
 }
 

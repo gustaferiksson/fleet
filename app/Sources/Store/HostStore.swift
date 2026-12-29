@@ -132,7 +132,7 @@ final class HostStore {
     // Returns false when the Mac's password is needed first.
     func answer(_ button: String, to dialog: Approvals.Dialog, on host: Host, typed: String?) async throws -> Bool {
         let context = LAContext()
-        let key = try await actionKey(reason: "\(button) on \(host.displayName): \(dialog.app.map { "\($0), " } ?? "")\(dialog.text.first ?? "")", context: context)
+        let key = try await actionKey(reason: "\(button) on \(host.displayName): \(dialog.app.map { "\($0), " } ?? "")\(dialog.text.joined(separator: " "))", context: context)
         let needsPassword = dialog.needsPassword && !Approvals.refuses(button)
         let password = needsPassword ? typed ?? (isDemo ? nil : MacPassword.load(for: host, context: context)) : nil
         guard !needsPassword || password != nil else { return false }
