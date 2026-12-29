@@ -82,4 +82,4 @@ mise exec -- go run ./cmd/fleet verify-manifest "$dist/manifest.json" "$dist/man
 echo
 echo "Publish with:"
 echo "gh release create v$version --repo $repo --title v$version --generate-notes $(printf '%q ' "$dist"/fleet-* "$dist/Fleet-$version.zip" "$dist/manifest.json" "$dist/manifest.sig")"
-echo "brew bump-cask-pr --no-fork --version $version gustaferiksson/tap/fleet"
+echo "brew bump-cask-pr --no-fork --no-browse --version $version gustaferiksson/tap/fleet"
