@@ -9,9 +9,10 @@ struct AgentError: LocalizedError {
         case 403: "This device is not allowed to do that."
         case 404: "The server does not know this service."
         case 409: "The server refused the request."
+        case 422: "The Mac did not accept the password."
         default: "The server answered HTTP \(status)."
         }
-        return message.isEmpty ? summary : "\(summary) (\(message))"
+        return message.isEmpty || status == 422 ? summary : "\(summary) (\(message))"
     }
 }
 
@@ -55,6 +56,16 @@ struct AgentClient {
 
     func reboot(signedBy key: any SigningKey) async throws {
         _ = try await send(request(method: "POST", path: "/reboot", key: key))
+    }
+
+    func approvals(signedBy key: any SigningKey) async throws -> Approvals {
+        let data = try await send(request(method: "GET", path: "/approvals", key: key))
+        return try JSONDecoder.fleet.decode(Approvals.self, from: data)
+    }
+
+    func answer(_ answer: ApprovalAnswer, signedBy key: any SigningKey) async throws {
+        let body = try JSONEncoder().encode(answer)
+        _ = try await send(request(method: "POST", path: "/approvals", body: body, key: key))
     }
 
     func putKeySet(_ keySet: KeySet, signedBy key: any SigningKey) async throws {

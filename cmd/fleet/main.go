@@ -14,12 +14,14 @@ import (
 	"os/signal"
 	"runtime"
 	"slices"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/skip2/go-qrcode"
 
 	"github.com/gustaferiksson/fleet/internal/agent"
+	"github.com/gustaferiksson/fleet/internal/approvals"
 	"github.com/gustaferiksson/fleet/internal/install"
 	"github.com/gustaferiksson/fleet/internal/update"
 	"github.com/gustaferiksson/fleet/internal/watch"
@@ -27,7 +29,7 @@ import (
 
 var version = "dev"
 
-const usage = "usage: fleet agent | watch | update [--now] [--check] | enroll [--watch] | reset-keys | install [--listen addr:port] [--watch [--apns-key-id id]] | uninstall"
+const usage = "usage: fleet agent | watch | update [--now] [--check] | enroll [--watch] | reset-keys | install [--listen addr:port] [--watch [--apns-key-id id]] [--approvals] | uninstall"
 
 type paths struct {
 	binary      string
@@ -77,6 +79,13 @@ func run(ctx context.Context, command string, args []string) error {
 	}
 	if command == "enroll" && slices.Equal(args, []string{"--watch"}) {
 		return printEnrollment(ctx, p.watchSocket, "/enroll")
+	}
+	if command == "approvals-helper" && len(args) == 1 {
+		uid, err := strconv.Atoi(args[0])
+		if err != nil {
+			return err
+		}
+		return approvals.Help(uid, os.Stdin, os.Stdout)
 	}
 	if len(args) > 0 {
 		return errors.New(usage)
@@ -138,6 +147,7 @@ func runInstall(ctx context.Context, args []string, p paths) error {
 	listen := flags.String("listen", "", "overlay address and port to listen on (default: the one address in 100.64.0.0/10, port 7443)")
 	withWatch := flags.Bool("watch", false, "also install the watcher (listens on the agent's address, port 7444)")
 	apnsKeyID := flags.String("apns-key-id", "", "id of the APNs key at "+p.apnsKey+" (only needed to send pushes)")
+	withApprovals := flags.Bool("approvals", false, "answer this Mac's permission and password dialogs from the app (macOS)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -145,7 +155,7 @@ func runInstall(ctx context.Context, args []string, p paths) error {
 		return errors.New(usage)
 	}
 
-	if err := install.Install(ctx, install.Options{Listen: *listen, Watch: *withWatch, APNsKeyID: *apnsKeyID}); err != nil {
+	if err := install.Install(ctx, install.Options{Listen: *listen, Watch: *withWatch, APNsKeyID: *apnsKeyID, Approvals: *withApprovals}); err != nil {
 		return err
 	}
 

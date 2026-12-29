@@ -25,6 +25,9 @@ func Install(ctx context.Context, opts Options) error {
 	if runtime.GOOS == "darwin" {
 		return installDarwin(ctx, opts)
 	}
+	if opts.Approvals {
+		return errors.New("--approvals needs macOS")
+	}
 
 	if err := ensurePolkit(ctx); err != nil {
 		return err

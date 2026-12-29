@@ -178,7 +178,7 @@ extension DeviceModel {
 extension HostHealth {
     var needsAttention: Bool {
         switch self {
-        case .failing, .unreachable: true
+        case .failing, .needsApproval, .unreachable: true
         case .ok, .asleep, .rebooting, .offline, .unknown: false
         }
     }
@@ -187,6 +187,7 @@ extension HostHealth {
         switch self {
         case .ok: "OK"
         case .failing(let count): "\(count) failing"
+        case .needsApproval: "Needs approval"
         case .unreachable: "Unreachable"
         case .asleep: "Asleep"
         case .rebooting: "Rebooting"
@@ -199,6 +200,7 @@ extension HostHealth {
         switch self {
         case .ok: "checkmark.circle.fill"
         case .failing: "exclamationmark.triangle.fill"
+        case .needsApproval: "hand.raised.fill"
         case .unreachable: "exclamationmark.circle.fill"
         case .asleep: "moon.fill"
         case .rebooting: "arrow.clockwise"
@@ -210,7 +212,7 @@ extension HostHealth {
     var color: Color {
         switch self {
         case .ok: .green
-        case .failing: Color(.caution)
+        case .failing, .needsApproval: Color(.caution)
         case .unreachable: Color(.alarm)
         case .asleep, .rebooting, .offline, .unknown: .gray
         }

@@ -1,0 +1,24 @@
+import Foundation
+
+struct Approvals: Codable {
+    struct Dialog: Codable, Hashable, Identifiable {
+        let id: String
+        let text: [String]
+        let buttons: [String]
+        let needsPassword: Bool
+    }
+
+    let trusted: Bool
+    let locked: Bool
+    let dialogs: [Dialog]
+
+    static func refuses(_ button: String) -> Bool {
+        ["Don\u{2019}t Allow", "Deny", "Cancel"].contains(button)
+    }
+}
+
+struct ApprovalAnswer: Codable {
+    let id: String
+    let button: String
+    let password: String?
+}

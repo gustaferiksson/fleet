@@ -30,6 +30,7 @@ struct HostStatus: Codable {
     let keysetVersion: Int
     let services: [Service]
     var tags: [String]? = nil
+    var needsApproval: Bool? = nil
 
     var tagGroup: String? {
         guard let name = tags?.first?.split(separator: ":").last?.replacing("-", with: " ") else { return nil }

@@ -70,6 +70,7 @@ type Status struct {
 	Version string `json:"version"`
 	HostInfo
 	KeysetVersion int       `json:"keysetVersion"`
+	NeedsApproval *bool     `json:"needsApproval,omitempty"`
 	FailedUpdate  string    `json:"failedUpdate,omitempty"`
 	Services      []Service `json:"services"`
 }
@@ -88,11 +89,12 @@ type LogLine struct {
 }
 
 type Config struct {
-	Name    string        `json:"name"`
-	Listen  string        `json:"listen"`
-	Include []string      `json:"include"`
-	Exclude []string      `json:"exclude"`
-	Watch   *watch.Config `json:"watch,omitempty"`
+	Name      string        `json:"name"`
+	Listen    string        `json:"listen"`
+	Include   []string      `json:"include"`
+	Exclude   []string      `json:"exclude"`
+	Approvals bool          `json:"approvals,omitempty"`
+	Watch     *watch.Config `json:"watch,omitempty"`
 }
 
 func LoadConfig(path string) (Config, error) {

@@ -16,6 +16,9 @@ final class DemoFleet {
     private var peers = hosts.map { Peer(name: $0.name, addr: $0.address, spki: $0.spkiId, group: $0.group, device: $0.device, quiet: $0.quiet == true, label: $0.label) }
     private var restarts: [String: Date] = [:]
     private var reboots: [String: Date] = [:]
+    private var dialogs = [
+        Approvals.Dialog(id: "downloads", text: ["\u{201C}node\u{201D} would like to access files in your Downloads folder."], buttons: ["Don\u{2019}t Allow", "Allow"], needsPassword: false),
+    ]
 
     static func makeStore() -> HostStore {
         let suite = "dev.gustaf.fleet.demo"
@@ -48,6 +51,11 @@ final class DemoFleet {
         case ("POST", "/restart"):
             guard let service = try JSONDecoder().decode([String: String].self, from: body)["service"] else { throw URLError(.badServerResponse) }
             restarts["\(host)/\(service)"] = .now
+        case ("GET", "/approvals"):
+            return try encoder.encode(Approvals(trusted: true, locked: false, dialogs: dialogs))
+        case ("POST", "/approvals"):
+            let answer = try JSONDecoder().decode(ApprovalAnswer.self, from: body)
+            dialogs.removeAll { $0.id == answer.id }
         case ("POST", "/reboot"):
             reboots[host] = .now
         case ("GET", "/health"):
@@ -82,9 +90,13 @@ final class DemoFleet {
     }
 
     private func watched(_ peer: Peer) -> WatchedHost {
-        let alerts = isFailing("backup.service", on: peer.name)
-            ? [HostAlert(kind: "service-failed", service: "backup.service", detail: nil, since: start - 1_260)]
-            : []
+        let alerts = if isFailing("backup.service", on: peer.name) {
+            [HostAlert(kind: "service-failed", service: "backup.service", detail: nil, since: start - 1_260)]
+        } else if peer.name == "studio", !dialogs.isEmpty {
+            [HostAlert(kind: "needs-approval", service: nil, detail: nil, since: start - 60)]
+        } else {
+            [HostAlert]()
+        }
         let state: WatchedHost.State = if peer.name == "notebook" { .asleep } else if isRebooting(peer.name) { .rebooting } else { alerts.isEmpty ? .ok : .degraded }
         let lastSeen = peer.name == "notebook" ? start - 9_000 : .now
 
@@ -123,7 +135,7 @@ final class DemoFleet {
             bootTime: reboots[host].map { $0 + 8 } ?? start - machine.uptime, load1: cpu / 100 * Double(machine.cores), cpu: HostStatus.CPU(percent: cpu, cores: machine.cores),
             memory: HostStatus.Usage(usedBytes: machine.memory.0, totalBytes: machine.memory.1),
             disk: HostStatus.Disk(path: "/", usedBytes: machine.disk.0, totalBytes: machine.disk.1),
-            keysetVersion: 1, services: services(on: host, bootedAgo: machine.uptime)
+            keysetVersion: 1, services: services(on: host, bootedAgo: machine.uptime), needsApproval: host == "studio" ? !dialogs.isEmpty : nil
         )
     }
 
