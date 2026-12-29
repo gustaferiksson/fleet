@@ -46,7 +46,7 @@ struct PendingReboot {
 }
 
 enum HostHealth: Equatable {
-    case ok, failing(Int), unreachable, asleep, rebooting, unknown
+    case ok, failing(Int), unreachable, asleep, rebooting, offline, unknown
 }
 
 struct FleetHistory {
@@ -79,6 +79,8 @@ final class HostStore {
     private(set) var sightings: [String: WatcherSighting] = [:]
     private(set) var readings: [String: HostReading]
     private(set) var refreshedAt: Date?
+    private(set) var traces: [String: MetricTrace] = [:]
+    private var isOffline = false
     var reboots: [String: PendingReboot] = [:]
     private(set) var needsHostPush: Bool
     private(set) var smallHosts: Set<String>
@@ -130,7 +132,8 @@ final class HostStore {
             health: health(of: host),
             status: readings[host.name]?.status,
             alerts: overviews[host.id]?.alerts ?? [],
-            lastSeen: overviews[host.id]?.lastSeen ?? readings[host.name]?.reachedAt
+            lastSeen: [overviews[host.id]?.lastSeen, readings[host.name]?.reachedAt].compactMap(\.self).max(),
+            isReachable: readings[host.name]?.isReachable == true
         )
     }
 
@@ -169,13 +172,29 @@ final class HostStore {
                 reboots[name] = nil
             }
         }
-        refreshedAt = .now
+        isOffline = !hosts.isEmpty && !isConnected
         guard isConnected else { return }
 
+        refreshedAt = .now
         let current = readings.filter { name, _ in hosts.contains { $0.name == name } }
         defaults.set(try? JSONEncoder().encode(current), forKey: "readings")
         defaults.set(try? JSONEncoder().encode(overviews), forKey: "overviews")
         defaults.set(refreshedAt, forKey: "refreshedAt")
+    }
+
+    func refreshTraces() async {
+        guard let readKey = try? self.readKey() else { return }
+
+        let due = hosts.filter { host in
+            readings[host.name]?.isReachable == true && (traces[host.id]?.loadedAt ?? .distantPast) < .now - 300
+        }
+        let reads = due.map { host in
+            Task { (host.id, try? await AgentClient(address: host.address, spkiId: host.spkiId).metrics(range: "day", signedBy: readKey)) }
+        }
+        for read in reads {
+            let (id, samples) = await read.value
+            if let samples { traces[id] = MetricTrace(samples: samples) }
+        }
     }
 
     // When nothing answers at all, the VPN on this device is most likely off.
@@ -185,6 +204,7 @@ final class HostStore {
 
     func health(of host: Host) -> HostHealth {
         if let reboot = reboots[host.name], reboot.deadline > .now { return .rebooting }
+        if isOffline, !isConnected { return .offline }
 
         if let overview = overviews[host.spkiId] {
             if overview.state == .asleep { return .asleep }

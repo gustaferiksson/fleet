@@ -41,108 +41,60 @@ struct HostDetailView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                VStack(spacing: 4) {
-                    DevicePhoto(model: store.model(of: current), health: store.health(of: current))
-                        .frame(width: 220, height: 112)
-                        .padding(.bottom, 8)
-                    Text(current.displayName)
-                        .font(.title.bold())
+        let summary = store.summary(of: current)
+
+        ScrollView {
+            GlassEffectContainer(spacing: 0) {
+                VStack(spacing: 14) {
+                    VStack(spacing: 4) {
+                        DevicePhoto(model: summary.model, health: summary.health, scale: 1.85)
+                            .padding(.bottom, 8)
+                        Text(current.displayName)
+                            .font(.title.bold())
+                            .multilineTextAlignment(.center)
+                        HostIssue(summary: summary)
+                        if let status {
+                            Text("\(status.shortOS), up \(Duration.seconds(Date.now.timeIntervalSince(status.bootTime)).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1)))")
+                                .font(.subheadline)
+                                .opacity(0.85)
+                        }
+                    }
+                    .padding(.top, 12)
+
+                    if store.reboots[host.name] != nil {
+                        ProgressView("Waiting for \(current.displayName) to come back.")
+                    }
+                    if let rebootError {
+                        Text(rebootError)
+                            .foregroundStyle(Color(.alarm))
+                    }
+
                     if let status {
-                        Text("\(status.shortOS), up \(Duration.seconds(Date.now.timeIntervalSince(status.bootTime)).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1)))")
+                        HostMetrics(status: status, trace: store.traces[host.id]) { shownMetric = $0 }
+                        services(of: status)
+                        details(of: status)
+                    } else if let error {
+                        if summary.health != .offline, let lastSeen = summary.lastSeenText { Text(lastSeen) }
+                        Text(error)
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .opacity(0.85)
+                        Button("Try Again") { Task { await load() } }
+                            .buttonStyle(.glass)
+                    } else if store.reboots[host.name] == nil {
+                        ProgressView()
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
+                .padding(.horizontal, 20)
+                .padding(.bottom, 32)
+                .frame(maxWidth: 680)
             }
-
-            if let status {
-                if store.reboots[host.name] != nil || rebootError != nil {
-                    Section {
-                        if store.reboots[host.name] != nil {
-                            LabeledContent {
-                                ProgressView()
-                            } label: {
-                                Text("Rebooting")
-                                Text("Waiting for \(current.displayName) to come back.")
-                            }
-                        }
-                        if let rebootError {
-                            Text(rebootError)
-                                .foregroundStyle(.red)
-                        }
-                    }
-                }
-
-                Section {
-                    HostGauges(status: status) { shownMetric = $0 }
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
-                }
-
-                #if os(iOS)
-                Section {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("Services")
-                            .font(.title3.bold())
-                        Spacer()
-                        Menu {
-                            Picker("Filter", selection: $filter) {
-                                ForEach(ServiceFilter.allCases) { filter in
-                                    Text(filter.title).tag(filter)
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(filter.title)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .imageScale(.small)
-                            }
-                            .font(.subheadline.weight(.medium))
-                        }
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 0, trailing: 4))
-                }
-                #else
-                Section {
-                    Picker("Services", selection: $filter) {
-                        ForEach(ServiceFilter.allCases) { filter in
-                            Text(filter.title).tag(filter)
-                        }
-                    }
-                }
-                #endif
-
-                services(of: status)
-
-                Section {
-                    DisclosureGroup("Details") {
-                        LabeledContent("OS", value: status.os)
-                        if let model = store.model(of: current)?.title ?? status.model {
-                            LabeledContent("Device", value: model)
-                        }
-                        LabeledContent("Load", value: status.load1.formatted(.number.precision(.fractionLength(2))))
-                        LabeledContent("Fleet Agent", value: status.version)
-                        LabeledContent("Booted", value: status.bootTime.formatted(date: .abbreviated, time: .shortened))
-                        LabeledContent("Address") {
-                            Text(host.address)
-                                .textSelection(.enabled)
-                        }
-                        LabeledContent("Key Set", value: "Version \(status.keysetVersion)")
-                    }
-                }
-            }
+            .frame(maxWidth: .infinity)
         }
-        .formStyle(.grouped)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .backdrop()
         .searchable(text: $query, prompt: "Name or image")
         #if os(iOS)
-        .listSectionSpacing(12)
         .searchToolbarBehavior(.minimize)
         #endif
         .toolbar {
@@ -164,21 +116,6 @@ struct HostDetailView: View {
             Button("Reboot", role: .destructive) { Task { await reboot() } }
         } message: {
             Text("Every service on it stops until it is back.")
-        }
-        .overlay {
-            if status == nil {
-                if let error {
-                    ContentUnavailableView {
-                        Label(current.quiet == true ? "Asleep" : "Unreachable", systemImage: current.quiet == true ? "moon.zzz" : "network.slash")
-                    } description: {
-                        Text(error)
-                    } actions: {
-                        Button("Try Again") { Task { await load() } }
-                    }
-                } else {
-                    ProgressView()
-                }
-            }
         }
         .navigationTitle(current.displayName)
         .toolbarTitleDisplayMode(.inline)
@@ -213,67 +150,134 @@ struct HostDetailView: View {
         let own = healthy.filter { $0.resolvedGroup == .services }
         let system = healthy.filter { $0.resolvedGroup == .system }
 
-        if hiddenFailing > 0 {
-            Section {
-                Button {
-                    filter = .all
-                    query = ""
-                } label: {
-                    HStack {
-                        Label {
-                            Text("\(hiddenFailing) failing hidden")
-                        } icon: {
-                            Image(systemName: Service.State.failed.symbol)
-                                .foregroundStyle(Service.State.failed.color)
-                        }
-                        Spacer()
-                        Text("Show All")
-                            .foregroundStyle(Color.accentColor)
+        HStack {
+            Text("Services")
+                .font(.title3.bold())
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            Menu {
+                Picker("Services", selection: $filter) {
+                    ForEach(ServiceFilter.allCases) { filter in
+                        Text(filter.title).tag(filter)
                     }
                 }
-                .tint(.primary)
-            }
-        }
-
-        if !failing.isEmpty {
-            Section("Failing") { serviceLinks(failing) }
-        }
-        if !loose.isEmpty {
-            Section("Containers") { serviceLinks(loose) }
-        }
-        ForEach(pods, id: \.key) { pod, services in
-            Section {
-                serviceLinks(services, pod: pod)
-            } header: {
-                HStack {
-                    Text(pod)
-                    Spacer()
-                    Text("\(services.count)")
-                        .monospacedDigit()
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                HStack(spacing: 4) {
+                    Text(filter.title)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .imageScale(.small)
                 }
+                .font(.subheadline.weight(.medium))
+                .frame(minHeight: 44)
+                .contentShape(.rect)
             }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
         }
-        if !own.isEmpty {
-            Section("Your Services") { serviceLinks(own) }
-        }
-        if !system.isEmpty {
-            Section("System") { serviceLinks(system) }
+        .padding(.horizontal, 4)
+
+        if hiddenFailing > 0 {
+            Button {
+                filter = .all
+                query = ""
+            } label: {
+                HStack {
+                    Label {
+                        Text("\(hiddenFailing) failing hidden")
+                    } icon: {
+                        Image(systemName: Service.State.failed.symbol)
+                            .foregroundStyle(Service.State.failed.color)
+                    }
+                    Spacer()
+                    Text("Show All")
+                        .fontWeight(.semibold)
+                }
+                .padding(16)
+                .glassCard()
+                .contentShape(.rect(cornerRadius: 24))
+            }
+            .buttonStyle(.plain)
         }
 
-        if visible.isEmpty && hiddenFailing == 0 {
-            Section {
-                Text(query.isEmpty ? "No services" : "No services match \u{201C}\(query)\u{201D}")
-                    .foregroundStyle(.secondary)
+        serviceGroup("Failing", failing)
+        serviceGroup("Containers", loose)
+        ForEach(pods, id: \.key) { serviceGroup($0.key, $0.value, isPod: true) }
+        serviceGroup("Your Services", own)
+        serviceGroup("System", system)
+
+        if visible.isEmpty, hiddenFailing == 0 {
+            Text(query.isEmpty ? "No services" : "No services match \u{201C}\(query)\u{201D}")
+                .padding(.vertical, 8)
+        }
+    }
+
+    @ViewBuilder
+    private func serviceGroup(_ title: String, _ services: [Service], isPod: Bool = false) -> some View {
+        if !services.isEmpty {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text(title)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if isPod {
+                        Text("\(services.count)")
+                            .monospacedDigit()
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+                .opacity(0.86)
+                .padding(.horizontal, 16)
+
+                VStack(spacing: 0) {
+                    ForEach(services) { service in
+                        NavigationLink(value: Route.service(host, service)) {
+                            ServiceRow(service: service, pod: isPod ? title : nil, showsKind: filter == .all || !query.isEmpty)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 13)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .overlay(alignment: .top) {
+                            if service.id != services.first?.id {
+                                Divider()
+                                    .padding(.leading, 48)
+                            }
+                        }
+                    }
+                }
+                .glassCard()
             }
         }
     }
 
-    private func serviceLinks(_ services: [Service], pod: String? = nil) -> some View {
-        ForEach(services) { service in
-            NavigationLink(value: Route.service(host, service)) {
-                ServiceRow(service: service, pod: pod, showsKind: filter == .all || !query.isEmpty)
+    private func details(of status: HostStatus) -> some View {
+        DisclosureGroup {
+            VStack(spacing: 12) {
+                LabeledContent("OS", value: status.os)
+                if let model = store.model(of: current)?.title ?? status.model {
+                    LabeledContent("Device", value: model)
+                }
+                LabeledContent("Load", value: status.load1.formatted(.number.precision(.fractionLength(2))))
+                LabeledContent("Fleet Agent", value: status.version)
+                LabeledContent("Booted", value: status.bootTime.formatted(date: .abbreviated, time: .shortened))
+                LabeledContent("Address") {
+                    Text(host.address)
+                        .textSelection(.enabled)
+                }
+                LabeledContent("Key Set", value: "Version \(status.keysetVersion)")
             }
+            .foregroundStyle(.primary, .primary.opacity(0.85))
+            .padding(.top, 14)
+        } label: {
+            Text("Details")
+                .foregroundStyle(.primary)
         }
+        .tint(.primary)
+        .padding(16)
+        .glassCard()
     }
 
     private func reboot() async {
@@ -327,44 +331,40 @@ struct HostDetailView: View {
     }
 }
 
-struct HostGauges: View {
+struct HostMetrics: View {
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .title3) private var diameter = 60
     let status: HostStatus
+    let trace: MetricTrace?
     let open: (Metric) -> Void
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
 
         layout {
             ForEach(readings, id: \.metric) { reading in
                 Button { open(reading.metric) } label: {
-                    Gauge(value: min(max(reading.fraction, 0), 1)) {
-                        VStack(spacing: 2) {
-                            Text(reading.metric.title)
-                                .font(.footnote.weight(.semibold))
-                            Text(reading.detail)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .minimumScaleFactor(0.8)
-                        }
-                        .lineLimit(1)
-                    } currentValueLabel: {
+                    VStack(spacing: 5) {
+                        Text(reading.metric.title)
+                            .font(.footnote.weight(.medium))
+                            .opacity(0.86)
                         Text(reading.fraction, format: .percent.precision(.fractionLength(0)))
-                            .font(.headline)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
+                            .font(.title2.bold())
+                            .monospacedDigit()
+                            .foregroundStyle(reading.metric == .disk && reading.fraction >= 0.9 ? Color(.alarm) : .primary)
+                        Sparkline(values: trace?.values[reading.metric] ?? [], current: reading.fraction)
+                            .frame(height: 36)
+                        Text(reading.detail)
+                            .font(.caption)
+                            .monospacedDigit()
+                            .multilineTextAlignment(.center)
+                            .opacity(0.86)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .gaugeStyle(ArcGaugeStyle(diameter: diameter))
-                    .tint(Color.usage(reading.fraction))
-                    .monospacedDigit()
-                    .padding(.vertical, 16)
                     .padding(.horizontal, 8)
-                    .frame(maxWidth: .infinity)
-                    #if os(iOS)
-                    .background(Color.card, in: .rect(cornerRadius: 26))
-                    #endif
-                    .contentShape(.rect(cornerRadius: 26))
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .glassCard()
+                    .contentShape(.rect(cornerRadius: 24))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(reading.metric.title), \(reading.detail)")
@@ -372,6 +372,7 @@ struct HostGauges: View {
                 .accessibilityHint("Shows a graph")
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var readings: [(metric: Metric, detail: String, fraction: Double)] {
@@ -402,7 +403,7 @@ struct ServiceRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 if showsKind {
-                    Text("\(name)  \(Text(service.kind.rawValue).font(.caption).foregroundStyle(.tertiary))")
+                    Text("\(name)  \(Text(service.kind.rawValue).font(.caption).foregroundStyle(.secondary))")
                 } else {
                     Text(name)
                 }
@@ -425,7 +426,7 @@ struct ServiceRow: View {
                         }
                     }
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .opacity(0.85)
                 }
             }
 
@@ -435,8 +436,13 @@ struct ServiceRow: View {
                 Text(Duration.seconds(Date.now.timeIntervalSince(since)).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1)))
                     .font(.footnote)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .opacity(0.85)
             }
+
+            Image(systemName: "chevron.right")
+                .font(.caption.bold())
+                .opacity(0.6)
+                .accessibilityHidden(true)
         }
     }
 

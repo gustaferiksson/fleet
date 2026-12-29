@@ -24,7 +24,7 @@ Fleet keeps an eye on a handful of personal servers. One small Go binary runs on
 
 | | |
 |---|---|
-| **Hosts** | A tile with a picture of each machine, its state, disk and memory, sorted into groups. |
+| **Hosts** | A card with a picture of each machine, its state, and CPU and memory over the last day, sorted into groups. |
 | **Graphs** | CPU, memory and disk over the last hour, day or week. Each host records its own. |
 | **Services** | Podman quadlets, systemd units and launchd daemons with their state, image and restarts. Failing ones come first. |
 | **Watcher** | Notices when a service fails or crash loops, a host is unreachable or has rebooted, a disk is 90% full or an update was rolled back, and when it recovers. |

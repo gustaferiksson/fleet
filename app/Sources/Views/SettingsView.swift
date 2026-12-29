@@ -12,7 +12,7 @@ struct SettingsView: View {
     @State private var isAddingDevice = false
     @State private var isEnrolling = false
     @State private var message: String?
-    @AppStorage("backdrop") private var backdrop = Backdrop.none
+    @AppStorage("backdrop") private var backdrop = Backdrop.goldenGate
     @AppStorage("groupsByTag") private var groupsByTag = false
 
     var body: some View {

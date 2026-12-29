@@ -22,7 +22,7 @@ struct HistoryView: View {
             }
 
             ForEach(days, id: \.key) { day, events in
-                Section(title(for: day)) {
+                Section {
                     ForEach(events, id: \.self) { event in
                         if let host = store.hosts.first(where: { $0.name == event.host }) {
                             NavigationLink(value: event.service.map { Route.logs(host, service: $0) } ?? .host(host)) {
@@ -32,6 +32,9 @@ struct HistoryView: View {
                             HistoryRow(event: event, hostName: event.host)
                         }
                     }
+                } header: {
+                    Text(title(for: day))
+                        .foregroundStyle(Color.primary.opacity(0.85))
                 }
             }
         }

@@ -19,9 +19,9 @@ struct SnapshotTests {
 
         for style in [ColorScheme.light, .dark] {
             try await render(HostsView(demo: .constant(nil)).environment(try enrolledStore()), name: "hosts", style: style)
-            UserDefaults.standard.set(Backdrop.goldenGate.rawValue, forKey: "backdrop")
-            try await render(HostsView(demo: .constant(nil)).environment(try enrolledStore()), name: "hosts-golden-gate", style: style)
-            try await render(detail(atlas, status: atlasStatus), name: "detail-golden-gate", style: style)
+            UserDefaults.standard.set(Backdrop.none.rawValue, forKey: "backdrop")
+            try await render(HostsView(demo: .constant(nil)).environment(try enrolledStore()), name: "hosts-plain", style: style)
+            try await render(detail(atlas, status: atlasStatus), name: "detail-plain", style: style)
             UserDefaults.standard.removeObject(forKey: "backdrop")
             try await render(HostsView(demo: .constant(nil)).environment(HostStore(defaults: UserDefaults(suiteName: "snapshots-empty") ?? .standard)), name: "hosts-empty", style: style)
             try await render(MetricView(host: atlas, metric: .cpu, samples: ["day": samples]).environment(try enrolledStore()), name: "metric", style: style, height: 460)
