@@ -133,6 +133,15 @@ final class HostStore {
         return try await DeviceKeys.actionKey(reason: reason, context: context)
     }
 
+    func display(of host: Host) async throws -> Display {
+        try await AgentClient(address: host.address, spkiId: host.spkiId).display(signedBy: readKey())
+    }
+
+    func setDisplay(_ size: Display.Size, on host: Host, context: LAContext) async throws -> Display {
+        let key = try await actionKey(reason: "Change the screen size of \(host.displayName).", context: context)
+        return try await AgentClient(address: host.address, spkiId: host.spkiId).setDisplay(size, signedBy: key)
+    }
+
     // Returns false when the Mac's password is needed first.
     func answer(_ button: String, to dialog: Approvals.Dialog, on host: Host, typed: String?) async throws -> Bool {
         let context = LAContext()
