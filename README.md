@@ -32,7 +32,7 @@ Fleet keeps an eye on a handful of personal servers. One small Go binary runs on
 | **Logs** | The last lines of any service, or follow them live. They stay in memory. |
 | **Restart and reboot** | Behind Face ID or Touch ID. SSH, the VPN and Fleet itself are protected and can't be restarted from the app. |
 | **Mac dialogs** | Answer a Mac's permission and password prompts and its apps' alerts from your iPhone, behind Face ID. Off until you turn it on. |
-| **Remote access** | A host's terminal over SSH and a Mac's screen, inside the iPhone and iPad app. On a Mac they open in Terminal and Screen Sharing. |
+| **Remote access** | A host's terminal over SSH and a Mac's screen, inside the iPhone and iPad app. The screen's size can be changed to fit the device. On a Mac they open in Terminal and Screen Sharing. |
 | **History** | Everything the watchers have noticed, newest first. |
 | **Widgets** | The state of every host on the Home Screen and Lock Screen. |
 | **Devices** | Add an iPad or a Mac by scanning a code. Every device has its own keys, and you can revoke one in Settings. |

@@ -17,6 +17,7 @@ final class ScreenSession {
     private(set) var isOpen = false
     private(set) var cursor: ScreenCursor?
     private(set) var held: Set<RemoteKey> = []
+    @ObservationIgnored var room = CGSize.zero
     @ObservationIgnored lazy var picture = ScreenPicture()
     @ObservationIgnored private var connection: ScreenConnection?
 

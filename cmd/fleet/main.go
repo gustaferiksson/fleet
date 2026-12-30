@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 
 	"github.com/gustaferiksson/fleet/internal/agent"
 	"github.com/gustaferiksson/fleet/internal/approvals"
+	"github.com/gustaferiksson/fleet/internal/display"
 	"github.com/gustaferiksson/fleet/internal/install"
 	"github.com/gustaferiksson/fleet/internal/update"
 	"github.com/gustaferiksson/fleet/internal/watch"
@@ -90,6 +92,13 @@ func run(ctx context.Context, command string, args []string) error {
 			return err
 		}
 		return approvals.Help(uid, os.Stdin, os.Stdout)
+	}
+	if command == "display-helper" && (len(args) == 1 || len(args) == 2) {
+		uid, err := strconv.Atoi(args[0])
+		if err != nil {
+			return err
+		}
+		return display.Help(uid, strings.Join(args[1:], ""))
 	}
 	if len(args) > 0 {
 		return errors.New(usage)

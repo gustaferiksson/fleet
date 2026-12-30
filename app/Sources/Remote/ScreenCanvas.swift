@@ -198,6 +198,7 @@ final class ScreenControlView: UIView, UIScrollViewDelegate, UIPointerInteractio
 
         fit = current
         let clear = bounds.inset(by: safeAreaInsets).size
+        session.room = clear
         let whole = min(bounds.width / pixels.width, bounds.height / pixels.height)
         let beside = (bounds.width - pixels.width * whole) / 2 - max(safeAreaInsets.left, safeAreaInsets.right)
         coversBars = pixels.height * whole > clear.height && beside >= 60

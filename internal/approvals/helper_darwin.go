@@ -11,18 +11,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
-	"os/user"
-	"strconv"
-	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/gustaferiksson/fleet/internal/desktop"
 )
 
 const readInterval = time.Second
 
 func Help(uid int, in io.Reader, out io.Writer) error {
-	if err := becomeUser(uid); err != nil {
+	if err := desktop.BecomeUser(uid); err != nil {
 		return err
 	}
 	C.approvals_request_access()
@@ -73,28 +71,11 @@ func Help(uid int, in io.Reader, out io.Writer) error {
 				return err
 			}
 		case <-ticker.C:
-			if owner, err := consoleUser(); err != nil || owner != uid {
+			if owner, err := desktop.ConsoleUser(); err != nil || owner != uid {
 				return err
 			}
 		}
 	}
-}
-
-func becomeUser(uid int) error {
-	// Anything else could start this binary to use its Accessibility grant.
-	if os.Getuid() != 0 {
-		return errors.New("only the agent can start the approvals helper")
-	}
-
-	account, err := user.LookupId(strconv.Itoa(uid))
-	if err != nil {
-		return err
-	}
-	gid, err := strconv.Atoi(account.Gid)
-	if err != nil {
-		return err
-	}
-	return errors.Join(syscall.Setgroups([]int{gid}), syscall.Setgid(gid), syscall.Setuid(uid))
 }
 
 func read() string {
