@@ -90,6 +90,7 @@ final class HostStore {
     private(set) var needsHostPush: Bool
     private(set) var lacksSignedHosts = false
     private(set) var smallHosts: Set<String>
+    private(set) var groupOrder: [String]
     @ObservationIgnored private var sharedHosts: Set<String> = []
     var openedLink: NotificationLink?
     private var deviceToken: String?
@@ -110,6 +111,7 @@ final class HostStore {
         keySet = defaults.data(forKey: "keyset").flatMap { try? JSONDecoder().decode(KeySet.self, from: $0) }
         needsHostPush = defaults.bool(forKey: "hostsNeedPush")
         smallHosts = Set(defaults.stringArray(forKey: "smallHosts") ?? [])
+        groupOrder = defaults.stringArray(forKey: "groupOrder") ?? []
         readings = defaults.data(forKey: "readings").flatMap { try? JSONDecoder().decode([String: HostReading].self, from: $0) } ?? [:]
         overviews = defaults.data(forKey: "overviews").flatMap { try? JSONDecoder().decode([String: WatchedHost].self, from: $0) } ?? [:]
         refreshedAt = defaults.object(forKey: "refreshedAt") as? Date
@@ -168,11 +170,19 @@ final class HostStore {
         defaults.set(Array(smallHosts), forKey: "smallHosts")
     }
 
-    func move(_ host: Host, to other: Host) {
-        guard let from = hosts.firstIndex(where: { $0.id == host.id }), let to = hosts.firstIndex(where: { $0.id == other.id }) else { return }
+    func move(_ host: Host.ID, to other: Host.ID) {
+        guard let from = hosts.firstIndex(where: { $0.id == host }), let to = hosts.firstIndex(where: { $0.id == other }) else { return }
 
         hosts.insert(hosts.remove(at: from), at: to)
         try? saveHosts()
+    }
+
+    func moveGroup(_ group: String, to other: String, in shown: [String]) {
+        guard let from = shown.firstIndex(of: group), let to = shown.firstIndex(of: other) else { return }
+
+        groupOrder = shown + groupOrder.filter { !shown.contains($0) }
+        groupOrder.insert(groupOrder.remove(at: from), at: to)
+        defaults.set(groupOrder, forKey: "groupOrder")
     }
 
     // The widget gets a copy, so its own refresh can never overwrite the app's host list.

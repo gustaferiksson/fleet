@@ -11,6 +11,13 @@ enum Route: Hashable {
     #endif
 }
 
+private struct Drag {
+    let id: String
+    let isGroup: Bool
+    var over: String
+    var movedAt = Date.distantPast
+}
+
 private struct OpenDialog: Identifiable {
     let host: Host
     let dialog: Approvals.Dialog
@@ -29,7 +36,7 @@ struct HostsView: View {
     @State private var shownDialog: OpenDialog?
     @State private var width: CGFloat = 400
     @State private var troubledGroups: Set<String> = []
-    @State private var dragged: Host.ID?
+    @State private var drag: Drag?
     @State private var isDragging = false
     @State private var error: String?
     @FocusState private var focusedHost: Host.ID?
@@ -281,6 +288,9 @@ struct HostsView: View {
         Dictionary(grouping: store.hosts) { host in (groupsByTag ? store.readings[host.name]?.status?.tagGroup : nil) ?? host.group ?? "" }
             .map { (name: $0.key, hosts: $0.value) }
             .sorted { left, right in
+                let places = [left, right].map { store.groupOrder.firstIndex(of: $0.name) ?? .max }
+                guard places[0] == places[1] else { return places[0] < places[1] }
+
                 let isTroubled = troubledGroups.contains(left.name)
                 guard isTroubled == troubledGroups.contains(right.name) else { return isTroubled }
                 return left.name.localizedStandardCompare(right.name) == .orderedAscending
@@ -327,18 +337,16 @@ struct HostsView: View {
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                 GridRow {
                     ForEach(groups, id: \.name) { group in
-                        Text(group.name)
-                            .font(.title3.bold())
+                        heading(of: group.name)
                             .fixedSize()
-                            .padding(.horizontal, 4)
-                            .accessibilityAddTraits(.isHeader)
+                            .onDrop(of: [.host], delegate: groupDrop(on: group.name))
                             .gridCellColumns(group.hosts.count)
                     }
                 }
                 GridRow {
                     ForEach(groups, id: \.name) { group in
                         ForEach(group.hosts) { host in
-                            tile(for: host, peers: hosts, siblings: group.hosts, isWide: false)
+                            tile(for: host, in: group.name, peers: hosts, siblings: group.hosts, isWide: false)
                                 .frame(minWidth: 0, maxWidth: 340)
                         }
                     }
@@ -348,12 +356,7 @@ struct HostsView: View {
             let columns = typeSize.isAccessibilitySize || width < 372 ? 1 : width < 600 ? 2 : Int(width / 220)
             ForEach(groups, id: \.name) { group in
                 VStack(alignment: .leading, spacing: 8) {
-                    if !group.name.isEmpty {
-                        Text(group.name)
-                            .font(.title3.bold())
-                            .padding(.horizontal, 4)
-                            .accessibilityAddTraits(.isHeader)
-                    }
+                    if !group.name.isEmpty { heading(of: group.name) }
                     let small = group.hosts.filter { store.smallHosts.contains($0.id) }
                     let large = group.hosts.filter { !small.contains($0) }
                     let rows = [large, small].flatMap { hosts in
@@ -361,15 +364,51 @@ struct HostsView: View {
                     }
                     CardRows(counts: rows.map(\.count), columns: columns) {
                         ForEach(rows.flatMap { row in row.map { (host: $0, row: row) } }, id: \.host.id) { host, row in
-                            tile(for: host, peers: row, siblings: small.contains(host) ? small : large, isWide: columns == 2 && row.count == 1)
+                            tile(for: host, in: group.name, peers: row, siblings: small.contains(host) ? small : large, isWide: columns == 2 && row.count == 1)
                         }
                     }
                 }
+                .opacity(isDragging && drag?.id == group.name ? 0.4 : 1)
+                .contentShape(.rect)
+                .onDrop(of: [.host], delegate: groupDrop(on: group.name))
             }
         }
     }
 
-    private func tile(for host: Host, peers: [Host], siblings: [Host], isWide: Bool) -> some View {
+    private func heading(of group: String) -> some View {
+        Text(group)
+            .font(.title3.bold())
+            .padding(.horizontal, 4)
+            .accessibilityAddTraits(.isHeader)
+            .contentShape([.interaction, .dragPreview], .rect(cornerRadius: 8))
+            .onDrag { startDrag(of: group, isGroup: true) }
+            .onDragChanged { isDragging = $0 }
+            .accessibilityActions {
+                let names = groups.map(\.name)
+                if let index = names.firstIndex(of: group) {
+                    if index > 0 { Button("Move Up") { store.moveGroup(group, to: names[index - 1], in: names) } }
+                    if index < names.count - 1 { Button("Move Down") { store.moveGroup(group, to: names[index + 1], in: names) } }
+                }
+            }
+    }
+
+    private func groupDrop(on group: String) -> MoveDrop {
+        MoveDrop(isAllowed: drag?.isGroup == true) {
+            moveDragged(over: group) { store.moveGroup($0, to: group, in: groups.map(\.name)) }
+        }
+    }
+
+    private func moveDragged(over target: String, move: (String) -> Void) {
+        // While the others make room they slide under the finger, which must not move them back.
+        guard let drag, drag.over != target, drag.movedAt.timeIntervalSinceNow < -0.4 else { return }
+
+        self.drag?.over = target
+        guard drag.id != target else { return }
+        self.drag?.movedAt = .now
+        withAnimation { move(drag.id) }
+    }
+
+    private func tile(for host: Host, in group: String, peers: [Host], siblings: [Host], isWide: Bool) -> some View {
         let isSelected = if case .host(let shown) = path.first { sizeClass == .regular && shown.id == host.id } else { false }
         let isSmall = store.smallHosts.contains(host.id)
         let hasLaptop = peers.contains { store.model(of: $0) == .macBookPro14 }
@@ -400,11 +439,11 @@ struct HostsView: View {
             }
             Button("Edit", systemImage: "slider.horizontal.3") { editing = host }
         }
-        .opacity(isDragging && dragged == host.id ? 0 : 1)
+        .opacity(isDragging && drag?.id == host.id ? 0 : 1)
         .contentShape([.interaction, .dragPreview], .rect(cornerRadius: 24))
         #if os(macOS)
         // The picture macOS takes of a glass card lacks the card and the name.
-        .onDrag { startDrag(of: host) } preview: {
+        .onDrag { startDrag(of: host.id) } preview: {
             VStack(spacing: 8) {
                 DevicePhoto(model: store.model(of: host), health: store.health(of: host), scale: 1)
                 Text(host.displayName)
@@ -414,23 +453,25 @@ struct HostsView: View {
             .background(Color.card, in: .rect(cornerRadius: 24))
         }
         #else
-        .onDrag { startDrag(of: host) }
+        .onDrag { startDrag(of: host.id) }
         #endif
         .onDragChanged { isDragging = $0 }
-        .onDrop(of: [.host], delegate: CardDrop(dragged: siblings.first { $0.id == dragged }) { moved in
-            withAnimation { store.move(moved, to: host) }
+        // A card gets every drag above it, so it also has to take the ones meant for its group.
+        .onDrop(of: [.host], delegate: drag?.isGroup == true ? groupDrop(on: group) : MoveDrop(isAllowed: siblings.contains { $0.id == drag?.id }) {
+            moveDragged(over: host.id) { store.move($0, to: host.id) }
         })
         .accessibilityActions {
             if let index = siblings.firstIndex(of: host) {
-                if index > 0 { Button("Move Up") { store.move(host, to: siblings[index - 1]) } }
-                if index < siblings.count - 1 { Button("Move Down") { store.move(host, to: siblings[index + 1]) } }
+                if index > 0 { Button("Move Up") { store.move(host.id, to: siblings[index - 1].id) } }
+                if index < siblings.count - 1 { Button("Move Down") { store.move(host.id, to: siblings[index + 1].id) } }
             }
         }
     }
 
-    private func startDrag(of host: Host) -> NSItemProvider {
-        dragged = host.id
-        return NSItemProvider(item: host.id as NSString, typeIdentifier: UTType.host.identifier)
+    private func startDrag(of id: String, isGroup: Bool = false) -> NSItemProvider {
+        // SwiftUI calls this again each time the view updates during the drag.
+        if drag?.id != id { drag = Drag(id: id, isGroup: isGroup, over: id) }
+        return NSItemProvider(item: id as NSString, typeIdentifier: UTType.host.identifier)
     }
 
     private var delayedWatcher: WatcherSighting? {
@@ -483,24 +524,21 @@ private extension UTType {
     static let host = UTType(exportedAs: "dev.gustaf.fleet.host", conformingTo: .data)
 }
 
-private struct CardDrop: DropDelegate {
-    let dragged: Host?
-    let move: (Host) -> Void
+private struct MoveDrop: DropDelegate {
+    let isAllowed: Bool
+    let move: () -> Void
 
     func validateDrop(info: DropInfo) -> Bool {
-        dragged != nil
-    }
-
-    func dropEntered(info: DropInfo) {
-        if let dragged { move(dragged) }
+        isAllowed
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        // The card has moved already. A cancelled drag flies to its new place on iOS, but to its old one on macOS.
+        move()
+        // It has moved already. A cancelled drag flies to its new place on iOS, but to its old one on macOS.
         #if os(macOS)
-        DropProposal(operation: .move)
+        return DropProposal(operation: .move)
         #else
-        DropProposal(operation: .cancel)
+        return DropProposal(operation: .cancel)
         #endif
     }
 
