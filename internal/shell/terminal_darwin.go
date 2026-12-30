@@ -2,6 +2,7 @@ package shell
 
 // #include <spawn.h>
 // #include <stdlib.h>
+// #include <sys/fcntl.h>
 // #include <sys/resource.h>
 //
 // extern char **environ;
@@ -14,9 +15,10 @@ package shell
 //
 // static int become(const char *shell, char *name) {
 // 	posix_spawnattr_t attributes;
-// 	posix_spawnattr_init(&attributes);
-// 	posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETEXEC);
-// 	responsibility_spawnattrs_setdisclaim(&attributes, 1);
+// 	int failure = posix_spawnattr_init(&attributes);
+// 	if (!failure) failure = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETEXEC);
+// 	if (!failure) failure = responsibility_spawnattrs_setdisclaim(&attributes, 1);
+// 	if (failure) return failure;
 // 	setrlimit(RLIMIT_NOFILE, &files);
 // 	return posix_spawn(NULL, shell, NULL, &attributes, (char *[]){name, NULL}, environ);
 // }
@@ -51,6 +53,11 @@ func openPTY() (terminal, slave *os.File, err error) {
 	}
 	slave, err = os.OpenFile(string(name[:bytes.IndexByte(name, 0)]), os.O_RDWR|syscall.O_NOCTTY, 0)
 	return terminal, slave, err
+}
+
+func flushInput(terminal *os.File) error {
+	queue := int32(C.FREAD)
+	return ioctl(terminal, syscall.TIOCFLUSH, unsafe.Pointer(&queue))
 }
 
 // macOS would count everything in the shell as Fleet and give it the Accessibility access of the approvals helper.

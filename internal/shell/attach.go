@@ -25,7 +25,7 @@ const (
 	clearTerminal = "\x1b[?1049l\x1bc\x1b[?1004l\x1b[?1006l\x1b[3J"
 )
 
-func Attach() error {
+func Attach(fleet string) error {
 	if os.Getenv(nestedVariable) != "" {
 		return errors.New("this already is the session")
 	}
@@ -34,7 +34,7 @@ func Attach() error {
 	resized := make(chan os.Signal, 1)
 	signal.Notify(resized, syscall.SIGWINCH)
 
-	conn, replayLength, err := open()
+	conn, replayLength, err := open(fleet)
 	if err != nil {
 		return err
 	}
@@ -79,7 +79,7 @@ func sendInput(conn net.Conn) {
 	}
 }
 
-func open() (conn net.Conn, replayLength int64, err error) {
+func open(fleet string) (conn net.Conn, replayLength int64, err error) {
 	var current size
 	if err := ioctl(os.Stdin, syscall.TIOCGWINSZ, unsafe.Pointer(&current)); err != nil {
 		return nil, 0, fmt.Errorf("fleet shell needs a terminal: %w", err)
@@ -95,7 +95,7 @@ func open() (conn net.Conn, replayLength int64, err error) {
 	}
 	deadline := time.Now().Add(answerWithin)
 	for range 3 {
-		conn, err := connect(dir, current)
+		conn, err := connect(fleet, dir, current)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -117,7 +117,7 @@ func open() (conn net.Conn, replayLength int64, err error) {
 	return nil, 0, errors.New("the session did not answer")
 }
 
-func connect(dir string, current size) (net.Conn, error) {
+func connect(fleet, dir string, current size) (net.Conn, error) {
 	lock, err := lockDir(dir)
 	if err != nil {
 		return nil, err
@@ -131,13 +131,13 @@ func connect(dir string, current size) (net.Conn, error) {
 	}
 
 	os.Remove(socket)
-	if err := start(socket, current); err != nil {
+	if err := start(fleet, socket, current); err != nil {
 		return nil, err
 	}
 	return net.Dial("unix", socket)
 }
 
-func start(socket string, current size) error {
+func start(fleet, socket string, current size) error {
 	umask := syscall.Umask(0o177)
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	syscall.Umask(umask)
@@ -162,15 +162,11 @@ func start(socket string, current size) error {
 		return err
 	}
 
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	holder := exec.Command(self, "shell-holder")
+	holder := exec.Command(fleet, "shell-holder")
 	holder.Dir = home
 	holder.ExtraFiles = []*os.File{listening, terminal, slave}
 	holder.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

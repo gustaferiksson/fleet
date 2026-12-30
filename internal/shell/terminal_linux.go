@@ -11,6 +11,7 @@ import (
 const (
 	getTermios = syscall.TCGETS
 	setTermios = syscall.TCSETS
+	tcflsh     = 0x540b
 )
 
 func openPTY() (terminal, slave *os.File, err error) {
@@ -28,6 +29,10 @@ func openPTY() (terminal, slave *os.File, err error) {
 	}
 	slave, err = os.OpenFile("/dev/pts/"+strconv.Itoa(int(number)), os.O_RDWR|syscall.O_NOCTTY, 0)
 	return terminal, slave, err
+}
+
+func flushInput(terminal *os.File) error {
+	return ioctl(terminal, tcflsh, unsafe.Pointer(nil))
 }
 
 func become(shell, name string) error {

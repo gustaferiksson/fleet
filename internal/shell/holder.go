@@ -28,6 +28,7 @@ const (
 	keptOutput   = 256 << 10
 	keptModes    = 64
 	repaintAfter = 250 * time.Millisecond
+	inputChunk   = 512
 	drainWithin  = 500 * time.Millisecond
 	flushWithin  = 10 * time.Second
 	endSequence  = "\x18"
@@ -38,10 +39,13 @@ var modeChange = regexp.MustCompile(`\x1b(?:c|\[\?([0-9;]+)([hl]))`)
 type mode struct{ number, state string }
 
 type holder struct {
-	terminal *os.File
+	terminal, slave *os.File
 
 	mu      sync.Mutex
 	size    size
+	clients []*size
+	input   []byte
+	entered *sync.Cond
 	start   int
 	output  []byte
 	modes   []mode
@@ -49,7 +53,7 @@ type holder struct {
 	ended   bool
 }
 
-func Hold() error {
+func Hold(fleet string) error {
 	signal.Reset(os.Interrupt, syscall.SIGTERM)
 	for _, fd := range []int{3, 4, 5} {
 		syscall.CloseOnExec(fd)
@@ -60,20 +64,17 @@ func Hold() error {
 	}
 	terminal, slave := os.NewFile(4, "terminal"), os.NewFile(5, "slave")
 
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	shell := exec.Command(self, "shell-exec")
+	shell := exec.Command(fleet, "shell-exec")
 	shell.Env = append(os.Environ(), nestedVariable+"=1")
 	shell.Stdin, shell.Stdout, shell.Stderr = slave, slave, slave
 	shell.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	if err := shell.Start(); err != nil {
 		return err
 	}
-	slave.Close()
 
-	h := &holder{terminal: terminal, changed: make(chan struct{})}
+	h := &holder{terminal: terminal, slave: slave, changed: make(chan struct{})}
+	h.entered = sync.NewCond(&h.mu)
+	go h.write()
 	drained, flushed := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(drained)
@@ -85,6 +86,7 @@ func Hold() error {
 	}()
 
 	shell.Wait()
+	slave.Close()
 	select {
 	case <-drained:
 	case <-time.After(drainWithin):
@@ -135,6 +137,39 @@ func (h *holder) read() {
 		h.changed = make(chan struct{})
 		h.mu.Unlock()
 	}
+}
+
+func (h *holder) write() {
+	for {
+		h.mu.Lock()
+		for len(h.input) == 0 {
+			h.entered.Wait()
+		}
+		next := h.input[:min(len(h.input), inputChunk)]
+		h.input = h.input[len(next):]
+		h.mu.Unlock()
+
+		if _, err := h.terminal.Write(next); err != nil {
+			return
+		}
+	}
+}
+
+func (h *holder) enter(input []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	// An interrupt behind input that nobody reads would never reach the terminal.
+	var modes syscall.Termios
+	if err := ioctl(h.slave, getTermios, unsafe.Pointer(&modes)); err == nil && modes.Lflag&syscall.ISIG != 0 {
+		if interrupt := bytes.LastIndexByte(input, modes.Cc[syscall.VINTR]); interrupt >= 0 {
+			flushInput(h.slave)
+			h.input, input = nil, input[interrupt:]
+		}
+	}
+
+	h.input = append(h.input, input...)
+	h.entered.Signal()
 }
 
 func (h *holder) end() {
@@ -191,7 +226,9 @@ func (h *holder) serve(conn net.Conn) {
 	if _, err := io.ReadFull(conn, hello); err != nil {
 		return
 	}
-	h.resize(hello[1:])
+	client := &size{}
+	h.resize(client, hello[1:])
+	defer h.leave(client)
 
 	gone := make(chan struct{})
 	defer close(gone)
@@ -209,9 +246,9 @@ func (h *holder) serve(conn net.Conn) {
 
 		switch header[0] {
 		case inputFrame:
-			h.terminal.Write(payload)
+			h.enter(payload)
 		case sizeFrame:
-			h.resize(payload)
+			h.resize(client, payload)
 		}
 	}
 }
@@ -263,12 +300,25 @@ func (h *holder) after(position int) (output []byte, end int, changed <-chan str
 	return append([]byte(restored), h.output...), end, h.changed, h.ended
 }
 
-func (h *holder) resize(encoded []byte) {
+func (h *holder) resize(client *size, encoded []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, err := binary.Decode(encoded, binary.BigEndian, &h.size); err != nil {
+	if _, err := binary.Decode(encoded, binary.BigEndian, client); err != nil {
 		return
 	}
+	h.clients = append(slices.DeleteFunc(h.clients, func(c *size) bool { return c == client }), client)
+	h.size = *client
+	ioctl(h.terminal, syscall.TIOCSWINSZ, unsafe.Pointer(&h.size))
+}
+
+func (h *holder) leave(client *size) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.clients = slices.DeleteFunc(h.clients, func(c *size) bool { return c == client })
+	if len(h.clients) == 0 {
+		return
+	}
+	h.size = *h.clients[len(h.clients)-1]
 	ioctl(h.terminal, syscall.TIOCSWINSZ, unsafe.Pointer(&h.size))
 }
 

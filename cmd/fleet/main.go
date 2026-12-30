@@ -112,10 +112,10 @@ func run(ctx context.Context, command string, args []string) error {
 		return install.Uninstall(ctx)
 	}
 	if command == "shell" {
-		return shell.Attach()
+		return shell.Attach(p.binary)
 	}
 	if command == "shell-holder" {
-		return shell.Hold()
+		return shell.Hold(p.binary)
 	}
 	if command == "shell-exec" {
 		return shell.Exec()

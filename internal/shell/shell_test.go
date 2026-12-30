@@ -19,7 +19,15 @@ import (
 var replay = regexp.MustCompile(`(?s)^\x1b\]35338;(\w+)\x1b\\(.*?)\x1b\]35338;(\w+)\x1b\\`)
 
 func TestMain(m *testing.M) {
-	commands := map[string]func() error{"shell": shell.Attach, "shell-holder": shell.Hold, "shell-exec": shell.Exec}
+	self, err := os.Executable()
+	if err != nil {
+		panic(err)
+	}
+	commands := map[string]func() error{
+		"shell":        func() error { return shell.Attach(self) },
+		"shell-holder": func() error { return shell.Hold(self) },
+		"shell-exec":   shell.Exec,
+	}
 	command := commands[os.Args[min(1, len(os.Args)-1)]]
 	if command == nil {
 		os.Exit(m.Run())
@@ -174,6 +182,8 @@ func TestTwoClientsShareTheSession(t *testing.T) {
 	large.expect("size-24 80")
 
 	small.hangUp()
+	large.enter(`until [ "$(stty size)" = "40 120" ]; do sleep 0.05; done; echo restored-$((40+2))`)
+	large.expect("restored-42")
 	large.enter("yes 0123456789 | head -n 20000; echo last-$((40+2)); exit")
 	large.expectExit(0)
 	large.expect("last-42")
@@ -194,6 +204,31 @@ func TestClientThatStopsReadingBlocksNobody(t *testing.T) {
 	}
 	stuck.terminal.WriteString("echo back-$((40+2))\n")
 	working.expect("back-42")
+}
+
+func TestInterruptReachesAProgramThatDoesNotRead(t *testing.T) {
+	paste := strings.Repeat("echo pasted\n", 10000)
+	for _, mode := range []string{"icanon", "-icanon"} {
+		home := newHome(t)
+		first := attach(t, home, 24, 80)
+		first.enter("stty " + mode + "; echo ready-$((40+2)); sleep 1000")
+		first.expect("ready-42")
+		go first.terminal.WriteString(paste + "\x03echo same-$((40+2))\n")
+		first.expect("same-42")
+
+		first.enter("stty " + mode + "; echo again-$((40+2)); sleep 1000")
+		first.expect("again-42")
+		go first.terminal.WriteString(paste)
+		time.Sleep(200 * time.Millisecond)
+		first.hangUp()
+
+		second := attach(t, home, 24, 80)
+		second.enter("\x03echo new-$((40+2))")
+		second.expect("new-42")
+		if strings.Contains(first.text()+second.text(), "\npasted\r") {
+			t.Fatal("the paste ran after it was interrupted")
+		}
+	}
 }
 
 func TestModesSurviveOutputThatWasCut(t *testing.T) {
