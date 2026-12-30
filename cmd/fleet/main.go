@@ -24,13 +24,14 @@ import (
 	"github.com/gustaferiksson/fleet/internal/approvals"
 	"github.com/gustaferiksson/fleet/internal/display"
 	"github.com/gustaferiksson/fleet/internal/install"
+	"github.com/gustaferiksson/fleet/internal/shell"
 	"github.com/gustaferiksson/fleet/internal/update"
 	"github.com/gustaferiksson/fleet/internal/watch"
 )
 
 var version = "dev"
 
-const usage = "usage: fleet agent | watch | update [--now] [--check] | enroll [--watch] | reset-keys | install [--listen addr:port] [--watch [--apns-key-id id]] [--approvals] | uninstall"
+const usage = "usage: fleet agent | watch | shell | update [--now] [--check] | enroll [--watch] | reset-keys | install [--listen addr:port] [--watch [--apns-key-id id]] [--approvals] | uninstall"
 
 type paths struct {
 	binary      string
@@ -121,6 +122,15 @@ func run(ctx context.Context, command string, args []string) error {
 	}
 	if command == "uninstall" {
 		return install.Uninstall(ctx)
+	}
+	if command == "shell" {
+		return shell.Attach(p.binary)
+	}
+	if command == "shell-holder" {
+		return shell.Hold(p.binary)
+	}
+	if command == "shell-exec" {
+		return shell.Exec()
 	}
 	return errors.New(usage)
 }
