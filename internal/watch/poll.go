@@ -27,11 +27,9 @@ import (
 )
 
 const (
-	primaryInterval = 60 * time.Second
-	sweepInterval   = 10 * time.Minute
-	requestTimeout  = 10 * time.Second
-	primaryGrace    = 3 * time.Minute
-	maxStatusBytes  = 4 << 20
+	sweepInterval  = 10 * time.Minute
+	requestTimeout = 10 * time.Second
+	maxStatusBytes = 4 << 20
 )
 
 func (s *Server) Poll(ctx context.Context) {
@@ -52,37 +50,6 @@ func (s *Server) Poll(ctx context.Context) {
 			s.pushKeyset(ctx, host, statuses[i].KeysetVersion)
 		}
 	}
-}
-
-func (s *Server) CheckPrimary(ctx context.Context) {
-	if s.opts.Primary == nil {
-		return
-	}
-
-	primary := *s.opts.Primary
-	err := s.call(ctx, http.MethodGet, primary, "/health", nil, nil)
-	if err != nil {
-		log.Printf("primary watcher %s: %v", primary.Name, err)
-	}
-
-	s.mu.Lock()
-	now := s.opts.Now()
-	var events []Event
-	if err != nil {
-		events = s.primary.fail(primary.Name, WatcherUnreachable, now)
-		s.sending = now.Sub(s.primary.LastSeen) >= primaryGrace
-	} else {
-		events = s.primary.succeed(primary.Name, WatcherUnreachable, now)
-		s.sending = false
-		s.held = nil
-	}
-	if s.sending {
-		events = append(events, s.held...)
-		s.held = nil
-	}
-	s.mu.Unlock()
-
-	s.notify(ctx, events)
 }
 
 func (s *Server) fetchStatus(ctx context.Context, host Peer) *agentStatus {
@@ -113,15 +80,16 @@ func (s *Server) observeHost(host Peer, observe func(st *hostState, now time.Tim
 		events[i].Label = host.Label
 	}
 	s.lastPoll = now
+	if !s.sending {
+		for _, event := range events {
+			s.state.Held = append(s.state.Held, heldEvent{Event: event, At: now})
+		}
+		events = nil
+	}
 	if err := s.saveLocked(); err != nil {
 		log.Printf("saving watch state: %v", err)
 	}
-
-	if s.sending {
-		return events
-	}
-	s.held = append(s.held, events...)
-	return nil
+	return events
 }
 
 func (s *Server) pushKeyset(ctx context.Context, host Peer, reported int) {

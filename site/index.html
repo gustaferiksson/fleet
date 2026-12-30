@@ -937,7 +937,7 @@ const openSettings = async () => {
   const devices = [["iPhone", "Can restart and reboot", "This Device"], ["iPad", "Can restart and reboot", ""], ["MacBook Pro", "Read only", ""]]
   const answer = await present("sheet", "Settings", `${sheetBar("Settings", "Done")}
     <div><h5>Devices</h5><div class="list">${devices.map(([name, role, note]) => `<div class="row"><span class="grow">${name}<small>${role}</small></span><span class="value">${note}</span></div>`).join("")}</div></div>
-    <div><h5>Watchers</h5><div class="list"><div class="row"><span class="grow">juno <span class="fine">Primary</span><small>100.64.0.7:7444</small></span><span class="value">${live(Date.now() - 4000, "age")} ago</span></div><button type="button" class="row action" data-do="answer" data-arg="enroll">Enroll Host or Watcher</button></div></div>`)
+    <div><h5>Watchers</h5><div class="list"><div class="row"><span class="grow">juno<small>100.64.0.7:7444</small></span><span class="value">${live(Date.now() - 4000, "age")} ago</span></div><button type="button" class="row action" data-do="answer" data-arg="enroll">Enroll Host or Watcher</button></div></div>`)
   if (answer === "enroll") enroll()
 }
 

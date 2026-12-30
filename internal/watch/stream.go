@@ -23,13 +23,13 @@ var (
 
 func (s *Server) Monitor(ctx context.Context) {
 	var wg sync.WaitGroup
-	wg.Go(func() { every(ctx, primaryInterval, s.CheckPrimary) })
-	wg.Go(func() { every(ctx, sweepInterval, s.Poll) })
+	wg.Go(func() { every(ctx, watcherInterval, s.watchersChanged, s.CheckWatchers) })
+	wg.Go(func() { every(ctx, sweepInterval, nil, s.Poll) })
 	s.followHosts(ctx)
 	wg.Wait()
 }
 
-func every(ctx context.Context, interval time.Duration, run func(context.Context)) {
+func every(ctx context.Context, interval time.Duration, sooner <-chan struct{}, run func(context.Context)) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -38,8 +38,9 @@ func every(ctx context.Context, interval time.Duration, run func(context.Context
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			run(ctx)
+		case <-sooner:
 		}
+		run(ctx)
 	}
 }
 

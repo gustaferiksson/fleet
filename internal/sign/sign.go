@@ -2,7 +2,6 @@ package sign
 
 import (
 	"bytes"
-	"crypto/ecdsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -90,19 +89,8 @@ func (v *Verifier) Verify(w http.ResponseWriter, r *http.Request, current func()
 		return keys.Key{}, errors.New("Fleet-Nonce must be 16 bytes, base64url")
 	}
 
-	sig, err := base64.StdEncoding.DecodeString(signature)
-	if err != nil {
-		return keys.Key{}, errors.New("Fleet-Signature is not base64")
-	}
-
-	pub, err := key.PublicKey()
-	if err != nil {
+	if err := key.Verify(Message(v.target, r.Method, r.RequestURI, timestamp, nonce, body), signature); err != nil {
 		return keys.Key{}, err
-	}
-
-	digest := sha256.Sum256(Message(v.target, r.Method, r.RequestURI, timestamp, nonce, body))
-	if !ecdsa.VerifyASN1(pub, digest[:], sig) {
-		return keys.Key{}, errors.New("signature does not verify")
 	}
 
 	if !slices.Contains(roles, key.Role) {

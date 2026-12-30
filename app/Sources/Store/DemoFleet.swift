@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-final class DemoFleet {
+class DemoFleet {
     static var shared = DemoFleet()
 
     private static let hosts = [
@@ -27,7 +27,7 @@ final class DemoFleet {
         defaults.removePersistentDomain(forName: suite)
         shared = DemoFleet()
 
-        let watcher = Watcher(name: "vega", address: "watcher.example:7444", spkiId: "demo-watcher", isPrimary: true, push: false)
+        let watcher = Watcher(name: "vega", address: "watcher.example:7444", spkiId: "demo-watcher", push: false)
         let key = P256.Signing.PrivateKey()
         let keySet = try? KeySet.first(read: key, action: P256.Signing.PrivateKey(), label: deviceName)
         defaults.set(try? JSONEncoder().encode(hosts), forKey: "hosts")
@@ -36,7 +36,7 @@ final class DemoFleet {
         return HostStore(defaults: defaults, demoKey: key)
     }
 
-    func answer(method: String, path: String, host: String, service: String?, range: String?, body: Data) throws -> Data {
+    func answer(method: String, path: String, host: String, service: String?, range: String?, headers: [String: String], body: Data) throws -> Data {
         guard host != "notebook", !isRebooting(host) else { throw URLError(.cannotConnectToHost) }
 
         let encoder = JSONEncoder()
@@ -62,14 +62,14 @@ final class DemoFleet {
         case ("POST", "/reboot"):
             reboots[host] = .now
         case ("GET", "/health"):
-            return try encoder.encode(WatcherHealth(name: "vega", primary: true, lastPoll: .now, push: false))
+            return try encoder.encode(WatcherHealth(name: "vega", lastPoll: .now, push: false))
         case ("GET", "/hosts"):
             return try encoder.encode(peers.map(watched))
         case ("PUT", "/hosts"):
             peers = try JSONDecoder().decode([Peer].self, from: body)
         case ("GET", "/history"):
             return try encoder.encode(history)
-        case ("PUT", "/keyset"):
+        case ("PUT", "/keyset"), ("PUT", "/watchers"):
             break
         default:
             throw URLError(.unsupportedURL)

@@ -97,7 +97,7 @@ struct AgentClient {
         try await JSONDecoder().decode(EnrollResponse.self, from: enroll(token: token, keySet: keySet)).name
     }
 
-    func request(method: String, path: String, body: Data = Data(), key: (any SigningKey)?) throws -> URLRequest {
+    func request(method: String, path: String, body: Data = Data(), key: (any SigningKey)?, now: Date = .now) throws -> URLRequest {
         guard let url = URL(string: "https://\(address)\(path)") else { throw URLError(.badURL) }
 
         var request = URLRequest(url: url)
@@ -107,7 +107,7 @@ struct AgentClient {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         if let key {
-            for (name, value) in try RequestSigning.headers(method: method, path: path, body: body, target: spkiId, key: key) {
+            for (name, value) in try RequestSigning.headers(method: method, path: path, body: body, target: spkiId, key: key, now: now) {
                 request.setValue(value, forHTTPHeaderField: name)
             }
         }

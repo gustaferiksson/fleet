@@ -62,7 +62,7 @@ struct SnapshotTests {
         let defaults = try #require(UserDefaults(suiteName: "snapshots-enrolled"))
         let keySet = try KeySet.first(read: P256.Signing.PrivateKey(), action: P256.Signing.PrivateKey(), label: "iPhone")
         defaults.set(try JSONEncoder().encode(keySet), forKey: "keyset")
-        defaults.set(try JSONEncoder().encode([Watcher(name: "atlas", address: "192.0.2.1:7444", spkiId: "snapshot-watcher", isPrimary: true)]), forKey: "watchers")
+        defaults.set(try JSONEncoder().encode([Watcher(name: "atlas", address: "192.0.2.1:7444", spkiId: "snapshot-watcher")]), forKey: "watchers")
         defaults.set(try JSONEncoder().encode([atlas, pi, juno, longHost, macbook]), forKey: "hosts")
         defaults.set(
             try JSONEncoder().encode([

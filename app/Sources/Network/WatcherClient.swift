@@ -14,13 +14,12 @@ struct WatcherClient {
         try await get("/hosts", signedBy: key)
     }
 
-    func signedHosts(signedBy key: any SigningKey) async throws -> SignedHosts? {
-        try await get("/hosts/signed", signedBy: key)
+    func signedList(_ path: String, signedBy key: any SigningKey) async throws -> SignedList? {
+        try await get("\(path)/signed", signedBy: key)
     }
 
-    func putHosts(_ hosts: [Host], signedBy key: any SigningKey) async throws {
-        let body = try JSONEncoder().encode(hosts.map { Peer(name: $0.name, addr: $0.address, spki: $0.spkiId, group: $0.group, device: $0.device, quiet: $0.quiet == true, label: $0.label) })
-        _ = try await transport.send(transport.request(method: "PUT", path: "/hosts", body: body, key: key))
+    func putList(_ body: Data, path: String, at time: Date, signedBy key: any SigningKey) async throws {
+        _ = try await transport.send(transport.request(method: "PUT", path: path, body: body, key: key, now: time))
     }
 
     func history(signedBy key: any SigningKey) async throws -> [HistoryEvent] {
@@ -51,8 +50,10 @@ struct Peer: Codable {
     let name: String
     let addr: String
     let spki: String
-    let group: String?
-    let device: String?
-    let quiet: Bool
-    let label: String?
+    var group: String?
+    var device: String?
+    var quiet: Bool?
+    var label: String?
+
+    var host: Host { Host(name: name, address: addr, spkiId: spki, group: group, device: device, quiet: quiet, label: label) }
 }

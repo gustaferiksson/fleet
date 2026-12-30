@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/gustaferiksson/fleet/internal/atomicfile"
 	"github.com/gustaferiksson/fleet/internal/keys"
@@ -30,15 +31,21 @@ type Device struct {
 }
 
 type state struct {
-	Hosts        []Peer                `json:"hosts"`
-	HostsRequest *signedRequest        `json:"hostsRequest,omitempty"`
-	Keyset       keys.Set              `json:"keyset"`
-	Devices      []Device              `json:"devices"`
-	HostStates   map[string]*hostState `json:"hostStates"`
+	Hosts           []Peer                   `json:"hosts"`
+	HostsRequest    *signedRequest           `json:"hostsRequest,omitempty"`
+	Watchers        []Peer                   `json:"watchers,omitempty"`
+	WatchersRequest *signedRequest           `json:"watchersRequest,omitempty"`
+	Keyset          keys.Set                 `json:"keyset"`
+	Devices         []Device                 `json:"devices"`
+	HostStates      map[string]*hostState    `json:"hostStates"`
+	WatcherStates   map[string]*watcherState `json:"watcherStates,omitempty"`
+	SenderSeen      time.Time                `json:"senderSeen,omitzero"`
+	Held            []heldEvent              `json:"held,omitempty"`
 }
 
-// The app checks the action key's signature itself, so a watcher cannot swap in a host of its own.
+// Apps and other watchers check the action key's signature themselves, so a watcher cannot swap in a host of its own.
 type signedRequest struct {
+	Target    string `json:"target"`
 	Key       string `json:"key"`
 	Time      int64  `json:"time"`
 	Nonce     string `json:"nonce"`

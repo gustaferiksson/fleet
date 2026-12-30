@@ -267,12 +267,12 @@ struct HostsView: View {
             .buttonStyle(.plain)
         }
 
-        if store.needsHostPush || store.lacksSignedHosts {
-            Button { Task { await pushHosts() } } label: {
+        if store.needsHostPush || store.watchersLackLists {
+            Button { Task { await pushLists() } } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Send Host List")
                         .foregroundStyle(Color.accentColor)
-                    Text("Your watchers have an older host list than this device.")
+                    Text("Not all of your watchers have the latest hosts and watchers.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -475,8 +475,8 @@ struct HostsView: View {
     }
 
     private var delayedWatcher: WatcherSighting? {
-        guard let primary = store.watchers.first(where: \.isPrimary), let sighting = store.sightings[primary.id] else { return nil }
-        guard let lastSeen = sighting.lastSeen, lastSeen > sighting.checkedAt - 180 else { return sighting }
+        guard let latest = store.watchers.compactMap({ store.sightings[$0.id] }).max(by: { ($0.lastSeen ?? .distantPast) < ($1.lastSeen ?? .distantPast) }) else { return nil }
+        guard let lastSeen = latest.lastSeen, lastSeen > latest.checkedAt - 180 else { return latest }
         return nil
     }
 
@@ -511,9 +511,9 @@ struct HostsView: View {
         if path.isEmpty { column = .sidebar }
     }
 
-    private func pushHosts() async {
+    private func pushLists() async {
         do {
-            try await store.pushHosts()
+            try await store.pushLists()
         } catch {
             self.error = error.localizedDescription
         }

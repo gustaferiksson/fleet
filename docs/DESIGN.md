@@ -14,7 +14,11 @@ Non-goals: metrics beyond a week of CPU, memory and disk per host, deploying or 
 
 ## Threat model
 
-The overlay only provides a private network. Anyone on the overlay, a compromised VPN account or coordination server, or a compromised watcher host must not be able to restart, reboot or read logs. Only the user's enrolled devices can, and restart/reboot additionally need biometrics. Root on a host is trusted: it is the recovery path. fleet does not depend on Tailnet Lock or similar protections.
+The overlay only provides a private network. Anyone on the overlay, a compromised VPN account or coordination server, or a compromised watcher host must not be able to restart, reboot or read logs. Only the user's enrolled devices can, and restart/reboot additionally need biometrics. Root on a host is trusted: it is the recovery path.
+
+Watchers are not trusted with anything they pass on. The host list, the watcher list and the key set are each signed by an action key, so a watcher can hand them to other watchers and to devices, but the receiver checks the signature itself and refuses a list that is older than its own, signed by a revoked key or signed for a watcher it does not know. Someone who takes over a watcher can read what it reads (every host's status, both lists and the key set, which holds public keys only), use its push key and keep its history, tell the watchers after it in the list that it is sending when it is not, so that they stay silent, and report wrong states. They cannot add, swap or remove a host, a watcher or a key, or bring back an older list. To shut such a watcher out, remove it in the app.
+
+fleet does not depend on Tailnet Lock or similar protections.
 
 ## Components
 
@@ -58,7 +62,7 @@ One SwiftUI app target for iPhone, iPad and Mac (a native macOS 26 destination w
            "primary": {"name": "server", "addr": "100.x.y.z:7444", "spki": "…"}}}
 ```
 
-`name` defaults to the hostname. `include`/`exclude` are unit names or launchd labels. `approvals` is on only where the Mac's dialogs are answered from the app (see Approvals), `watch` exists only on watcher hosts and `watch.primary` only on the secondary.
+`name` defaults to the hostname. `include`/`exclude` are unit names or launchd labels. `approvals` is on only where the Mac's dialogs are answered from the app (see Approvals), `watch` exists only on watcher hosts and `watch.primary` only on a secondary watcher set up before watchers had a list; it counts until a list with that watcher in it arrives (see Watcher).
 
 The control sockets (mode 0600, owned by the service's user, so root and that service only) speak plain HTTP. The agent's carries `enroll` (`POST /enroll` answers `{url}`), `reset-keys` and `GET /health` (`{version}`, the updater's health check); the watcher's carries `POST /enroll`, `reset-keys` and the same `GET /health`. Nothing on them is reachable over the network. They answer before the network listener is up, so an update on a host whose overlay is down still passes its health check.
 
@@ -77,7 +81,7 @@ All requests are signed (see Security). Roles: `read`, `action` (device keys) an
 | Endpoint | Role | |
 |---|---|---|
 | `GET /status` | read, status | host and services, plus key set version and boot id |
-| `GET /events` | read, status | NDJSON stream of status changes (see Events); at most 4 streams at once (429), one per key: a new stream from the same key ends the older one |
+| `GET /events` | read, status | NDJSON stream of status changes (see Events); one per key: a new stream from the same key ends the older one |
 | `GET /metrics?range=day\|week` | read | bare array, oldest first, of `{time, cpu, memory, disk}` in percent: one sample a minute for the last 24 h, or 5-minute averages for the last 7 days. Sample: `protocol/fixtures/metrics.json` |
 | `GET /logs?service=&lines=&follow=true` | read | NDJSON `{time, priority, message}`; `lines` default 200, capped at 2000; follow streams the same lines, ends after 10 min; at most 4 follows at once (429) |
 
@@ -167,7 +171,7 @@ With a `watch.apnsKeyId` but no `/etc/fleet/apns.p8`, `--watch` still renders an
 
 `fleet install`, as root: writes `config.json` with the same rules as Linux (`name` is the hostname without `.local`; the detected address is the one in 100.64.0.0/10 on a `utun` interface), then the LaunchDaemons `dev.gustaf.fleet.agent` (and `dev.gustaf.fleet.watch` with `--watch`), both `RunAtLoad`, `KeepAlive`, root, stderr to `/Library/Logs/fleet/`, and `dev.gustaf.fleet.update` (`StartCalendarInterval` daily, hour 0 to 5 and minute derived from the hostname). It copies its binary to `/Library/Application Support/fleet/bin/fleet` (root-owned, unlike `/usr/local/bin`, which Homebrew and other installers often hand to the admin user; the daemons run as root, so they must not run a file a user can replace), replaces `/usr/local/bin/fleet` with a symlink to it, runs `launchctl bootout` then `bootstrap` for each daemon and prints the enrollment QR. With a `watch.apnsKeyId` but no `/Library/Application Support/fleet/apns.p8`, `--watch` writes the watcher's plist but does not load it, and stops with an error saying where to copy the key; with it, `install` makes it root:wheel 0600. `fleet update` on a Mac installed before the move keeps updating `/usr/local/bin/fleet` until `fleet install` runs again.
 
-Agent and watcher both run as root on macOS. The agent needs root to kickstart system daemons and read their logs, and macOS has no polkit-style grant that would let a service user do only that; a separate watcher user would protect nothing from a root agent on the same Mac. The watcher's network-facing code therefore runs as root there, which is acceptable only because a Mac watcher is optional: put the primary watcher on Linux, where it runs as `fleet-watch`.
+Agent and watcher both run as root on macOS. The agent needs root to kickstart system daemons and read their logs, and macOS has no polkit-style grant that would let a service user do only that; a separate watcher user would protect nothing from a root agent on the same Mac. The watcher's network-facing code therefore runs as root there, which is acceptable only because a Mac watcher is optional: prefer Linux hosts for watchers, where they run as `fleet-watch`.
 
 `fleet uninstall` boots out the three daemons and removes their plists, `/Library/Application Support/fleet`, `/Library/Logs/fleet`, the `/usr/local/bin/fleet` symlink and a leftover `fleet.prev` there.
 
@@ -263,7 +267,7 @@ A server accepts a new key set only if `version` is higher than its current one,
 
 1. `fleet install` (or `fleet enroll`) opens a 10-minute window and prints a terminal QR code plus a text fallback: `fleet://enroll?addr=…&spki=…&token=…` with a 128-bit one-time token. On a host that also runs the watcher (`fleet install --watch`, or `fleet enroll` while the watcher's control socket exists) both windows open and the one URL carries both: `fleet://enroll?addr=…&spki=…&token=…&waddr=…&wspki=…&wtoken=…`, the `w` keys being the watcher's address, SPKI id and token. Values are query-encoded (`addr=100.64.0.1%3A7443`). The app enrolls the agent, then the watcher (see Watcher API), with the same key set.
 2. The app scans it, connects to `addr`, checks the SPKI, and calls `POST /enroll` with the token and the current key set (for the very first host, the app creates version 1 with its own keys, signed by its action key).
-3. The window closes after one success. Wrong tokens do not close it, or anyone on the overlay could; 128 bits cannot be guessed in 10 minutes. With the right token the agent accepts any well-formed key set signed by an action key in that same set, and it replaces the current one (root opened the window).4. The app adds the host (name, address, SPKI) to every watcher.
+3. The window closes after one success. Wrong tokens do not close it, or anyone on the overlay could; 128 bits cannot be guessed in 10 minutes. With the right token the agent accepts any well-formed key set signed by an action key in that same set, and it replaces the current one (root opened the window).4. The app adds the host (name, address, SPKI) to the host list and a new watcher to the end of the watcher list, and sends both to every watcher. Running `fleet install --watch` on one more host and scanning its code is all it takes to add a watcher.
 
 The watcher is never in the trust path for a host's identity: devices take hosts from each other only out of a list signed by an action key (see `GET /hosts/signed`). A host that comes back under a known name with another key is refused until the old one is removed.
 
@@ -297,16 +301,43 @@ Runs as a second service: on Linux `fleet-watch.service` (user `fleet-watch`, th
 | File | |
 |---|---|
 | `watch-tls-key.pem` | its TLS key (pinned like an agent's) |
-| `watch-key.pem` | its P-256 software key, in the key set with role `status`: it can read `/status` and nothing else |
-| `watch.json` | hosts, key set, device tokens, open alerts, last boot id, last `shutdown` time and restart samples per host, so a restart does not re-alert |
+| `watch-key.pem` | its P-256 software key, in the key set with role `status`: it can read `/status` and `/events` on agents, and `/health`, `/hosts/signed`, `/watchers/signed` and `/keyset` on other watchers, and it can hand an agent a newer key set |
+| `watch.json` | hosts and watchers as they were signed, key set, device tokens, open alerts, held events, last boot id, last `shutdown` time and restart samples per host, so a restart does not re-alert |
 | `watch-history.json` | the last 500 events it pushed |
 
-`fleet watch` takes its settings from `config.json`: `name`, `watch.listen`, `watch.apnsKeyId` and, on the secondary only, `watch.primary` (`{name, addr, spki}` of the primary watcher). The APNs key is read from `$CREDENTIALS_DIRECTORY/apns.p8` under systemd, else from the APNs key path in Files.
+`fleet watch` takes its settings from `config.json`: `name`, `watch.listen` and `watch.apnsKeyId`. The APNs key is read from `$CREDENTIALS_DIRECTORY/apns.p8` under systemd, else from the APNs key path in Files.
 
-Two watchers, primary and secondary:
+There can be any number of watchers and none of them is special. They learn about each other from the watcher list, which the app writes to all of them; nothing is configured on the hosts. Every watcher follows all agents and polls the `/health` of every other watcher every 60 s. A watcher that is not in its list, or has none yet, acts as if it were alone, unless its config still names a primary.
 
-- primary: follows the agents and sends.
-- secondary (optional; without it the primary runs alone): follows the same agents and polls the primary watcher's `/health` every 60 s, but sends only when the primary has been unreachable for 3 min, and always sends about the primary itself. So exactly one watcher sends at a time. During the 3 min grace it holds the events it would have sent: it sends them when it takes over and drops them as soon as the primary answers again.
+#### Who sends
+
+The order of sending is the order of the list, except that watchers that cannot send come last: those without an APNs key, and those whose own key is not in the key set, because agents refuse them. A watcher that has not answered yet counts as one that can. "Ahead" below means ahead in this order.
+
+- A watcher sends when nobody ahead of it has answered for 3 min. So with all of them up exactly one sends.
+- Until then it holds its events. Each `/health` says when that watcher last knew of one that was sending (`senderSeen`), and a held event is dropped once it is older than that. So an event is not lost when the first watcher goes away and the second does too before its own 3 min are over: the third still has it. Held events are kept in `watch.json`, so a restart does not lose them either.
+- A watcher also sends when it has not known of a sending watcher for 5 min per watcher ahead of it, even when those answer. This is for watchers that wait for each other, for example while they have different lists or one of them runs an older version.
+- When two watchers cannot reach each other but both reach the internet, both send. A duplicate is better than a missed alert, and the collapse id is the same.
+- `watcher-unreachable` and its recovery are sent at once, without the 3 min, by the first watcher that is up. The others drop theirs when one ahead of them answers.
+- A watcher whose pushes Apple turns down still counts as sending. The failure is in its log.
+
+Only a watcher that sends keeps the event in its history. Without an APNs key that is all sending means.
+
+#### Passing lists on
+
+A change reaches every watcher that is up. For the others, `/health` carries the key set version and the signing times of both lists. A watcher that sees something newer on another one fetches the signed document from it, first the key set, then the watcher list, then the host list, and takes it over when all of this holds:
+
+- a key set: the same rules as for `PUT /keyset`.
+- a list: an action key in its own key set signed it, for the target the document names; it is newer than its own, and not signed more than 60 s ahead of its clock; it passes the same validation as a `PUT`; and the target is itself or a watcher in its list. A watcher list may also be signed for a watcher that it adds, as long as the list has the reading watcher in it.
+
+A watcher that missed two key set changes, of which the second was signed by a device added in the first, cannot check the newest one. Run `fleet enroll` on it, as for an agent.
+
+#### Removing a watcher
+
+The app publishes a key set without the watcher's status key, so agents and other watchers refuse it, and a watcher list without it. A watcher that sees its own key leave the key set drops all device tokens, so it sends nothing more, and the others stop waiting for it at once. One that was off at that moment never hears of it, because the others refuse it from then on: when it starts again it reports every host as unreachable. The app names every host the new key set did not reach. The service itself keeps running until it is stopped on that host, on Linux with `systemctl disable --now fleet-watch`.
+
+#### From primary and secondary
+
+Before the watcher list there was one primary, and a secondary with `watch.primary` in its `config.json`. That setting still works until a watcher list with that secondary in it arrives and is ignored after that. The app sends the list with its next change. When the watchers can take one but have none, Hosts offers Send Host List. A watcher that does not know `/watchers` yet answers 404, which the app ignores. `primary` in `/health` is for older apps and watchers and is true for the first in the list. An older primary counts as always sending.
 
 ### Watcher API
 
@@ -315,13 +346,14 @@ Same TLS pinning and request signing. Enrolled with the agent's QR flow: `fleet 
 | Endpoint | Role | |
 |---|---|---|
 | `POST /enroll` `{token, keyset}` | one-time token | same rules as an agent; answers `{name, key}`, `key` being the watcher's status key, which the app then adds to the key set |
-| `GET /health` | status, read | `{name, primary, lastPoll, push}`; `lastPoll` is when it last heard from any agent, `push` whether it has an APNs key |
+| `GET /health` | status, read | `{name, primary, lastPoll, push, senderSeen, keysetVersion, watchersTime, hostsTime}`; `lastPoll` is when it last heard from any agent, `push` whether it can send (it has an APNs key, and its own key is in the key set), `senderSeen` how many seconds ago it last knew of a sending watcher (0 when it sends itself), `watchersTime` and `hostsTime` when its lists were signed (0 without one) |
 | `GET /hosts` | read | bare array: `{name, addr, spki, group, device, quiet, label, state, lastSeen, alerts}` per host |
-| `GET /hosts/signed` | read | the last accepted `PUT /hosts` as it was signed, `{key, time, nonce, signature, body}`, or `null` before the first one; devices check it themselves |
+| `GET /hosts/signed`, `GET /watchers/signed` | read, status | the newest list as it was signed, `{target, key, time, nonce, signature, body}`, or `null` before the first one. `target` is the SPKI id of the watcher the `PUT` was signed for, which is another one when the list was passed on. Devices and watchers check it themselves |
 | `GET /history` | read | bare array, oldest first, of the last 500 events this watcher pushed: `{time, host, kind, service, message, resolved, since}`; `message` is the push body and `since` when the alert fired. Sample: `protocol/fixtures/history.json` |
-| `PUT /hosts` | action | bare array of `{name, addr, spki, group, device, quiet, label}`, the full list (the app writes it to every watcher); names unique, no `/` or control characters. `group` and `device` (the picture the user chose) are optional and only shown by the app; `quiet` hosts are expected to go away (a laptop); `label` is the display name, used as the push title, while links, history and collapse ids keep `name` |
-| `GET /keyset`, `PUT /keyset` | read / action | latest key set |
-| `POST /devices` | read | register an APNs token: `{token, environment: "sandbox"|"production"}`; stored with the id of the key that signed the request. Accepting a key set drops every token whose key id is not in it (and tokens stored without one); the app re-registers on every launch |
+| `PUT /hosts` | action | bare array of `{name, addr, spki, group, device, quiet, label}`, the full list (the app writes it to every watcher); names unique, no `/` or control characters. 409 when it is older than the one the watcher has. `group` and `device` (the picture the user chose) are optional and only shown by the app; `quiet` hosts are expected to go away (a laptop); `label` is the display name, used as the push title, while links, history and collapse ids keep `name` |
+| `PUT /watchers` | action | bare array of `{name, addr, spki}`, the full list in order of sending, with the same rules as `PUT /hosts` |
+| `GET /keyset`, `PUT /keyset` | read, status / action | latest key set |
+| `POST /devices` | read | register an APNs token: `{token, environment: "sandbox"|"production"}`; stored with the id of the key that signed the request. Accepting a key set drops every token whose key id is not in it (and tokens stored without one), and all of them when the watcher's own key left the set; the app re-registers on every launch |
 
 Host `state`: `ok`, `degraded` (any open alert), `unreachable`, `rebooting` (sent `shutdown` less than 10 min ago and has not come back with a new boot id; takes precedence over `degraded`), `asleep` (a `quiet` host that is unreachable) or `unknown` (never heard from). `alerts` are `{kind, service, detail, since}`. Sample: `protocol/fixtures/hosts.json`.
 
@@ -334,7 +366,7 @@ The watcher keeps one `GET /events` stream open per agent, signed with its statu
 | `service-failed` | state becomes `failed`, except launchd services in group `system` (Apple daemons exit with errors routinely) | state leaves `failed` | time-sensitive |
 | `crash-loop` | `restarts` rises by 3 or more within 10 min (same boot id) | no rise for 10 min, noticed at the next snapshot | time-sensitive |
 | `unreachable` | 3 failed connection attempts in a row (after a drop: at 5, 30 and 90 s), or no line, heartbeat included, for 90 s; held for 10 min after a `shutdown` event | next line on a stream | time-sensitive |
-| `watcher-unreachable` | the secondary fails 3 polls of the primary's `/health` | next successful one | time-sensitive |
+| `watcher-unreachable` | a watcher fails 3 polls of its `/health` (see Who sends) | next successful one | time-sensitive |
 | `needs-approval` | `needsApproval` in a snapshot (see Approvals) | it is false again | time-sensitive |
 | `rebooted` | boot id changed | none | passive |
 | `disk` | 90% used | below 85% | active |
@@ -368,7 +400,7 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 
 ## App
 
-- Hosts: the device's own list (from enrollment or the join code), with state and alerts from the primary watcher's `/hosts` (secondary if the primary is down) matched by SPKI id, showing each watcher's last-seen time. Hosts are added, removed and renamed only from the primary's `/hosts/signed`, when an action key in this device's key set signed it and it is at most 2 min older than the last one used or sent (device clocks differ); an empty list changes nothing. For a host already in the list, its address and SPKI id are never used, and a new host with a name already taken is ignored. A watcher that lies can so report a wrong state, but not add, swap or remove a host. When a watcher has no signed list, or the device that signed it was revoked, Hosts offers Send Host List. Sending replaces the whole list, so it stops and names the hosts when the primary has some from another device that this one cannot verify. Display name, group, device picture and `quiet` are edited per host and kept on the watchers, so every device shows the same; a device with an unsent host list keeps its own until it is sent.
+- Hosts: the device's own list (from enrollment or the join code), with state and alerts from `/hosts` of the first watcher in the list that answers, matched by SPKI id. The app asks every watcher that answers for `/hosts/signed` and `/watchers/signed` and uses the newest list of each kind that an action key in this device's key set signed for a watcher it knows. Hosts and watchers are added and removed only from those. A list older than the last one used or sent is refused, with one exception: a host list on the watcher that had the last one may be up to 2 min older, because device clocks differ. One signed more than 2 min ahead of the device's clock is refused too. An empty list changes nothing. When the first watcher list a device sees lacks a watcher the device knows, and that watcher's key is still in the key set, the device keeps it and offers Send Host List. For a host already in the list, its address and SPKI id are never used, and a new host with a name already taken is ignored. A watcher that lies can so report a wrong state, but not add, swap or remove a host. A change is written to every watcher and is saved when at least one took it; the others get it from that one. Hosts offers Send Host List when no watcher took the last change, when no watcher has a list this device can use (none was sent yet, or the device that signed it was revoked), or when a watcher still has an older one after 5 min. Sending replaces both lists, so it keeps the hosts and watchers other devices added, and it stops and names the hosts when the watchers have some that this device cannot verify. Display name, group, device picture and `quiet` are edited per host and kept on the watchers, so every device shows the same; a device with an unsent host list keeps its own until it is sent.
 - Pictures: chosen from `model`, or by hand. The device pictures are rendered by `app/icon/render-devices.swift`, and other models show a server symbol.
 - Host cards: CPU and memory now, with the last day from `/metrics?range=day` as a small graph, fetched again every 5 min while the host answers. A graph is scaled around its current value, so its end stays level with the number beside it. The overall status sits in the navigation bar and opens the first host that needs attention. Groups with a problem come first, and the order only changes when the app is opened and on pull to refresh. A card can be dragged to another place among the cards of its size in its group, and a group by its heading. Both orders stay on the device, and once groups have been dragged, one with a problem no longer moves up. The app checks its hosts when it is opened and then every 30 s, or every 5 s while nothing answers, and never in the background. A warning replaces the line with cores and memory, so a card keeps its size. Grey placeholders of the same size stand in for numbers and graphs that have not arrived yet. When nothing answers, cards show when each host was last seen instead of calling it unreachable.
 - Glass: cards are clear glass over the background picture, with frosted glass for a Mac's open dialog, and solid on a plain background when the picture is turned off, or with Reduce Transparency or Increase Contrast.
@@ -381,8 +413,8 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 - Terminal: runs `fleet shell` (see Shell session), so leaving the page, locking the phone or losing the connection keeps the shell and its text, for this device and the others. `exit` ends it and goes back to the host's page. A connection that drops is opened again, but not when it lasted less than 3 s, and coming back from the background opens a new one at once. A host whose `/usr/local/bin/fleet` is missing or too old gives a plain shell: it ends with its connection, a new one starts under the old text, and coming back from the background leaves it alone.
 - Service: state, restart count, image, logs (tail and follow), restart (Face ID).
 - A notification tap opens that service's logs.
-- History: every pushed event, newest first. It merges `/history` from all watchers, which never overlap because only one sends at a time.
-- Settings: devices (add, revoke), watchers, enroll host (QR scanner).
+- History: every pushed event, newest first. It merges `/history` from all watchers and shows an event that two of them sent once: same host, kind, service and direction, with `since` less than 2 min apart (11 min for `disk` and `update-failed`, which agents report only every 10 min).
+- Settings: devices (add, revoke), watchers with their last-seen time (remove), enroll host (QR scanner).
 - Talks to agents and watchers directly over the overlay; pushes arrive without it.
 - Logs stay in memory, never in on-disk caches.
 - Bundle id `dev.gustaf.fleet`, team 82K3YC8HVF. Debug builds from Xcode register sandbox tokens, the App Store build production ones.
@@ -425,4 +457,4 @@ Tests sit where modules meet: agent and watcher HTTP handlers against fixture ho
 
 - Raspberry Pi: needs the 64-bit OS (`uname -m` says `aarch64`).
 - Mac hosts need the open-source `tailscaled` as a system daemon (the App Store and Standalone apps don't run before login), and FileVault either off or with automatic unlock, or they stay offline after a power cut until someone logs in.
-- Secondary watcher placement: a secondary that shares power and internet with the primary goes silent with it, so off-site is better when that matters.
+- Watcher placement: watchers that share power and internet go silent together, so at least one off-site is better when that matters.

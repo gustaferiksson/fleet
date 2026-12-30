@@ -205,7 +205,7 @@ func TestSecondaryTakesOverAfterThreeMinutes(t *testing.T) {
 
 	var pushed [][]sent
 	for range 4 {
-		e.server.CheckPrimary(context.Background())
+		e.server.CheckWatchers(context.Background())
 		e.server.Poll(context.Background())
 		pushed = append(pushed, e.push.take())
 		e.now = e.now.Add(time.Minute)

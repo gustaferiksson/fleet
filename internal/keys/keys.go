@@ -67,6 +67,24 @@ func (k Key) PublicKey() (*ecdsa.PublicKey, error) {
 	return pub, nil
 }
 
+func (k Key) Verify(message []byte, signature string) error {
+	pub, err := k.PublicKey()
+	if err != nil {
+		return err
+	}
+
+	sig, err := base64.StdEncoding.DecodeString(signature)
+	if err != nil {
+		return errors.New("signature is not base64")
+	}
+
+	digest := sha256.Sum256(message)
+	if !ecdsa.VerifyASN1(pub, digest[:], sig) {
+		return errors.New("signature does not verify")
+	}
+	return nil
+}
+
 func (s Set) Find(id string) (Key, bool) {
 	for _, k := range s.Keys {
 		if k.ID == id {
@@ -104,22 +122,7 @@ func (s Set) verify(signers Set) error {
 	if !ok || signer.Role != Action {
 		return errors.New("key set is not signed by a known action key")
 	}
-
-	pub, err := signer.PublicKey()
-	if err != nil {
-		return err
-	}
-
-	sig, err := base64.StdEncoding.DecodeString(s.Signature)
-	if err != nil {
-		return errors.New("key set signature is not base64")
-	}
-
-	digest := sha256.Sum256(s.Message())
-	if !ecdsa.VerifyASN1(pub, digest[:], sig) {
-		return errors.New("key set signature does not verify")
-	}
-	return nil
+	return signer.Verify(s.Message(), s.Signature)
 }
 
 func (s Set) validate() error {
