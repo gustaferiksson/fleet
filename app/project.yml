@@ -50,6 +50,10 @@ targets:
           NSExceptionDomains:
             100.64.0.0/10:
               NSExceptionAllowsInsecureHTTPLoads: true
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: dev.gustaf.fleet.host
+            UTTypeDescription: Fleet host
+            UTTypeConformsTo: [public.data]
     entitlements:
       path: Sources/App/Fleet.entitlements
       properties:

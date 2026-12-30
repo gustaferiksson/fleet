@@ -31,5 +31,18 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Fleet host</string>
+			<key>UTTypeIdentifier</key>
+			<string>dev.gustaf.fleet.host</string>
+		</dict>
+	</array>
 </dict>
 </plist>

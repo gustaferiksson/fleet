@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum Route: Hashable {
     case host(Host)
@@ -28,6 +29,8 @@ struct HostsView: View {
     @State private var shownDialog: OpenDialog?
     @State private var width: CGFloat = 400
     @State private var troubledGroups: Set<String> = []
+    @State private var dragged: Host.ID?
+    @State private var isDragging = false
     @State private var error: String?
     @FocusState private var focusedHost: Host.ID?
     @AppStorage("groupsByTag") private var groupsByTag = false
@@ -156,20 +159,19 @@ struct HostsView: View {
     private var hostList: some View {
         ScrollView {
             if !store.hosts.isEmpty {
-                GlassEffectContainer(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        notices
-                        ForEach(store.hosts) { host in
-                            ForEach(store.approvals[host.id]?.dialogs ?? []) { dialog in
-                                ApprovalCard(host: host, dialog: dialog, showsHost: true)
-                                    .frame(maxWidth: 680)
-                            }
+                // No GlassEffectContainer here: inside one, a dragged card is an empty pane.
+                VStack(alignment: .leading, spacing: 16) {
+                    notices
+                    ForEach(store.hosts) { host in
+                        ForEach(store.approvals[host.id]?.dialogs ?? []) { dialog in
+                            ApprovalCard(host: host, dialog: dialog, showsHost: true)
+                                .frame(maxWidth: 680)
                         }
-                        cards
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 20)
+                    cards
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 20)
             }
         }
         .frame(maxWidth: .infinity)
@@ -334,9 +336,11 @@ struct HostsView: View {
                     }
                 }
                 GridRow {
-                    ForEach(hosts) { host in
-                        tile(for: host, peers: hosts, isWide: false)
-                            .frame(minWidth: 0, maxWidth: 340)
+                    ForEach(groups, id: \.name) { group in
+                        ForEach(group.hosts) { host in
+                            tile(for: host, peers: hosts, siblings: group.hosts, isWide: false)
+                                .frame(minWidth: 0, maxWidth: 340)
+                        }
                     }
                 }
             }
@@ -357,7 +361,7 @@ struct HostsView: View {
                     }
                     CardRows(counts: rows.map(\.count), columns: columns) {
                         ForEach(rows.flatMap { row in row.map { (host: $0, row: row) } }, id: \.host.id) { host, row in
-                            tile(for: host, peers: row, isWide: columns == 2 && row.count == 1)
+                            tile(for: host, peers: row, siblings: small.contains(host) ? small : large, isWide: columns == 2 && row.count == 1)
                         }
                     }
                 }
@@ -365,7 +369,7 @@ struct HostsView: View {
         }
     }
 
-    private func tile(for host: Host, peers: [Host], isWide: Bool) -> some View {
+    private func tile(for host: Host, peers: [Host], siblings: [Host], isWide: Bool) -> some View {
         let isSelected = if case .host(let shown) = path.first { sizeClass == .regular && shown.id == host.id } else { false }
         let isSmall = store.smallHosts.contains(host.id)
         let hasLaptop = peers.contains { store.model(of: $0) == .macBookPro14 }
@@ -396,6 +400,37 @@ struct HostsView: View {
             }
             Button("Edit", systemImage: "slider.horizontal.3") { editing = host }
         }
+        .opacity(isDragging && dragged == host.id ? 0 : 1)
+        .contentShape([.interaction, .dragPreview], .rect(cornerRadius: 24))
+        #if os(macOS)
+        // The picture macOS takes of a glass card lacks the card and the name.
+        .onDrag { startDrag(of: host) } preview: {
+            VStack(spacing: 8) {
+                DevicePhoto(model: store.model(of: host), health: store.health(of: host), scale: 1)
+                Text(host.displayName)
+                    .font(.headline)
+            }
+            .padding(14)
+            .background(Color.card, in: .rect(cornerRadius: 24))
+        }
+        #else
+        .onDrag { startDrag(of: host) }
+        #endif
+        .onDragChanged { isDragging = $0 }
+        .onDrop(of: [.host], delegate: CardDrop(dragged: siblings.first { $0.id == dragged }) { moved in
+            withAnimation { store.move(moved, to: host) }
+        })
+        .accessibilityActions {
+            if let index = siblings.firstIndex(of: host) {
+                if index > 0 { Button("Move Up") { store.move(host, to: siblings[index - 1]) } }
+                if index < siblings.count - 1 { Button("Move Down") { store.move(host, to: siblings[index + 1]) } }
+            }
+        }
+    }
+
+    private func startDrag(of host: Host) -> NSItemProvider {
+        dragged = host.id
+        return NSItemProvider(item: host.id as NSString, typeIdentifier: UTType.host.identifier)
     }
 
     private var delayedWatcher: WatcherSighting? {
@@ -440,6 +475,54 @@ struct HostsView: View {
             try await store.pushHosts()
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+}
+
+private extension UTType {
+    static let host = UTType(exportedAs: "dev.gustaf.fleet.host", conformingTo: .data)
+}
+
+private struct CardDrop: DropDelegate {
+    let dragged: Host?
+    let move: (Host) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool {
+        dragged != nil
+    }
+
+    func dropEntered(info: DropInfo) {
+        if let dragged { move(dragged) }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        // The card has moved already. A cancelled drag flies to its new place on iOS, but to its old one on macOS.
+        #if os(macOS)
+        DropProposal(operation: .move)
+        #else
+        DropProposal(operation: .cancel)
+        #endif
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        true
+    }
+}
+
+private extension View {
+    // iOS 26 does not tell when a drag ends, so there the card stays visible in its place.
+    @ViewBuilder
+    func onDragChanged(_ action: @escaping (Bool) -> Void) -> some View {
+        if #available(iOS 27, *) {
+            onDragSessionUpdated { session in
+                switch session.phase {
+                case .initial, .active: action(true)
+                case .ended: action(false)
+                default: break
+                }
+            }
+        } else {
+            self
         }
     }
 }
