@@ -26,6 +26,25 @@ private final class ZoomView: UIScrollView {
     }
 }
 
+// A pan starts after 10 points, too late to move a cursor by a few pixels. A quick tap can still wobble that much.
+private final class GlideRecognizer: UIPanGestureRecognizer {
+    private var start = (place: CGPoint.zero, time: TimeInterval.zero)
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        guard let touch = touches.first else { return }
+        start = (touch.location(in: view), touch.timestamp)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard state == .possible, event.allTouches?.count == 1, let touch = touches.first, touch.timestamp - start.time > 0.15 else { return }
+
+        let place = touch.location(in: view)
+        if hypot(place.x - start.place.x, place.y - start.place.y) > 3 { state = .began }
+    }
+}
+
 final class ScreenControlView: UIView, UIScrollViewDelegate, UIPointerInteractionDelegate {
     private struct Fit: Equatable {
         let bounds: CGSize
@@ -52,7 +71,7 @@ final class ScreenControlView: UIView, UIScrollViewDelegate, UIPointerInteractio
         didSet {
             guard isTrackpad != oldValue else { return }
             glide.isEnabled = isTrackpad
-            zoom.panGestureRecognizer.isEnabled = !isTrackpad
+            zoom.isScrollEnabled = !isTrackpad
             drawCursor()
             guard isTrackpad else { return }
             session.point(at: pointer)
@@ -73,7 +92,7 @@ final class ScreenControlView: UIView, UIScrollViewDelegate, UIPointerInteractio
     private let wheel = UIScrollView()
     private let keyboard: ScreenKeyboard
     private let cursorView = UIImageView()
-    private let glide = UIPanGestureRecognizer()
+    private let glide = GlideRecognizer()
     private var pointer = CGPoint.zero
     private var isHovering = false
     private var fit: Fit?
@@ -233,6 +252,7 @@ final class ScreenControlView: UIView, UIScrollViewDelegate, UIPointerInteractio
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         sharpen()
+        if isTrackpad { reveal(pointer) }
     }
 
     @objc private func keyboardMoved(_ notification: Notification) {
@@ -266,7 +286,6 @@ final class ScreenControlView: UIView, UIScrollViewDelegate, UIPointerInteractio
 
         let shape = cursor ?? .arrow
         let scale = screen.bounds.width / pixels.width
-        // A Mac's cursor is too small to see when its whole screen fits on a phone.
         let size = max(scale, 20 / max(shape.image.size.width, shape.image.size.height) / zoom.zoomScale)
         cursorView.image = shape.image
         cursorView.frame = CGRect(
@@ -282,7 +301,6 @@ final class ScreenControlView: UIView, UIScrollViewDelegate, UIPointerInteractio
     }
 
     private func steer(by distance: CGPoint, speed: CGFloat, holding button: ScreenSession.Button? = nil) {
-        // Like a trackpad: slow for small targets, and across the whole screen in one quick swipe.
         let reach = min(max(speed / 400, 0.6), 2.5) * pixels.width / zoom.contentSize.width
         move(to: CGPoint(x: pointer.x + distance.x * reach, y: pointer.y + distance.y * reach), holding: button)
         reveal(pointer)
@@ -355,10 +373,8 @@ final class ScreenControlView: UIView, UIScrollViewDelegate, UIPointerInteractio
             }
         case .ended, .cancelled:
             if isDragging {
-                let place = isTrackpad ? pointer : place(at: point)
-                session.point(at: place)
-                pointer = place
-                lastClick = (place, 0)
+                move(to: isTrackpad ? pointer : place(at: point))
+                lastClick = (pointer, 0)
             } else if hold.state == .ended, let dragStart {
                 click(.right, at: dragStart)
             }
