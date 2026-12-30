@@ -2,10 +2,7 @@ package systemd
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net"
-	"net/http"
 	"os"
 	"runtime"
 	"strconv"
@@ -50,7 +47,7 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 	return agent.HostInfo{
 		OS:       prettyName(string(osRelease)),
 		Model:    hardwareModel(),
-		Tags:     tailscaleTags(ctx),
+		Tags:     agent.TailscaleTags(ctx),
 		BootID:   strings.TrimSpace(string(bootID)),
 		BootTime: time.Unix(int64(bootTime), 0).UTC(),
 		Load1:    load1,
@@ -106,35 +103,6 @@ func hardwareModel() string {
 	}
 	model, _ := os.ReadFile("/sys/class/dmi/id/" + field)
 	return strings.TrimSpace(string(model))
-}
-
-var tailscaled = &http.Client{Transport: &http.Transport{
-	DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return new(net.Dialer).DialContext(ctx, "unix", "/var/run/tailscale/tailscaled.sock")
-	},
-}}
-
-func tailscaleTags(ctx context.Context) []string {
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://local-tailscaled.sock/localapi/v0/status?peers=false", nil)
-	if err != nil {
-		return nil
-	}
-	response, err := tailscaled.Do(request)
-	if err != nil {
-		return nil
-	}
-	defer response.Body.Close()
-
-	var status struct {
-		Self struct{ Tags []string }
-	}
-	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&status) != nil {
-		return nil
-	}
-	return status.Self.Tags
 }
 
 type cpuTicks struct {

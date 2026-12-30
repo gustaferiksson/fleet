@@ -39,6 +39,7 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 
 	info.OS = "macOS " + strings.TrimSpace(version)
 	info.Metrics = metrics
+	info.Tags = agent.TailscaleTags(ctx)
 	info.SSHHostKeys = agent.SSHHostKeys()
 	return info, nil
 }
