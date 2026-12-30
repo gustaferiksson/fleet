@@ -199,7 +199,7 @@ Off by default. `fleet install --approvals` sets `approvals` in `config.json`, a
 
 ### Screen size
 
-A Mac's agent can change the size of its main display, for the app's screen view. It needs no setup and no permission, because every program of the logged-in user may do the same. The agent starts `fleet display-helper <uid> [<size>]` in that user's session, like the approvals helper, once per question: a process without a run loop never hears that the displays have changed.
+A Mac's agent can change the size of its main display, for the app's screen view. It needs no setup and no permission, because every program of the logged-in user may do the same. The agent starts `fleet display-helper <uid> [real|virtual <size>]` in that user's session, like the approvals helper, once per question: a process without a run loop never hears that the displays have changed.
 
 - A real display offers the modes it has in its current shape, from 600 points in height, and its choice lasts until the user logs out.
 - The virtual display of [MiniDisplay](https://github.com/gustaferiksson/minidisplay), known by its vendor `0x4D44`, takes any size. The helper saves it in MiniDisplay's own setting (`defaults write minidisplay resolution 1920x1080@2x`) and restarts its Homebrew service, so the size also survives a restart of the Mac. MiniDisplay is optional.

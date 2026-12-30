@@ -15,7 +15,6 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -93,12 +92,16 @@ func run(ctx context.Context, command string, args []string) error {
 		}
 		return approvals.Help(uid, os.Stdin, os.Stdout)
 	}
-	if command == "display-helper" && (len(args) == 1 || len(args) == 2) {
+	if command == "display-helper" && (len(args) == 1 || len(args) == 3) {
 		uid, err := strconv.Atoi(args[0])
 		if err != nil {
 			return err
 		}
-		return display.Help(uid, strings.Join(args[1:], ""))
+		kind, size := "", ""
+		if len(args) == 3 {
+			kind, size = args[1], args[2]
+		}
+		return display.Help(uid, kind, size)
 	}
 	if len(args) > 0 {
 		return errors.New(usage)

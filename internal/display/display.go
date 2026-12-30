@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os/exec"
 	"slices"
 	"strings"
@@ -20,6 +21,9 @@ const (
 	answerTimeout = 10 * time.Second
 	changeTries   = 40
 	minHeight     = 600
+
+	realDisplay    = "real"
+	virtualDisplay = "virtual"
 )
 
 type Size struct {
@@ -64,20 +68,28 @@ func Set(ctx context.Context, size Size) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	if _, err := help(ctx, size.String()); err != nil {
-		return State{}, err
+
+	kind := realDisplay
+	if before.Virtual {
+		kind = virtualDisplay
 	}
 
-	for range changeTries {
-		state, err := Read(ctx)
-		if err == nil && state.Virtual == before.Virtual && state.Size == size {
-			return state, nil
+	_, err = help(ctx, kind, size.String())
+	if err == nil {
+		for range changeTries {
+			state, err := Read(ctx)
+			if err == nil && state.Virtual == before.Virtual && state.Size == size {
+				return state, nil
+			}
+			time.Sleep(500 * time.Millisecond)
 		}
-		time.Sleep(500 * time.Millisecond)
+		err = fmt.Errorf("the Mac did not take %v", size)
 	}
 
-	_, err = help(ctx, before.Size.String())
-	return State{}, errors.Join(fmt.Errorf("the Mac did not take %v", size), err)
+	if _, undoErr := help(ctx, kind, before.Size.String()); undoErr != nil {
+		log.Printf("putting the display back to %v: %v", before.Size, undoErr)
+	}
+	return State{}, err
 }
 
 func help(ctx context.Context, args ...string) ([]byte, error) {
@@ -91,7 +103,7 @@ func help(ctx context.Context, args ...string) ([]byte, error) {
 
 	out, err := cmd.Output()
 	var exit *exec.ExitError
-	if errors.As(err, &exit) {
+	if errors.As(err, &exit) && len(exit.Stderr) > 0 {
 		return nil, errors.New(strings.TrimPrefix(string(bytes.TrimSpace(exit.Stderr)), "fleet: "))
 	}
 	return out, err

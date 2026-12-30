@@ -40,9 +40,14 @@ const miniDisplay = 0x4D44
 
 var virtualSizes = []Size{{2560, 1440, false}, {1920, 1080, true}, {1600, 900, true}, {1280, 720, true}}
 
-func Help(uid int, wanted string) error {
+func Help(uid int, kind, wanted string) error {
 	if err := desktop.BecomeUser(uid); err != nil {
 		return err
+	}
+
+	// Asked for by name, because after a refused size MiniDisplay's display is gone and the main one is another.
+	if kind == virtualDisplay {
+		return restartMiniDisplay(uid, wanted)
 	}
 
 	display := C.CGMainDisplayID()
@@ -53,9 +58,6 @@ func Help(uid int, wanted string) error {
 
 	current := sizeOf(mode)
 	isVirtual := C.CGDisplayVendorNumber(display) == miniDisplay
-	if wanted != "" && isVirtual {
-		return restartMiniDisplay(uid, wanted)
-	}
 
 	modes := map[Size]C.CGDisplayModeRef{}
 	all := C.allModes(display)

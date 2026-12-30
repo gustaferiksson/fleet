@@ -4,4 +4,4 @@ package display
 
 import "errors"
 
-func Help(int, string) error { return errors.New("changing the display needs macOS") }
+func Help(int, string, string) error { return errors.New("changing the display needs macOS") }
