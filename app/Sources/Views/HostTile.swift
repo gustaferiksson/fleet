@@ -6,7 +6,6 @@ struct HostTile: View {
     @ScaledMetric(relativeTo: .footnote) private var specSize = 13
     let summary: HostSummary
     let trace: MetricTrace?
-    let peers: [HostSummary]
     let isWide: Bool
     let isSmall: Bool
     let scale: CGFloat
@@ -29,16 +28,10 @@ struct HostTile: View {
                     .truncationMode(.middle)
                     .accessibilityValue(health == .ok ? health.title : "")
 
-                ZStack(alignment: .topLeading) {
-                    if !isSmall, summary.isReporting {
-                        ForEach(peers.filter { $0.isReporting && $0.health != .ok }) { peer in
-                            HostIssue(summary: peer)
-                                .hidden()
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    HostIssue(summary: summary)
-                }
+                HostIssue(summary: summary)
+                    .font(isSmall ? .subheadline : .system(size: specSize))
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .truncationMode(isSmall ? .tail : .middle)
 
                 if isSmall {
                     smallDetail
@@ -76,8 +69,8 @@ struct HostTile: View {
 
     @ViewBuilder
     private var detail: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            if let spec = summary.spec {
+        Group {
+            if summary.issue == nil, let spec = summary.spec {
                 ViewThatFits(in: .horizontal) {
                     if let highDisk = summary.highDisk {
                         Text("\(spec) · \(highDisk)")
@@ -105,8 +98,6 @@ struct HostTile: View {
 }
 
 struct HostIssue: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .subheadline) private var size = 14
     let summary: HostSummary
 
     var body: some View {
@@ -114,10 +105,7 @@ struct HostIssue: View {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Image(systemName: summary.health.symbol)
                 Text(issue)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                    .truncationMode(.middle)
             }
-            .font(.system(size: size, weight: .semibold))
             .foregroundStyle(summary.health.needsAttention ? summary.health.color : .primary.opacity(0.85))
             .fixedSize(horizontal: false, vertical: true)
         }
