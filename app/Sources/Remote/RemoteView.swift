@@ -46,7 +46,8 @@ struct RemoteView: View {
             } else if let signIn {
                 switch session {
                 case .screen:
-                    Text(address)
+                    ScreenView(title: host.displayName, address: address, username: signIn.username, password: signIn.password ?? "", signInRejected: reject)
+                        .id(attempt)
                 case .terminal(let hostKeys, let isMac):
                     TerminalScreen(
                         title: host.displayName, address: address, hostKeys: hostKeys ?? [], isMac: isMac, signIn: signIn,

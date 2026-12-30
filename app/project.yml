@@ -26,6 +26,9 @@ packages:
   swift-nio-ssh:
     url: https://github.com/apple/swift-nio-ssh
     exactVersion: 0.15.5
+  RoyalVNCKit:
+    url: https://github.com/royalapplications/royalvnc
+    revision: 090b96eddeee183e9fec293c5cd881d302a4349d
 
 targets:
   Fleet:
@@ -42,6 +45,9 @@ targets:
       - package: swift-nio-ssh
         product: NIOSSH
         platformFilter: iOS
+      - package: RoyalVNCKit
+        platformFilter: iOS
+        embed: true
     info:
       path: Sources/App/Info.plist
       properties:
@@ -78,6 +84,7 @@ targets:
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphone*]: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphone*]: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphone*]: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
