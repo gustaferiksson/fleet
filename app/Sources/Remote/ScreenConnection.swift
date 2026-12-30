@@ -2,10 +2,12 @@
 import Foundation
 import Network
 @preconcurrency import RoyalVNCKit
+import UIKit
 
 nonisolated final class ScreenConnection: VNCConnectionDelegate, @unchecked Sendable {
     enum Event {
         case resized(CGSize)
+        case cursorChanged(ScreenCursor?)
         case opened
         case closed(Error?)
     }
@@ -83,6 +85,8 @@ nonisolated final class ScreenConnection: VNCConnectionDelegate, @unchecked Send
         picture.update(CGRect(x: Int(x), y: Int(y), width: Int(width), height: Int(height)))
     }
 
-    func connection(_ connection: VNCConnection, didUpdateCursor cursor: VNCCursor) {}
+    func connection(_ connection: VNCConnection, didUpdateCursor cursor: VNCCursor) {
+        report.yield(.cursorChanged(cursor.cgImage.map { ScreenCursor(image: UIImage(cgImage: $0), hotspot: cursor.cgHotspot) }))
+    }
 }
 #endif

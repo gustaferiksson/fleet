@@ -17,6 +17,7 @@ struct ScreenView: View {
     @State private var attempt = Attempt()
     @State private var failure: String?
     @State private var isTyping = false
+    @AppStorage("screenTrackpad") private var isTrackpad = false
 
     var body: some View {
         ZStack {
@@ -31,7 +32,7 @@ struct ScreenView: View {
                 }
             } else {
                 if session.size != .zero {
-                    ScreenCanvas(session: session, isTyping: $isTyping)
+                    ScreenCanvas(session: session, isTrackpad: isTrackpad, isTyping: $isTyping)
                         .allowsHitTesting(session.isOpen)
                         .opacity(session.isOpen ? 1 : 0.4)
                         .accessibilityElement()
@@ -44,7 +45,8 @@ struct ScreenView: View {
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Toggle("Trackpad", systemImage: "cursorarrow", isOn: $isTrackpad)
                 Toggle("Keyboard", systemImage: "keyboard", isOn: $isTyping)
                     .disabled(!session.isOpen)
             }
