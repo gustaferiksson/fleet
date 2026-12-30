@@ -709,7 +709,7 @@ func TestEvents(t *testing.T) {
 	}
 }
 
-func TestEventsStreamLimit(t *testing.T) {
+func TestEveryWatcherGetsOneEventStream(t *testing.T) {
 	e := newEnv(t)
 	watchers := []fleettest.Signer{}
 	for range 5 {
@@ -727,11 +727,8 @@ func TestEventsStreamLimit(t *testing.T) {
 	for replaced.Scan() {
 	}
 
-	for _, w := range watchers[1:4] {
+	for _, w := range watchers[1:] {
 		nextEvent(t, bufio.NewScanner(e.openEvents(ts, w).Body), "snapshot")
-	}
-	if resp := e.openEvents(ts, watchers[4]); resp.StatusCode != http.StatusTooManyRequests {
-		t.Fatalf("fifth stream: %d", resp.StatusCode)
 	}
 }
 

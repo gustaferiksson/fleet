@@ -39,14 +39,13 @@ type Server struct {
 	verifier  *sign.Verifier
 	push      Pusher
 
-	hostsChanged chan struct{}
+	hostsChanged    chan struct{}
+	watchersChanged chan struct{}
 
 	mu         sync.Mutex
 	state      state
 	lastPoll   time.Time
-	primary    hostState
 	sending    bool
-	held       []Event
 	history    []HistoryEntry
 	enrollment window
 }
@@ -84,7 +83,13 @@ func NewServer(opts Options, spkiID string, push Pusher) (*Server, error) {
 		history = nil
 	}
 
-	return &Server{
+	// Lists stored before watchers passed them on were always signed for this one.
+	if st.HostsRequest != nil {
+		st.HostsRequest.Target = cmp.Or(st.HostsRequest.Target, spkiID)
+	}
+	st.SenderSeen = cmp.Or(st.SenderSeen, opts.Now())
+
+	server := &Server{
 		opts:      opts,
 		spkiID:    spkiID,
 		statusKey: statusKey,
@@ -92,20 +97,24 @@ func NewServer(opts Options, spkiID string, push Pusher) (*Server, error) {
 		verifier:  sign.NewVerifier(spkiID, opts.Now),
 		push:      push,
 		state:     st,
-		primary:   hostState{LastSeen: opts.Now()},
-		sending:   opts.Primary == nil,
 		history:   history,
 
-		hostsChanged: make(chan struct{}, 1),
-	}, nil
+		hostsChanged:    make(chan struct{}, 1),
+		watchersChanged: make(chan struct{}, 1),
+	}
+	server.syncWatcherStatesLocked()
+	server.sending = len(server.aheadLocked()) == 0
+	return server, nil
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", s.handleHealth)
 	mux.HandleFunc("GET /hosts", s.handleHosts)
-	mux.HandleFunc("PUT /hosts", s.handlePutHosts)
-	mux.HandleFunc("GET /hosts/signed", s.handleSignedHosts)
+	mux.HandleFunc("PUT /hosts", s.handlePutList)
+	mux.HandleFunc("GET /hosts/signed", s.handleSignedList)
+	mux.HandleFunc("PUT /watchers", s.handlePutList)
+	mux.HandleFunc("GET /watchers/signed", s.handleSignedList)
 	mux.HandleFunc("GET /history", s.handleHistory)
 	mux.HandleFunc("GET /keyset", s.handleKeyset)
 	mux.HandleFunc("PUT /keyset", s.handlePutKeyset)
@@ -139,12 +148,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
-	health := struct {
-		Name     string    `json:"name"`
-		Primary  bool      `json:"primary"`
-		LastPoll time.Time `json:"lastPoll,omitzero"`
-		Push     bool      `json:"push"`
-	}{s.opts.Name, s.opts.Primary == nil, s.lastPoll, s.push != nil}
+	health := s.healthLocked()
 	s.mu.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")
@@ -174,7 +178,7 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(views)
 }
 
-func (s *Server) handlePutHosts(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePutList(w http.ResponseWriter, r *http.Request) {
 	key, ok := s.authorize(w, r, keys.Action)
 	if !ok {
 		return
@@ -182,12 +186,12 @@ func (s *Server) handlePutHosts(w http.ResponseWriter, r *http.Request) {
 
 	body, bodyErr := io.ReadAll(r.Body)
 	signedAt, timeErr := strconv.ParseInt(r.Header.Get("Fleet-Time"), 10, 64)
-	var hosts []Peer
-	if err := cmp.Or(bodyErr, timeErr, json.Unmarshal(body, &hosts)); err != nil {
-		http.Error(w, "invalid host list: "+err.Error(), http.StatusBadRequest)
+	var peers []Peer
+	if err := cmp.Or(bodyErr, timeErr, json.Unmarshal(body, &peers)); err != nil {
+		http.Error(w, "invalid list: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := validateHosts(hosts); err != nil {
+	if err := validatePeers(peers); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -195,35 +199,65 @@ func (s *Server) handlePutHosts(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.state.Hosts = hosts
-	s.state.HostsRequest = &signedRequest{Key: key.ID, Time: signedAt, Nonce: r.Header.Get("Fleet-Nonce"), Signature: r.Header.Get("Fleet-Signature"), Body: body}
-	s.state.syncHostStates()
-	if err := s.saveLocked(); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if current := s.listLocked(r.URL.Path); current != nil && signedAt < current.Time {
+		http.Error(w, "this watcher already has a newer list", http.StatusConflict)
 		return
 	}
 
-	select {
-	case s.hostsChanged <- struct{}{}:
-	default:
+	signed := &signedRequest{Target: s.spkiID, Key: key.ID, Time: signedAt, Nonce: r.Header.Get("Fleet-Nonce"), Signature: r.Header.Get("Fleet-Signature"), Body: body}
+	if err := s.storeListLocked(r.URL.Path, signed, peers); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) handleSignedHosts(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r, keys.Read); !ok {
+func (s *Server) listLocked(path string) *signedRequest {
+	if path == "/watchers" {
+		return s.state.WatchersRequest
+	}
+	return s.state.HostsRequest
+}
+
+func (s *Server) storeListLocked(path string, signed *signedRequest, peers []Peer) error {
+	changed := s.hostsChanged
+	if path == "/watchers" {
+		isSame := s.state.WatchersRequest != nil && slices.Equal(peers, s.state.Watchers)
+		s.state.Watchers, s.state.WatchersRequest = peers, signed
+		changed = nil
+		if !isSame {
+			s.syncWatcherStatesLocked()
+			changed = s.watchersChanged
+		}
+	} else {
+		s.state.Hosts, s.state.HostsRequest = peers, signed
+		s.state.syncHostStates()
+	}
+	if err := s.saveLocked(); err != nil {
+		return err
+	}
+
+	select {
+	case changed <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (s *Server) handleSignedList(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.authorize(w, r, keys.Read, keys.Status); !ok {
 		return
 	}
 
 	s.mu.Lock()
-	signed := s.state.HostsRequest
+	signed := s.listLocked(strings.TrimSuffix(r.URL.Path, "/signed"))
 	s.mu.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(signed)
 }
 
-func validateHosts(hosts []Peer) error {
+func validatePeers(hosts []Peer) error {
 	seen := map[string]bool{}
 	for _, h := range hosts {
 		if h.Name == "" || strings.ContainsRune(h.Name, '/') || strings.ContainsFunc(h.Name, unicode.IsControl) {
@@ -249,7 +283,7 @@ func validateHosts(hosts []Peer) error {
 }
 
 func (s *Server) handleKeyset(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r, keys.Read); !ok {
+	if _, ok := s.authorize(w, r, keys.Read, keys.Status); !ok {
 		return
 	}
 
@@ -289,10 +323,13 @@ func (s *Server) handlePutKeyset(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) storeKeysetLocked(next keys.Set) error {
 	previousKeyset, previousDevices := s.state.Keyset, s.state.Devices
+	_, wasMember := previousKeyset.Find(s.statusID.ID)
+	_, isMember := next.Find(s.statusID.ID)
+
 	s.state.Keyset = next
 	s.state.Devices = slices.DeleteFunc(slices.Clone(s.state.Devices), func(d Device) bool {
 		_, found := next.Find(d.KeyID)
-		return !found
+		return !found || wasMember && !isMember
 	})
 	if err := s.saveLocked(); err != nil {
 		s.state.Keyset, s.state.Devices = previousKeyset, previousDevices

@@ -133,15 +133,25 @@ func TestAPIAuthorization(t *testing.T) {
 		{"hosts by read", &e.read, "GET", "/hosts", "", http.StatusOK},
 		{"hosts by watcher", &e.secondary, "GET", "/hosts", "", http.StatusForbidden},
 		{"signed hosts by read", &e.read, "GET", "/hosts/signed", "", http.StatusOK},
-		{"signed hosts by watcher", &e.secondary, "GET", "/hosts/signed", "", http.StatusForbidden},
+		{"signed hosts by watcher", &e.secondary, "GET", "/hosts/signed", "", http.StatusOK},
+		{"signed hosts by action", &e.action, "GET", "/hosts/signed", "", http.StatusForbidden},
+		{"signed hosts by outsider", &outsider, "GET", "/hosts/signed", "", http.StatusUnauthorized},
 		{"history by read", &e.read, "GET", "/history", "", http.StatusOK},
 		{"history by watcher", &e.secondary, "GET", "/history", "", http.StatusForbidden},
 		{"put hosts by read", &e.read, "PUT", "/hosts", hosts, http.StatusForbidden},
 		{"put hosts by watcher", &e.secondary, "PUT", "/hosts", hosts, http.StatusForbidden},
 		{"put hosts by action", &e.action, "PUT", "/hosts", hosts, http.StatusNoContent},
 		{"put bad hosts", &e.action, "PUT", "/hosts", `[{"name":"a/b","addr":"x:1","spki":"x"}]`, http.StatusBadRequest},
+		{"put watchers by read", &e.read, "PUT", "/watchers", hosts, http.StatusForbidden},
+		{"put watchers by watcher", &e.secondary, "PUT", "/watchers", hosts, http.StatusForbidden},
+		{"put watchers by action", &e.action, "PUT", "/watchers", hosts, http.StatusNoContent},
+		{"put bad watchers", &e.action, "PUT", "/watchers", `[{"name":"juno","addr":"100.64.0.2","spki":""}]`, http.StatusBadRequest},
+		{"signed watchers by read", &e.read, "GET", "/watchers/signed", "", http.StatusOK},
+		{"signed watchers by watcher", &e.secondary, "GET", "/watchers/signed", "", http.StatusOK},
+		{"signed watchers by outsider", &outsider, "GET", "/watchers/signed", "", http.StatusUnauthorized},
+		{"signed watchers unsigned", nil, "GET", "/watchers/signed", "", http.StatusUnauthorized},
 		{"keyset by read", &e.read, "GET", "/keyset", "", http.StatusOK},
-		{"keyset by watcher", &e.secondary, "GET", "/keyset", "", http.StatusForbidden},
+		{"keyset by watcher", &e.secondary, "GET", "/keyset", "", http.StatusOK},
 		{"put keyset by read", &e.read, "PUT", "/keyset", e.keyset(2, e.read.Key, e.action.Key), http.StatusForbidden},
 		{"put keyset by watcher", &e.secondary, "PUT", "/keyset", e.keyset(2, e.read.Key, e.action.Key), http.StatusForbidden},
 		{"device by watcher", &e.secondary, "POST", "/devices", device, http.StatusForbidden},
@@ -209,6 +219,10 @@ func TestKeysetAndHostsPersist(t *testing.T) {
 
 func TestHealthReportsPush(t *testing.T) {
 	for want, e := range map[string]*env{`"push":false`: newEnv(t).enrolled(), `"push":true`: newPollEnv(t, nil).env} {
+		if rec := e.do(&e.read, "GET", "/health", ""); !strings.Contains(rec.Body.String(), `"push":false`) {
+			t.Errorf("health %s, want no push before the key set has the watcher's key", rec.Body)
+		}
+		e.do(&e.action, "PUT", "/keyset", e.keyset(2, e.read.Key, e.action.Key, e.statusKey))
 		if rec := e.do(&e.read, "GET", "/health", ""); !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("health %s, want %s", rec.Body, want)
 		}

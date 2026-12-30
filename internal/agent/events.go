@@ -14,8 +14,6 @@ import (
 	"github.com/gustaferiksson/fleet/internal/keys"
 )
 
-const maxStreams = 4
-
 const shutdownGrace = 2 * time.Second
 
 var (
@@ -40,10 +38,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	stream := &eventStream{key: key, cancel: cancel, shutdown: make(chan struct{}), ended: make(chan struct{})}
-	if !s.openStream(key.ID, stream) {
-		http.Error(w, "too many event streams", http.StatusTooManyRequests)
-		return
-	}
+	s.openStream(key.ID, stream)
 	defer close(stream.ended)
 	defer func() {
 		s.mu.Lock()
@@ -140,20 +135,17 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) openStream(keyID string, stream *eventStream) bool {
+func (s *Server) openStream(keyID string, stream *eventStream) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if previous := s.streams[keyID]; previous != nil {
 		previous.cancel()
-	} else if len(s.streams) >= maxStreams {
-		return false
 	}
 	s.streams[keyID] = stream
 	if current, found := s.keyset.Find(keyID); !found || current.Role != stream.key.Role {
 		stream.cancel()
 	}
-	return true
 }
 
 func (s *Server) announceShutdown() {
