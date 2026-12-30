@@ -20,7 +20,7 @@ Services, logs, CPU, memory and disk for Linux servers and Macs. Restart and reb
 
 ## What it does
 
-Fleet keeps an eye on a handful of personal servers. One small Go binary runs on every host as an agent, and one or two of them can also run the watcher, which checks the others around the clock and keeps the history. The app for iPhone, iPad and Mac talks to them directly over your private network (Tailscale, NetBird or ZeroTier). Fleet never listens on the LAN, and there is no account.
+Fleet keeps an eye on a handful of personal servers. One small Go binary runs on every host as an agent, and any of them can also run the watcher, which checks the others around the clock and keeps the history. The app for iPhone, iPad and Mac talks to them directly over your private network (Tailscale, NetBird or ZeroTier). Fleet never listens on the LAN, and there is no account.
 
 | | |
 |---|---|
