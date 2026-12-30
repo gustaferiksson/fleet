@@ -33,12 +33,16 @@ struct HostTile: View {
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     .truncationMode(isSmall ? .tail : .middle)
 
-                if isSmall {
-                    smallDetail
-                        .font(.subheadline)
-                } else {
-                    detail
+                Group {
+                    if isSmall {
+                        smallDetail
+                            .font(.subheadline)
+                    } else {
+                        detail
+                    }
                 }
+                .redacted(reason: summary.isLoading ? .placeholder : [])
+                .accessibilityHidden(summary.isLoading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -61,6 +65,8 @@ struct HostTile: View {
                 Text(highDisk)
             } else if summary.isReporting, let cpu = summary.status?.cpu {
                 Text("CPU \(cpu.percent / 100, format: .percent.precision(.fractionLength(0)))")
+            } else if summary.isLoading {
+                Text("CPU 10 %")
             } else if let lastSeen = summary.lastSeenText {
                 Text(lastSeen)
             }
@@ -70,7 +76,7 @@ struct HostTile: View {
     @ViewBuilder
     private var detail: some View {
         Group {
-            if summary.issue == nil, let spec = summary.spec {
+            if summary.issue == nil, let spec = summary.spec ?? (summary.isLoading ? "4 cores · 16 GB" : nil) {
                 ViewThatFits(in: .horizontal) {
                     if let highDisk = summary.highDisk {
                         Text("\(spec) · \(highDisk)")
@@ -82,16 +88,16 @@ struct HostTile: View {
                     }
                 }
             }
-            if !summary.isReporting, summary.health != .offline, summary.health != .rebooting, let lastSeen = summary.lastSeenText {
+            if !summary.isReporting, !summary.isLoading, summary.health != .offline, summary.health != .rebooting, let lastSeen = summary.lastSeenText {
                 Text(lastSeen)
             }
         }
         .font(.system(size: specSize))
         .opacity(0.89)
 
-        if summary.isReporting, let status = summary.status {
+        if summary.isReporting || summary.isLoading {
             Spacer(minLength: 0)
-            HostReadings(status: status, trace: trace)
+            HostReadings(status: summary.status, trace: trace)
                 .padding(.top, 2)
         }
     }
@@ -116,7 +122,7 @@ private struct HostReadings: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .caption) private var labelSize = 12
     @ScaledMetric(relativeTo: .footnote) private var valueSize = 14
-    let status: HostStatus
+    let status: HostStatus?
     let trace: MetricTrace?
 
     #if os(macOS)
@@ -126,10 +132,12 @@ private struct HostReadings: View {
     #endif
 
     var body: some View {
-        let readings = [
-            status.cpu.map { (metric: Metric.cpu, fraction: $0.percent / 100) },
-            (metric: Metric.memory, fraction: Double(status.memory.usedBytes) / Double(max(status.memory.totalBytes, 1))),
-        ].compactMap(\.self)
+        let readings = status.map { status in
+            [
+                status.cpu.map { (metric: Metric.cpu, fraction: $0.percent / 100) },
+                (metric: Metric.memory, fraction: Double(status.memory.usedBytes) / Double(max(status.memory.totalBytes, 1))),
+            ].compactMap(\.self)
+        } ?? [(metric: .cpu, fraction: 0.1), (metric: .memory, fraction: 0.1)]
 
         if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 6) {
@@ -147,6 +155,7 @@ private struct HostReadings: View {
                     GridRow {
                         Text(reading.metric.title)
                             .font(.system(size: labelSize, weight: .medium))
+                            .unredacted()
                             .opacity(0.89)
                             .fixedSize()
                             .gridColumnAlignment(.leading)
@@ -158,6 +167,7 @@ private struct HostReadings: View {
                             Spacer(minLength: 3)
                         }
                         Text(1.0, format: .percent.precision(.fractionLength(0)))
+                            .unredacted()
                             .hidden()
                             .overlay(alignment: .trailing) { Text(reading.fraction, format: .percent.precision(.fractionLength(0))) }
                             .font(.system(size: valueSize, weight: .bold))
@@ -178,7 +188,11 @@ struct Sparkline: View {
 
     var body: some View {
         Canvas { context, size in
-            guard !values.isEmpty else { return }
+            guard !values.isEmpty else {
+                let bar = CGRect(x: 0, y: size.height / 2 - 3, width: size.width, height: 6)
+                context.fill(Path(roundedRect: bar, cornerRadius: 3), with: .color(.primary.opacity(0.12)))
+                return
+            }
 
             let points = (values + [current]).enumerated().map { index, value in
                 value.map { value in

@@ -8,13 +8,14 @@ struct HostSummary: Identifiable {
     let alerts: [HostAlert]
     let lastSeen: Date?
     let isReachable: Bool
+    let isLoading: Bool
 
     var id: String { host.id }
 
     var isReporting: Bool {
         guard status != nil, isReachable else { return false }
         if case .failing = health { return true }
-        return health == .ok || health == .needsApproval
+        return health == .ok || health == .needsApproval || health == .unknown
     }
 
     var lastSeenText: String? {

@@ -150,14 +150,16 @@ final class HostStore {
     }
 
     func summary(of host: Host) -> HostSummary {
-        HostSummary(
+        let health = health(of: host)
+        return HostSummary(
             host: host,
             model: model(of: host),
-            health: health(of: host),
+            health: health,
             status: readings[host.name]?.status,
             alerts: overviews[host.id]?.alerts ?? [],
             lastSeen: [overviews[host.id]?.lastSeen, readings[host.name]?.reachedAt].compactMap(\.self).max(),
-            isReachable: readings[host.name]?.isReachable == true
+            isReachable: readings[host.name]?.isReachable == true,
+            isLoading: readings[host.name] == nil && ![.asleep, .unreachable, .rebooting, .offline].contains(health)
         )
     }
 
