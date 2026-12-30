@@ -24,6 +24,19 @@ enum DeviceKeys {
         return try loadOrCreate(account: "action", flags: actionFlags, context: context)
     }
 
+    #if os(iOS)
+    static func sshKey(reason: String, context: LAContext) async throws -> any SigningKey {
+        #if !targetEnvironment(simulator)
+        try await context.evaluatePolicy(actionPolicy, localizedReason: reason)
+        #endif
+        return try loadOrCreate(account: "ssh", flags: actionFlags, context: context)
+    }
+
+    static func lockedSSHKey() throws -> any SigningKey {
+        try loadOrCreate(account: "ssh", flags: actionFlags, context: nil)
+    }
+    #endif
+
     static func actionPublicKey() throws -> P256.Signing.PublicKey {
         try loadOrCreate(account: "action", flags: actionFlags, context: nil).publicKey
     }
