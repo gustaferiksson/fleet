@@ -85,6 +85,8 @@ Accepting a key set (`PUT /keyset`, enrollment or `reset-keys`) immediately ends
 | `POST /restart` `{service}` | action | waits for the job: 204 when it ends `done`, else 500 with the job result (`failed`, `timeout`, …); 404 for an undiscovered id, 403 for a protected one |
 | `GET /approvals` | read | `{trusted, locked, dialogs, notifyAfter}` (see Approvals); 404 when approvals are off |
 | `PUT /approvals` `{notifyAfter}` | action | seconds a dialog waits before `needsApproval` turns true, 0 to 3600; kept in `state/approvals.json` |
+| `GET /display` | read | `{size, virtual, sizes}` of a Mac's main display (see Screen size); 404 on Linux and while nobody is logged in |
+| `PUT /display` `{width, height, retina}` | action | changes it and answers like `GET /display` once the display has the size, within 30 s; 409 when the Mac did not take it |
 | `POST /approvals` `{id, button, password}` | action | presses one button of one dialog: 204 when it closed, 409 when it is no longer open, 422 when the Mac did not take the password |
 | `POST /reboot` | action | answers 202 and flushes it, sends `shutdown` on every open event stream, then asks the host to reboot |
 | `PUT /keyset` | any enrolled key | installs a newer signed key set (see Keys) |
@@ -112,7 +114,7 @@ Protected services are checked by the agent, so every adapter gets the same rule
 }
 ```
 
-`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `model` is the hardware: `/proc/device-tree/model` on a Raspberry Pi, the DMI `product_name` on a PC (`product_version` on a Lenovo, which keeps the model name there), `hw.model` on macOS (`Mac15,6`); absent when the host reports none. `sshHostKeys` are the public keys in `/etc/ssh/ssh_host_*_key.pub`, empty when the host has none. `tags` are the host's Tailscale tags from tailscaled's local API (Linux only, absent without any). `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
+`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `model` is the hardware: `/proc/device-tree/model` on a Raspberry Pi, the DMI `product_name` on a PC (`product_version` on a Lenovo, which keeps the model name there), `hw.model` on macOS (`Mac15,6`); absent when the host reports none. `sshHostKeys` are the public keys in `/etc/ssh/ssh_host_*_key.pub`, empty when the host has none. `tags` are the host's Tailscale tags from tailscaled's local API (absent without any, and with Tailscale's Mac app, which has no socket). `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
 
 The agent samples CPU, memory and disk itself every minute, with its own `/proc/stat` baseline so a `/status` call does not shorten the period it averages. It writes them to `state/metrics.json` every 10 min and when it stops, so a crash or power cut loses at most 10 min. A file it cannot read is logged and replaced, never a reason not to start.
 
@@ -197,6 +199,15 @@ Off by default. `fleet install --approvals` sets `approvals` in `config.json`, a
 - Buttons that decline, the System Settings switches and 1Password's prompt are recognised by their English text, so the Mac has to run in English.
 - macOS hides dialogs from every program while the screen is locked, so an unattended Mac has to stay logged in and unlocked.
 
+### Screen size
+
+A Mac's agent can change the size of its main display, for the app's screen view. It needs no setup and no permission, because every program of the logged-in user may do the same. The agent starts `fleet display-helper <uid> [real|virtual <size>]` in that user's session, like the approvals helper, once per question: a process without a run loop never hears that the displays have changed.
+
+- A real display offers the modes it has in its current shape, from 600 points in height, and its choice lasts until the user logs out.
+- The virtual display of [MiniDisplay](https://github.com/gustaferiksson/minidisplay), known by its vendor `0x4D44`, takes any size. The helper saves it in MiniDisplay's own setting (`defaults write minidisplay resolution 1920x1080@2x`) and restarts its Homebrew service, so the size also survives a restart of the Mac. MiniDisplay is optional.
+
+The agent then waits until the display reports the new size. If it does not within 20 s, for example because the Mac's chip cannot drive it, the agent puts the old size back, so a Mac without a monitor is not left without a screen.
+
 ## Security
 
 ### Device keys
@@ -204,7 +215,7 @@ Off by default. `fleet install --approvals` sets `approvals` in `config.json`, a
 Each client device creates two Secure Enclave P-256 keys:
 
 - read key: `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no prompt; signs `/status`, `/logs` and watcher reads.
-- action key: same, plus `.biometryAny`; signs restart, reboot, dialog answers, the host list and key set changes. `.biometryAny` survives adding a fingerprint. On the Mac it is `.userPresence` instead, which also takes the login password, because a closed lid or a Mac without Touch ID has no fingerprint reader.
+- action key: same, plus `.biometryAny`; signs restart, reboot, dialog answers, the screen size, the host list and key set changes. `.biometryAny` survives adding a fingerprint. On the Mac it is `.userPresence` instead, which also takes the login password, because a closed lid or a Mac without Touch ID has no fingerprint reader.
 
 A key's id is the base64url (unpadded) SHA-256 of its DER SubjectPublicKeyInfo; in a key set, `spki` is that DER in standard base64.
 
@@ -365,6 +376,8 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 - Dialogs: a Mac's open dialog comes up as a sheet with its text and buttons. Its card in the list and on the host's page opens the sheet again after it was closed.
 - Remote access: a host's page has a row for SSH, and one for Screen Sharing when the host is a Mac. Both connect straight to the host over the VPN, on ports 22 and 5900. The Mac app opens them in Terminal and Screen Sharing. The iPhone and iPad app has its own: the terminal is swift-nio-ssh and SwiftTerm, the screen is RoyalVNCKit, and none of them is linked into the Mac app.
 - Remote sign-in: the username is kept in the app's settings and the password in the keychain behind Face ID. Until one is typed here, the one kept for the Mac's dialogs is used. SSH offers a key of its own from the Secure Enclave first (`.biometryAny`, never the action key), then the password. The app accepts only the SSH host keys the agent reports over its pinned connection and offers nothing to any other server, so it never asks whether to trust one. Screen Sharing has no such keys: the app uses only Apple's own login, which encrypts the password, and the VPN is what proves the host and encrypts the picture.
+- Screen: a tap clicks where the finger is. The Trackpad button turns the whole picture into a trackpad instead: one finger moves the cursor, slowly for small targets and across the screen in one swipe, a tap clicks where the cursor is, and a zoomed picture follows it. In both, two fingers tap for the secondary click and drag to scroll, and holding first drags. The choice is remembered. The Mac sends its cursor's shape and the app draws it, never smaller than 20 points, or an arrow when the Mac hides it. With a mouse or trackpad on an iPad the Mac's cursor replaces the iPad's.
+- Screen size: a button with the sizes the Mac offers, and "Fit This iPhone" (or iPad) on a virtual display, which takes the shape of the free part of the screen, at least 800 points in both directions, in Retina. It is signed with the Face ID that opened the screen, so it does not ask again. The Mac can drop the connection when its display changes; the app then connects again by itself for 20 s. The button is missing when the host's agent is older.
 - Terminal: runs `fleet shell` (see Shell session), so leaving the page, locking the phone or losing the connection keeps the shell and its text, for this device and the others. `exit` ends it and goes back to the host's page. A connection that drops is opened again, but not when it lasted less than 3 s, and coming back from the background opens a new one at once. A host whose `/usr/local/bin/fleet` is missing or too old gives a plain shell: it ends with its connection, a new one starts under the old text, and coming back from the background leaves it alone.
 - Service: state, restart count, image, logs (tail and follow), restart (Face ID).
 - A notification tap opens that service's logs.

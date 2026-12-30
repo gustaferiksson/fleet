@@ -108,6 +108,13 @@ struct ProtocolFixtureTests {
         #expect(history[1].time.timeIntervalSince(history[1].since) == 60)
     }
 
+    @Test func decodesDisplay() throws {
+        let display = try JSONDecoder.fleet.decode(Display.self, from: Data(contentsOf: fixtures.appending(path: "display.json")))
+
+        #expect(display.virtual)
+        #expect(display.sizes.firstIndex(of: display.size) == 1)
+    }
+
     @Test func unknownWatcherStatesDecodeAsUnknown() throws {
         let states = try JSONDecoder().decode([WatchedHost.State].self, from: Data(#"["rebooting", "sleeping"]"#.utf8))
 

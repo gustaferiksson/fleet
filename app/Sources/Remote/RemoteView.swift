@@ -25,6 +25,7 @@ struct RemoteView: View {
     let session: RemoteSession
     @AppStorage private var username: String
     @State private var signIn: SignIn?
+    @State private var context = LAContext()
     @State private var attempt = 0
     @State private var isAsking = false
     @State private var wasRejected = false
@@ -46,7 +47,7 @@ struct RemoteView: View {
             } else if let signIn {
                 switch session {
                 case .screen:
-                    ScreenView(title: host.displayName, address: address, username: signIn.username, password: signIn.password ?? "", signInRejected: reject)
+                    ScreenView(host: host, address: address, signIn: signIn, context: context, signInRejected: reject)
                         .id(attempt)
                 case .terminal(let hostKeys, let isMac):
                     TerminalScreen(
@@ -106,7 +107,7 @@ struct RemoteView: View {
             return
         }
 
-        let context = LAContext()
+        context = LAContext()
         do {
             let key = try await NIOSSHPrivateKey(DeviceKeys.sshKey(reason: "Sign in to \(host.displayName).", context: context))
             let password = MacPassword.load(for: host, use: .remote, context: context) ?? MacPassword.load(for: host, context: context)
