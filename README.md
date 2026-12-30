@@ -62,7 +62,7 @@ Pushes only reach an app signed by the owner of the push key, so they don't work
 
 ### A Mac's dialogs
 
-To answer the permission and password dialogs of a Mac nobody sits at, run this on it and turn on `fleet` under Accessibility when the Mac asks:
+To answer the permission and password dialogs of a Mac nobody sits at, run this on it and turn on `fleet` under System & App Protection Override (Accessibility before macOS 27) when the Mac asks:
 
 ```sh
 sudo fleet install --approvals
