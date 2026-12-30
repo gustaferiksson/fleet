@@ -53,7 +53,7 @@ struct TerminalScreen: View {
         do {
             try await terminal.run(address: address, hostKeys: hostKeys, signIn: signIn)
             dismiss()
-        } catch is CancellationError {
+        } catch _ where Task.isCancelled {
             return
         } catch SSHFailure.signInRejected {
             signInRejected()
@@ -134,11 +134,14 @@ final class RemoteTerminal: TerminalViewDelegate {
 
             let hasExited: Bool
             do {
-                let size = view.getTerminal()
-                try await session.startShell(columns: size.cols, rows: size.rows)
+                let terminal = view.getTerminal()
+                try await session.startShell(columns: terminal.cols, rows: terminal.rows)
                 for try await bytes in session.output {
+                    let columns = terminal.cols
                     isFeeding = true
                     view.feed(byteArray: bytes[...])
+                    // The `reset` command asks for 80 columns, and SwiftTerm obeys.
+                    terminal.resize(cols: columns, rows: terminal.rows)
                     isFeeding = false
                     isPlainShell = replay == .expected
                     session.readMore()
@@ -149,6 +152,7 @@ final class RemoteTerminal: TerminalViewDelegate {
             }
 
             try Task.checkCancellation()
+            if hasExited, replay == .finished { return }
             guard connectedAt.duration(to: .now) > .seconds(3) else { throw SSHFailure.closed }
             if hasExited { return }
             guard isPlainShell else { continue }
