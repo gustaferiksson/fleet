@@ -23,6 +23,7 @@ static NSString *const allowInSettings = @"Allow in System Settings";
 @property id passwordField;
 @property BOOL hasOtherControls;
 @property BOOL hasForeignParts;
+@property BOOL showsProgress;
 @property NSMutableArray<NSString *> *text;
 @property NSMutableArray<NSString *> *labels;
 @property NSMutableArray *buttons;
@@ -132,6 +133,7 @@ static void collect(id element, Dialog *dialog, int depth, int *visited) {
             dialog.passwordField = child;
         } else {
             if (![@[ @"AXGroup", @"AXImage" ] containsObject:role]) dialog.hasOtherControls = YES;
+            if ([role isEqual:@"AXProgressIndicator"]) dialog.showsProgress = YES;
             collect(child, dialog, depth + 1, visited);
         }
     }
@@ -153,6 +155,7 @@ static Dialog *readWindow(id window, NSString *owner) {
     collect(window, dialog, 0, &visited);
     // An app can list the button of a macOS dialog as its own, next to harmless words. Only System Settings is really made of several processes.
     if (dialog.hasForeignParts && ![owner isEqual:systemSettings]) return nil;
+    if (dialog.showsProgress && [owner isEqual:downloadWarning]) return nil;
 
     if (isOnePassword) {
         NSUInteger cancel = [dialog.labels indexOfObject:@"Cancel"];
