@@ -91,6 +91,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /approvals", s.handleApprovals)
 	mux.HandleFunc("POST /approvals", s.handleAnswer)
 	mux.HandleFunc("PUT /approvals", s.handleApprovalSettings)
+	mux.HandleFunc("GET /display", s.handleDisplay)
+	mux.HandleFunc("PUT /display", s.handleSetDisplay)
 	mux.HandleFunc("PUT /keyset", s.handlePutKeyset)
 	mux.HandleFunc("POST /enroll", s.handleEnroll)
 	return mux
