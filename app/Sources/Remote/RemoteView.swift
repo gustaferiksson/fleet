@@ -38,7 +38,7 @@ struct RemoteView: View {
     }
 
     var body: some View {
-        let address = URLComponents(string: "https://\(host.address)")?.host ?? host.address
+        let address = URLComponents(string: "https://\(host.address)")?.host?.trimmingCharacters(in: CharacterSet(charactersIn: "[]")) ?? host.address
 
         Group {
             if let error = error ?? obstacle {
