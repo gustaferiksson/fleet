@@ -15,6 +15,7 @@ final class ScreenSession {
 
     private(set) var size = CGSize.zero
     private(set) var isOpen = false
+    private(set) var cursor: ScreenCursor?
     private(set) var held: Set<RemoteKey> = []
     @ObservationIgnored lazy var picture = ScreenPicture()
     @ObservationIgnored private var connection: ScreenConnection?
@@ -40,12 +41,14 @@ final class ScreenSession {
             connection.close()
             self.connection = nil
             isOpen = false
+            cursor = nil
             held = []
         }
 
         for await event in connection.events {
             switch event {
             case .resized(let size): self.size = size
+            case .cursorChanged(let cursor): self.cursor = cursor
             case .opened: isOpen = true
             case .closed(VNCError.authentication(.securityHandshakingFailed)?): return .rejected
             case .closed(VNCError.authentication?): return .refused
