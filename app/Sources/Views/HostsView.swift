@@ -138,7 +138,9 @@ struct HostsView: View {
     @ViewBuilder
     private func destination(_ route: Route) -> some View {
         switch route {
-        case .host(let host): HostDetailView(host: host)
+        case .host(let host):
+            let summary = store.summary(of: host)
+            HostDetailView(host: host, status: summary.isReporting ? summary.status : nil)
         case .service(let host, let service): ServiceDetailView(host: host, service: service)
         case .logs(let host, let service): LogsView(host: host, service: service)
         case .history: HistoryView()

@@ -44,8 +44,13 @@ struct MetricView: View {
                         Button("Try Again") { Task { await load() } }
                     }
                 } else if loaded == nil {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    summary(of: [MetricPoint(time: end, value: 0.1, line: 0)])
+                        .redacted(reason: .placeholder)
+                        .accessibilityHidden(true)
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(.quaternary)
+                        .accessibilityElement()
+                        .accessibilityLabel("Loading")
                 } else {
                     ContentUnavailableView("Not Enough Data Yet", systemImage: "chart.xyaxis.line", description: Text("The host has just started recording. Look again in a few minutes."))
                 }
@@ -84,6 +89,7 @@ struct MetricView: View {
             Text(title)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .unredacted()
             Text(value, format: .percent.precision(.fractionLength(0)))
                 .font(.title2.bold())
         }
