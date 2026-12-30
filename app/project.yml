@@ -37,6 +37,8 @@ targets:
     sources:
       - path: Sources
       - path: Resources/AppIcon.icon
+      - path: Resources/Licenses.txt
+        destinationFilters: [iOS]
     dependencies:
       - target: FleetWidgets
         platformFilter: iOS

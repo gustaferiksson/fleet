@@ -4,6 +4,9 @@ import SwiftUI
 struct SettingsView: View {
     static let setupGuide = URL(string: "https://github.com/gustaferiksson/fleet#install")!
     private static let privacyPolicy = URL(string: "https://github.com/gustaferiksson/fleet/blob/main/PRIVACY.md")!
+    #if os(iOS)
+    private static let licenses = (try? String(contentsOf: Bundle.main.url(forResource: "Licenses", withExtension: "txt")!, encoding: .utf8)) ?? ""
+    #endif
 
     @Environment(HostStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -97,6 +100,17 @@ struct SettingsView: View {
                 Section {
                     Link("Setup Guide", destination: Self.setupGuide)
                     Link("Privacy Policy", destination: Self.privacyPolicy)
+                    #if os(iOS)
+                    NavigationLink("Acknowledgements") {
+                        ScrollView {
+                            Text(Self.licenses)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .padding()
+                        }
+                        .navigationTitle("Acknowledgements")
+                    }
+                    #endif
                 }
             }
             .formStyle(.grouped)
