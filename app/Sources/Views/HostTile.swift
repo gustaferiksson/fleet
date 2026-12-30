@@ -93,7 +93,7 @@ struct HostTile: View {
             }
         }
         .font(.system(size: specSize))
-        .opacity(0.89)
+        .foregroundStyle(Color.quiet)
 
         if summary.isReporting || summary.isLoading {
             Spacer(minLength: 0)
@@ -112,7 +112,7 @@ struct HostIssue: View {
                 Image(systemName: summary.health.symbol)
                 Text(issue)
             }
-            .foregroundStyle(summary.health.needsAttention ? summary.health.color : .primary.opacity(0.85))
+            .foregroundStyle(summary.health.needsAttention ? summary.health.color : Color.quiet)
             .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -144,7 +144,7 @@ private struct HostReadings: View {
                 ForEach(readings, id: \.metric) { reading in
                     Text(reading.metric.title)
                         .font(.footnote)
-                        .opacity(0.89)
+                        .foregroundStyle(Color.quiet)
                     Text(reading.fraction, format: .percent.precision(.fractionLength(0)))
                         .font(.headline)
                 }
@@ -156,7 +156,7 @@ private struct HostReadings: View {
                         Text(reading.metric.title)
                             .font(.system(size: labelSize, weight: .medium))
                             .unredacted()
-                            .opacity(0.89)
+                            .foregroundStyle(Color.quiet)
                             .fixedSize()
                             .gridColumnAlignment(.leading)
                         if typeSize < .xLarge {
