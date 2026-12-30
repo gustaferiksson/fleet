@@ -168,6 +168,13 @@ final class HostStore {
         defaults.set(Array(smallHosts), forKey: "smallHosts")
     }
 
+    func move(_ host: Host, to other: Host) {
+        guard let from = hosts.firstIndex(where: { $0.id == host.id }), let to = hosts.firstIndex(where: { $0.id == other.id }) else { return }
+
+        hosts.insert(hosts.remove(at: from), at: to)
+        try? saveHosts()
+    }
+
     // The widget gets a copy, so its own refresh can never overwrite the app's host list.
     func copyToWidget() {
         Self.widgetDefaults.set(try? JSONEncoder().encode(hosts), forKey: "hosts")
