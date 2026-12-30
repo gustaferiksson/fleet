@@ -33,9 +33,6 @@ struct FleetApp: App {
                     if phase == .background { WidgetCenter.shared.reloadAllTimelines() }
                 }
                 #endif
-                #if os(macOS)
-                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-                #endif
         }
         #if os(macOS)
         .defaultSize(width: 480, height: 800)
