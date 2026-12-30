@@ -67,7 +67,9 @@ nonisolated struct SSHSession: Sendable {
         ))
         // A Mac starts the shell without a character set of its own.
         try await channel.triggerUserOutboundEvent(SSHChannelRequestEvent.EnvironmentRequest(wantReply: false, name: "LC_CTYPE", value: "C.UTF-8"))
-        try await channel.triggerUserOutboundEvent(SSHChannelRequestEvent.ShellRequest(wantReply: false))
+        // A host whose Fleet has no `shell` yet, or no Fleet there, gives a plain shell.
+        let command = #"/usr/local/bin/fleet shell 2>/dev/null || exec "$SHELL" -l"#
+        try await channel.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: command, wantReply: false))
         readMore()
     }
 

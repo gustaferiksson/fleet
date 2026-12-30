@@ -6,6 +6,7 @@ import SwiftUI
 
 struct TerminalScreen: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     let title: String
     let address: String
     let hostKeys: [String]
@@ -14,30 +15,38 @@ struct TerminalScreen: View {
     let signInRejected: () -> Void
     let tryAgain: () -> Void
     @State private var terminal = RemoteTerminal()
+    @State private var attempt = 0
     @State private var failure: String?
 
     var body: some View {
-        if let failure {
-            ContentUnavailableView {
-                Label("Not Connected", systemImage: "apple.terminal")
-            } description: {
-                Text(failure)
-            } actions: {
-                Button("Try Again", action: tryAgain)
-            }
-        } else {
-            TerminalSurface(view: terminal.view)
-                .padding(.horizontal, 8)
-                .overlay {
-                    if !terminal.isConnected { ProgressView() }
+        ZStack {
+            if let failure {
+                ContentUnavailableView {
+                    Label("Not Connected", systemImage: "apple.terminal")
+                } description: {
+                    Text(failure)
+                } actions: {
+                    Button("Try Again", action: tryAgain)
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if terminal.isConnected {
-                        KeyBar(keys: [.escape, .tab, .control, .left, .down, .up, .right], held: terminal.isControlHeld ? [.control] : [], press: terminal.press)
+            } else {
+                TerminalSurface(view: terminal.view)
+                    .padding(.horizontal, 8)
+                    .overlay {
+                        if !terminal.isConnected { ProgressView() }
                     }
-                }
-                .task { await run() }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if terminal.hasConnected {
+                            KeyBar(keys: [.escape, .tab, .control, .left, .down, .up, .right], held: terminal.isControlHeld ? [.control] : [], press: terminal.press)
+                        }
+                    }
+            }
         }
+        .onChange(of: scenePhase) { previous, _ in
+            guard previous == .background, !terminal.isPlainShell else { return }
+            failure = nil
+            attempt += 1
+        }
+        .task(id: attempt) { await run() }
     }
 
     private func run() async {
@@ -69,10 +78,22 @@ private struct TerminalSurface: UIViewRepresentable {
 
 @Observable
 final class RemoteTerminal: TerminalViewDelegate {
+    private enum Replay: Equatable {
+        case expected, running(marker: [UInt8]), finished
+    }
+
     @ObservationIgnored let view = TerminalView(frame: .zero, font: UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .regular)))
     private(set) var isConnected = false
+    private(set) var hasConnected = false
     private(set) var isControlHeld = false
+    @ObservationIgnored private(set) var isPlainShell = false
     @ObservationIgnored private var session: SSHSession?
+    @ObservationIgnored private var replay = Replay.expected
+    @ObservationIgnored private var isFeeding = false
+
+    private var isReplaying: Bool {
+        if case .running = replay { isFeeding } else { false }
+    }
 
     init() {
         view.inputAccessoryView = nil
@@ -81,6 +102,14 @@ final class RemoteTerminal: TerminalViewDelegate {
         view.caretColor = .white
         view.keyboardAppearance = .dark
         view.terminalDelegate = self
+        view.getTerminal().registerOscHandler(code: 35338) { [weak self] marker in
+            guard let self else { return }
+            switch replay {
+            case .expected: replay = .running(marker: Array(marker))
+            case .running(marker: Array(marker)): replay = .finished
+            case .running, .finished: return
+            }
+        }
     }
 
     isolated deinit {
@@ -92,12 +121,15 @@ final class RemoteTerminal: TerminalViewDelegate {
             let session = try await SSHSession.open(address: address, hostKeys: hostKeys, signIn: signIn)
             let connectedAt = ContinuousClock.now
             self.session = session
+            replay = .expected
             isConnected = true
+            hasConnected = true
             _ = view.becomeFirstResponder()
             defer {
                 session.close()
                 self.session = nil
                 isConnected = false
+                isPlainShell = false
             }
 
             let hasExited: Bool
@@ -105,7 +137,10 @@ final class RemoteTerminal: TerminalViewDelegate {
                 let size = view.getTerminal()
                 try await session.startShell(columns: size.cols, rows: size.rows)
                 for try await bytes in session.output {
+                    isFeeding = true
                     view.feed(byteArray: bytes[...])
+                    isFeeding = false
+                    isPlainShell = replay == .expected
                     session.readMore()
                 }
                 hasExited = true
@@ -116,6 +151,7 @@ final class RemoteTerminal: TerminalViewDelegate {
             try Task.checkCancellation()
             guard connectedAt.duration(to: .now) > .seconds(3) else { throw SSHFailure.closed }
             if hasExited { return }
+            guard isPlainShell else { continue }
             // What the lost shell switched on must not reach the new one: the second screen, mouse and focus reports, bracketed paste.
             view.feed(text: "\u{1B}[?1047l\u{1B}[?1000l\u{1B}[?1004l\u{1B}[?1006l\u{1B}[?2004l\u{1B}[!p\r\n")
         }
@@ -138,6 +174,8 @@ final class RemoteTerminal: TerminalViewDelegate {
     }
 
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        // Whoever asked for these answers got them the first time.
+        guard !isReplaying else { return }
         isControlHeld = false
         view.controlModifier = false
         session?.send(Array(data))
@@ -150,6 +188,11 @@ final class RemoteTerminal: TerminalViewDelegate {
     func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
         guard let url = URL(string: link), ["http", "https"].contains(url.scheme) else { return }
         UIApplication.shared.open(url)
+    }
+
+    func bell(source: TerminalView) {
+        guard !isReplaying else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
     }
 
     func setTerminalTitle(source: TerminalView, title: String) {}
