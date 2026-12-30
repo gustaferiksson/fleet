@@ -27,6 +27,7 @@ struct HostDetailView: View {
     @State private var status: HostStatus?
     @State private var error: String?
     @State private var isEditing = false
+    @ScaledMetric(relativeTo: .subheadline) private var issueSize = 14
     @State private var shownMetric: Metric?
     @State private var isConfirmingReboot = false
     @State private var isRequestingReboot = false
@@ -53,6 +54,7 @@ struct HostDetailView: View {
                             .font(.title.bold())
                             .multilineTextAlignment(.center)
                         HostIssue(summary: summary)
+                            .font(.system(size: issueSize, weight: .semibold))
                         if let status {
                             Text("\(status.shortOS), up \(Duration.seconds(Date.now.timeIntervalSince(status.bootTime)).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1)))")
                                 .font(.subheadline)

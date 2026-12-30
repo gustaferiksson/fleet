@@ -366,7 +366,6 @@ struct HostsView: View {
             HostTile(
                 summary: store.summary(of: host),
                 trace: store.traces[host.id],
-                peers: peers.map(store.summary),
                 isWide: isWide,
                 isSmall: isSmall,
                 scale: scale,
