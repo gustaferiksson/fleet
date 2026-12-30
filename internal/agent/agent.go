@@ -30,6 +30,8 @@ type HostInfo struct {
 	BootID   string    `json:"bootId"`
 	BootTime time.Time `json:"bootTime"`
 	Load1    float64   `json:"load1"`
+
+	SSHHostKeys []string `json:"sshHostKeys"`
 	Metrics
 }
 

@@ -5,6 +5,9 @@ enum Route: Hashable {
     case service(Host, Service)
     case logs(Host, service: String)
     case history
+    #if os(iOS)
+    case remote(Host, RemoteSession)
+    #endif
 }
 
 private struct OpenDialog: Identifiable {
@@ -144,6 +147,9 @@ struct HostsView: View {
         case .service(let host, let service): ServiceDetailView(host: host, service: service)
         case .logs(let host, let service): LogsView(host: host, service: service)
         case .history: HistoryView()
+        #if os(iOS)
+        case .remote(let host, let session): RemoteView(host: host, session: session)
+        #endif
         }
     }
 
@@ -420,6 +426,9 @@ struct HostsView: View {
         path.removeAll { route in
             switch route {
             case .host(let host), .service(let host, _), .logs(let host, _): !store.hosts.contains { $0.id == host.id }
+            #if os(iOS)
+            case .remote(let host, _): !store.hosts.contains { $0.id == host.id }
+            #endif
             case .history: false
             }
         }

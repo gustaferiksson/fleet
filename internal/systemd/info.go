@@ -55,6 +55,8 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 		BootTime: time.Unix(int64(bootTime), 0).UTC(),
 		Load1:    load1,
 		Metrics:  metrics,
+
+		SSHHostKeys: agent.SSHHostKeys(),
 	}, nil
 }
 

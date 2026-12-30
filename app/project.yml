@@ -19,6 +19,14 @@ settings:
     SWIFT_APPROACHABLE_CONCURRENCY: YES
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
 
+packages:
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.11.2
+  swift-nio-ssh:
+    url: https://github.com/apple/swift-nio-ssh
+    exactVersion: 0.15.5
+
 targets:
   Fleet:
     type: application
@@ -28,6 +36,11 @@ targets:
       - path: Resources/AppIcon.icon
     dependencies:
       - target: FleetWidgets
+        platformFilter: iOS
+      - package: SwiftTerm
+        platformFilter: iOS
+      - package: swift-nio-ssh
+        product: NIOSSH
         platformFilter: iOS
     info:
       path: Sources/App/Info.plist
@@ -65,7 +78,7 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_NSCameraUsageDescription: Fleet scans the enrollment code a server prints or another device shows.
-        INFOPLIST_KEY_NSFaceIDUsageDescription: Fleet asks for Face ID before it restarts services, reboots servers or changes who can control them.
+        INFOPLIST_KEY_NSFaceIDUsageDescription: Fleet asks for Face ID before it restarts services, reboots servers, signs in to them or changes who can control them.
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Fleet connects to your servers over your private network.
 
   FleetWidgets:
@@ -74,7 +87,7 @@ targets:
     sources:
       - path: Widgets
       - path: Sources
-        excludes: [App, "Views/*"]
+        excludes: [App, Remote, "Views/*"]
       - path: Sources/Views/Appearance.swift
     info:
       path: Widgets/Info.plist

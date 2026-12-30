@@ -98,6 +98,7 @@ Protected services are checked by the agent, so every adapter gets the same rule
 {
   "name": "server", "os": "Ubuntu 26.04 LTS", "model": "NUC11PAHi5", "tags": ["tag:home"], "version": "0.1.0",
   "bootId": "…", "bootTime": "2026-12-20T03:12:00Z", "load1": 0.4,
+  "sshHostKeys": ["ssh-ed25519 AAAA…"],
   "cpu": {"percent": 12.5, "cores": 4},
   "memory": {"usedBytes": 0, "totalBytes": 0},
   "disk": {"path": "/var", "usedBytes": 0, "totalBytes": 0},
@@ -109,7 +110,7 @@ Protected services are checked by the agent, so every adapter gets the same rule
 }
 ```
 
-`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `model` is the hardware: `/proc/device-tree/model` on a Raspberry Pi, the DMI `product_name` on a PC (`product_version` on a Lenovo, which keeps the model name there), `hw.model` on macOS (`Mac15,6`); absent when the host reports none. `tags` are the host's Tailscale tags from tailscaled's local API (Linux only, absent without any). `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
+`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `model` is the hardware: `/proc/device-tree/model` on a Raspberry Pi, the DMI `product_name` on a PC (`product_version` on a Lenovo, which keeps the model name there), `hw.model` on macOS (`Mac15,6`); absent when the host reports none. `sshHostKeys` are the public keys in `/etc/ssh/ssh_host_*_key.pub`, empty when the host has none. `tags` are the host's Tailscale tags from tailscaled's local API (Linux only, absent without any). `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
 
 The agent samples CPU, memory and disk itself every minute, with its own `/proc/stat` baseline so a `/status` call does not shorten the period it averages. It writes them to `state/metrics.json` every 10 min and when it stops, so a crash or power cut loses at most 10 min. A file it cannot read is logged and replaced, never a reason not to start.
 
@@ -346,6 +347,9 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 - Glass: cards are clear glass over the background picture, and solid on a plain background when the picture is turned off, or with Reduce Transparency or Increase Contrast.
 - Host: its services (fetched from the agent directly), reboot (Face ID plus confirmation). Tapping CPU, memory or disk shows the last hour, day or week as a graph, averaged over 1, 5 or 30 min per point, with a break where the host recorded nothing.
 - Dialogs: a Mac's open dialog comes up as a sheet with its text and buttons. Its card in the list and on the host's page opens the sheet again after it was closed.
+- Remote access: a host's page has a row for SSH, and one for Screen Sharing when the host is a Mac. Both connect straight to the host over the VPN, on ports 22 and 5900. The Mac app opens them in Terminal and Screen Sharing. The iPhone and iPad app has its own: the terminal is swift-nio-ssh and SwiftTerm, the screen is RoyalVNCKit, and none of them is linked into the Mac app.
+- Remote sign-in: the username is kept in the app's settings and the password in the keychain behind Face ID, the same item the Mac dialogs use. SSH offers a key of its own from the Secure Enclave first (`.biometryAny`, never the action key), then the password. The app accepts only the SSH host keys the agent reports over its pinned connection and offers nothing to any other server, so it never asks whether to trust one.
+- Terminal: `exit` goes back to the host's page. A connection that drops opens a new shell under the old text, but not when it lasted less than 3 s.
 - Service: state, restart count, image, logs (tail and follow), restart (Face ID).
 - A notification tap opens that service's logs.
 - History: every pushed event, newest first. It merges `/history` from all watchers, which never overlap because only one sends at a time.

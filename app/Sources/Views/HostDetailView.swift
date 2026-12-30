@@ -23,6 +23,11 @@ enum ServiceFilter: String, CaseIterable, Identifiable {
 
 struct HostDetailView: View {
     @Environment(HostStore.self) private var store
+    #if os(macOS)
+    @Environment(\.openURL) private var openURL
+    @AppStorage private var username: String
+    @State private var isNamingUser = false
+    #endif
     let host: Host
     @State private var status: HostStatus?
     @State private var error: String?
@@ -39,6 +44,9 @@ struct HostDetailView: View {
         self.host = host
         _status = State(initialValue: status)
         _filter = AppStorage(wrappedValue: .important, "serviceFilter.\(host.spkiId)")
+        #if os(macOS)
+        _username = AppStorage(wrappedValue: "", "username.\(host.spkiId)")
+        #endif
     }
 
     var body: some View {
@@ -86,6 +94,7 @@ struct HostDetailView: View {
 
                     if let status {
                         HostMetrics(status: status, trace: store.traces[host.id]) { shownMetric = $0 }
+                        remoteAccess(of: status)
                         services(of: status)
                         details(of: status)
                     } else if let error {
@@ -119,6 +128,9 @@ struct HostDetailView: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu("More", systemImage: "ellipsis") {
                     Button("Edit", systemImage: "slider.horizontal.3") { isEditing = true }
+                    #if os(macOS)
+                    Button("SSH Username", systemImage: "person") { isNamingUser = true }
+                    #endif
                     Button("Reboot", systemImage: "restart", role: .destructive) { isConfirmingReboot = true }
                         .disabled(status == nil || isRequestingReboot || store.reboots[host.name] != nil)
                 }
@@ -132,6 +144,13 @@ struct HostDetailView: View {
         } message: {
             Text("Every service on it stops until it is back.")
         }
+        #if os(macOS)
+        .alert("Username on \(current.displayName)", isPresented: $isNamingUser) {
+            TextField("Username", text: $username, prompt: Text(NSUserName()))
+            Button("Open Terminal", action: openTerminal)
+            Button("Cancel", role: .cancel) {}
+        }
+        #endif
         .navigationTitle(current.displayName)
         .toolbarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
@@ -148,6 +167,45 @@ struct HostDetailView: View {
     private var current: Host {
         store.hosts.first { $0.id == host.id } ?? host
     }
+
+    private func remoteAccess(of status: HostStatus) -> some View {
+        let isMac = status.os.hasPrefix("macOS")
+
+        return VStack(spacing: 0) {
+            #if os(macOS)
+            if isMac {
+                Button { open(scheme: "vnc", user: nil) } label: { RemoteRow(title: "Screen Sharing", symbol: "display") }
+                Divider()
+                    .padding(.leading, 48)
+            }
+            Button { if username.isEmpty { isNamingUser = true } else { openTerminal() } } label: { RemoteRow(title: "SSH", symbol: "apple.terminal") }
+            #else
+            if isMac {
+                NavigationLink(value: Route.remote(host, .screen)) { RemoteRow(title: "Screen Sharing", symbol: "display") }
+                Divider()
+                    .padding(.leading, 48)
+            }
+            NavigationLink(value: Route.remote(host, .terminal(hostKeys: status.sshHostKeys, isMac: isMac))) { RemoteRow(title: "SSH", symbol: "apple.terminal") }
+            #endif
+        }
+        .buttonStyle(.plain)
+        .glassCard()
+    }
+
+    #if os(macOS)
+    private func openTerminal() {
+        if username.isEmpty { username = NSUserName() }
+        open(scheme: "ssh", user: username)
+    }
+
+    private func open(scheme: String, user: String?) {
+        guard var link = URLComponents(string: "https://\(host.address)") else { return }
+        link.scheme = scheme
+        link.port = nil
+        link.user = user
+        if let url = link.url { openURL(url) }
+    }
+    #endif
 
     @ViewBuilder
     private func services(of status: HostStatus) -> some View {
@@ -407,6 +465,34 @@ struct HostMetrics: View {
         let total = formatter.string(fromByteCount: total)
         guard let unit = total.split(whereSeparator: \.isWhitespace).last, used.hasSuffix(unit) else { return "\(used) of \(total)" }
         return "\(used.dropLast(unit.count).trimmingCharacters(in: .whitespaces)) of \(total)"
+    }
+}
+
+private struct RemoteRow: View {
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .frame(width: 20)
+            Text(title)
+            Spacer()
+            #if os(macOS)
+            Image(systemName: "arrow.up.forward")
+                .font(.caption.bold())
+                .opacity(0.6)
+                .accessibilityHidden(true)
+            #else
+            Image(systemName: "chevron.right")
+                .font(.caption.bold())
+                .opacity(0.6)
+                .accessibilityHidden(true)
+            #endif
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .contentShape(.rect)
     }
 }
 

@@ -9,6 +9,9 @@
   "bootId": "5f1e2c7a-8d0b-4c3e-9a61-2b7f04d9e3a1",
   "bootTime": "2026-12-20T03:12:00Z",
   "load1": 0.4,
+  "sshHostKeys": [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJiHyx0KxykvVgA5CdYBuRWclqMiy6lZmoddxUzxkJkG"
+  ],
   "cpu": {
     "percent": 12.5,
     "cores": 4

@@ -31,6 +31,7 @@ struct HostStatus: Codable {
     let services: [Service]
     var tags: [String]? = nil
     var needsApproval: Bool? = nil
+    var sshHostKeys: [String]? = nil
 
     var tagGroup: String? {
         guard let name = tags?.first?.split(separator: ":").last?.replacing("-", with: " ") else { return nil }
