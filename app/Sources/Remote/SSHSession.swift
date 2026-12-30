@@ -23,7 +23,8 @@ nonisolated struct SSHSession: Sendable {
                 .connectTimeout(.seconds(10))
                 .channelOption(.tcpOption(.tcp_nodelay), value: 1)
                 .channelInitializer { channel in
-                    channel.eventLoop.makeCompletedFuture {
+                    opened.futureResult.whenFailure { _ in channel.close(promise: nil) }
+                    return channel.eventLoop.makeCompletedFuture {
                         let configuration = SSHClientConfiguration(
                             userAuthDelegate: UserAuthentication(username: signIn.username, key: signIn.key, password: signIn.password),
                             serverAuthDelegate: HostAuthentication(trusted: trusted)
@@ -49,7 +50,13 @@ nonisolated struct SSHSession: Sendable {
             opened.fail(error)
         }
 
-        return try await SSHSession(output: output, channel: opened.futureResult.get())
+        let deadline = loop.scheduleTask(in: .seconds(15)) { opened.fail(ChannelError.connectTimeout(.seconds(15))) }
+        defer { deadline.cancel() }
+        return try await withTaskCancellationHandler {
+            try await SSHSession(output: output, channel: opened.futureResult.get())
+        } onCancel: {
+            opened.fail(CancellationError())
+        }
     }
 
     func startShell(columns: Int, rows: Int) async throws {

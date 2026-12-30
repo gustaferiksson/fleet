@@ -40,8 +40,7 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
 
     var isTyping = false {
         didSet {
-            guard isTyping != oldValue else { return }
-            _ = isTyping ? keyboard.becomeFirstResponder() : becomeFirstResponder()
+            if isTyping != oldValue { focus() }
         }
     }
 
@@ -62,7 +61,7 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
     private weak var swipeBack: UIGestureRecognizer?
     private var pointerButton = ScreenSession.Button.left
     private var pressed: [UIKeyboardHIDUsage: [VNCKeyCode]] = [:]
-    private var repeating: Task<Void, Never>?
+    private var repeating: (key: UIKeyboardHIDUsage, task: Task<Void, Never>)?
 
     init(session: ScreenSession, stoppedTyping: @escaping () -> Void) {
         self.session = session
@@ -122,8 +121,16 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
         // Without this a swipe to the right anywhere on the picture goes back.
         swipeBack = swipeBack ?? sequence(first: self as UIResponder, next: \.next).lazy.compactMap { $0 as? UINavigationController }.first?.interactiveContentPopGestureRecognizer
         swipeBack?.isEnabled = window == nil
-        guard window != nil else { return }
-        becomeFirstResponder()
+        guard window != nil else {
+            repeating?.task.cancel()
+            return
+        }
+        focus()
+    }
+
+    private func focus() {
+        // Moving the keyboard during a SwiftUI update can lock the app in an endless loop.
+        Task { _ = isTyping ? keyboard.becomeFirstResponder() : becomeFirstResponder() }
     }
 
     // MARK: Layout
@@ -319,14 +326,14 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
             codes.forEach { session.send($0, isDown: true) }
             guard !key.isModifier else { continue }
 
-            repeating?.cancel()
-            repeating = Task { [session] in
+            repeating?.task.cancel()
+            repeating = (key.keyCode, Task { [session] in
                 try? await Task.sleep(for: .milliseconds(400))
                 while !Task.isCancelled {
                     codes.forEach { session.send($0, isDown: true) }
                     try? await Task.sleep(for: .milliseconds(80))
                 }
-            }
+            })
         }
     }
 
@@ -337,7 +344,7 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
         for key in keys {
             pressed.removeValue(forKey: key.keyCode)?.forEach { session.send($0, isDown: false) }
             guard !key.isModifier else { continue }
-            repeating?.cancel()
+            if repeating?.key == key.keyCode { repeating?.task.cancel() }
             session.release()
         }
     }

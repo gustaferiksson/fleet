@@ -63,8 +63,9 @@ nonisolated final class ScreenConnection: VNCConnectionDelegate, @unchecked Send
     }
 
     func connection(_ connection: VNCConnection, credentialFor type: VNCAuthenticationType, completion: @escaping (VNCCredential?) -> Void) {
-        // The other logins would send the Mac's password with weak encryption.
-        completion(type == .appleRemoteDesktop ? VNCUsernamePasswordCredential(username: username, password: password) : nil)
+        // The other logins would send the Mac's password with weak encryption, and RoyalVNCKit writes past its buffer above 63 bytes.
+        let isAllowed = type == .appleRemoteDesktop && max(username.utf8.count, password.utf8.count) <= 63
+        completion(isAllowed ? VNCUsernamePasswordCredential(username: username, password: password) : nil)
     }
 
     func connection(_ connection: VNCConnection, didCreateFramebuffer framebuffer: VNCFramebuffer) {

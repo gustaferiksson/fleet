@@ -6,7 +6,7 @@ import SwiftUI
 @Observable
 final class ScreenSession {
     enum Ending {
-        case switchedOff, unreachable, lost, rejected
+        case switchedOff, unreachable, refused, lost, rejected
     }
 
     enum Button: UInt8 {
@@ -30,7 +30,13 @@ final class ScreenSession {
     private func open(address: String, username: String, password: String) async -> Ending {
         let connection = ScreenConnection(address: address, username: username, password: password, picture: picture)
         self.connection = connection
+        let deadline = Task {
+            try await Task.sleep(for: .seconds(20))
+            if !isOpen { connection.close() }
+        }
         defer {
+            deadline.cancel()
+            release()
             connection.close()
             self.connection = nil
             isOpen = false
@@ -41,7 +47,8 @@ final class ScreenSession {
             switch event {
             case .resized(let size): self.size = size
             case .opened: isOpen = true
-            case .closed(VNCError.authentication?): return .rejected
+            case .closed(VNCError.authentication(.securityHandshakingFailed)?): return .rejected
+            case .closed(VNCError.authentication?): return .refused
             case .closed(VNCError.connection(.failed(NWError.posix(.ECONNREFUSED)?))?): return .switchedOff
             case .closed: return isOpen ? .lost : .unreachable
             }
@@ -67,6 +74,7 @@ final class ScreenSession {
     }
 
     private func send(_ buttons: UInt8, at place: CGPoint) {
+        guard isOpen else { return }
         connection?.send(buttons: buttons, x: UInt16(min(max(place.x, 0), size.width - 1)), y: UInt16(min(max(place.y, 0), size.height - 1)))
     }
 
@@ -101,6 +109,7 @@ final class ScreenSession {
     }
 
     func send(_ key: VNCKeyCode, isDown: Bool) {
+        guard isOpen else { return }
         connection?.send(key, isDown: isDown)
     }
 

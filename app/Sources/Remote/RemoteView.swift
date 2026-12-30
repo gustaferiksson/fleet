@@ -85,7 +85,7 @@ struct RemoteView: View {
     }
 
     private func submit(username: String, password: String) throws {
-        if !password.isEmpty { try MacPassword.save(password, for: host) }
+        if !password.isEmpty { try MacPassword.save(password, for: host, use: .remote) }
         self.username = username
         wasRejected = false
         isSubmitted = true
@@ -109,7 +109,7 @@ struct RemoteView: View {
         let context = LAContext()
         do {
             let key = try await NIOSSHPrivateKey(DeviceKeys.sshKey(reason: "Sign in to \(host.displayName).", context: context))
-            let password = MacPassword.load(for: host, context: context)
+            let password = MacPassword.load(for: host, use: .remote, context: context) ?? MacPassword.load(for: host, context: context)
             guard session != .screen || password != nil else {
                 isAsking = true
                 return

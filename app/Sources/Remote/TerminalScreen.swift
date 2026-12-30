@@ -83,6 +83,10 @@ final class RemoteTerminal: TerminalViewDelegate {
         view.terminalDelegate = self
     }
 
+    isolated deinit {
+        view.updateUiClosed()
+    }
+
     func run(address: String, hostKeys: [String], signIn: SignIn) async throws {
         while true {
             let session = try await SSHSession.open(address: address, hostKeys: hostKeys, signIn: signIn)
@@ -112,7 +116,8 @@ final class RemoteTerminal: TerminalViewDelegate {
             try Task.checkCancellation()
             guard connectedAt.duration(to: .now) > .seconds(3) else { throw SSHFailure.closed }
             if hasExited { return }
-            view.feed(text: "\r\n")
+            // What the lost shell switched on must not reach the new one: the second screen, mouse and focus reports, bracketed paste.
+            view.feed(text: "\u{1B}[?1047l\u{1B}[?1000l\u{1B}[?1004l\u{1B}[?1006l\u{1B}[?2004l\u{1B}[!p\r\n")
         }
     }
 
@@ -134,6 +139,7 @@ final class RemoteTerminal: TerminalViewDelegate {
 
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
         isControlHeld = false
+        view.controlModifier = false
         session?.send(Array(data))
     }
 

@@ -70,6 +70,7 @@ struct ScreenView: View {
         switch ending {
         case .switchedOff: failure = "Turn on Screen Sharing on this Mac in System Settings > General > Sharing."
         case .unreachable: failure = "\(title) does not answer."
+        case .refused: failure = "\(title) refused the connection."
         case .lost: failure = "The connection to \(title) was lost."
         case .rejected: signInRejected()
         }

@@ -317,7 +317,9 @@ final class HostStore {
         if addsAndRemoves { setSharedHosts(shared) }
         guard merged != hosts else { return }
 
-        for host in hosts where !merged.contains(where: { $0.id == host.id }) { MacPassword.remove(for: host) }
+        for host in hosts where !merged.contains(where: { $0.id == host.id }) {
+            for use in MacPassword.Use.allCases { MacPassword.remove(for: host, use: use) }
+        }
         hosts = merged
         try? saveHosts()
     }
@@ -434,7 +436,7 @@ final class HostStore {
     func remove(_ host: Host) async throws {
         let actionKey: (any SigningKey)? = try await watchers.isEmpty ? nil : self.actionKey(reason: "Remove \(host.displayName) from your watchers.")
         hosts.removeAll { $0.id == host.id }
-        MacPassword.remove(for: host)
+        for use in MacPassword.Use.allCases { MacPassword.remove(for: host, use: use) }
         try saveHosts()
         if let actionKey { try await pushHosts(signedBy: actionKey) }
     }
