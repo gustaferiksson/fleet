@@ -185,7 +185,7 @@ struct HostsView: View {
                 } description: {
                     if !store.isDemo {
                         Text("Run fleet install on a server, then scan the code it prints.")
-                            .foregroundStyle(Color.primary.opacity(0.85))
+                            .foregroundStyle(Color.quiet)
                     }
                 } actions: {
                     if store.isDemo {

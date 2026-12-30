@@ -10,12 +10,17 @@ struct ApprovalCard: View {
     var body: some View {
         Button { store.closedDialogs.remove(dialog.id) } label: {
             HStack(spacing: 12) {
+                Image(systemName: HostHealth.needsApproval.symbol)
+                    .font(.title2)
+                    .foregroundStyle(HostHealth.needsApproval.color)
+                    .frame(width: 20)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     let source = [showsHost ? host.displayName : nil, dialog.app].compactMap(\.self)
                     if !source.isEmpty {
                         Text(source.joined(separator: " · "))
                             .font(.subheadline)
-                            .opacity(0.85)
+                            .foregroundStyle(Color.quiet)
                     }
                     Text(dialog.text.first ?? "")
                         .font(.headline)
@@ -31,7 +36,7 @@ struct ApprovalCard: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .glassCard()
+        .glassCard(isFrosted: true)
     }
 }
 
@@ -63,7 +68,7 @@ struct ApprovalSheet: View {
                         if let app = dialog.app {
                             Text(app)
                                 .font(.subheadline)
-                                .opacity(0.85)
+                                .foregroundStyle(Color.quiet)
                         }
                         if let question = dialog.text.first {
                             Text(question)

@@ -66,7 +66,7 @@ struct HostDetailView: View {
                         if let status {
                             Text("\(status.shortOS), up \(Duration.seconds(Date.now.timeIntervalSince(status.bootTime)).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1)))")
                                 .font(.subheadline)
-                                .opacity(0.85)
+                                .foregroundStyle(Color.quiet)
                         }
                     }
                     .padding(.top, 12)
@@ -87,7 +87,7 @@ struct HostDetailView: View {
                         } else if approvals.locked {
                             Text("Locked, so its dialogs can\u{2019}t be answered here.")
                                 .font(.subheadline)
-                                .opacity(0.85)
+                                .foregroundStyle(Color.quiet)
                         }
                         ForEach(approvals.dialogs) { ApprovalCard(host: current, dialog: $0, showsHost: false) }
                     }
@@ -102,7 +102,7 @@ struct HostDetailView: View {
                         Text(error)
                             .font(.subheadline)
                             .multilineTextAlignment(.center)
-                            .opacity(0.85)
+                            .foregroundStyle(Color.quiet)
                         Button("Try Again") { Task { await load() } }
                             .buttonStyle(.glass)
                     } else if store.reboots[host.name] == nil {
@@ -243,6 +243,7 @@ struct HostDetailView: View {
                         .imageScale(.small)
                 }
                 .font(.subheadline.weight(.medium))
+                .foregroundStyle(Color.quiet)
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
@@ -300,8 +301,8 @@ struct HostDetailView: View {
                             .monospacedDigit()
                     }
                 }
-                .font(.subheadline.weight(.medium))
-                .opacity(0.86)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.quiet)
                 .padding(.horizontal, 16)
 
                 VStack(spacing: 0) {
@@ -342,7 +343,7 @@ struct HostDetailView: View {
                 }
                 LabeledContent("Key Set", value: "Version \(status.keysetVersion)")
             }
-            .foregroundStyle(.primary, .primary.opacity(0.85))
+            .foregroundStyle(.primary, Color.quiet)
             .padding(.top, 14)
         } label: {
             Text("Details")
@@ -418,8 +419,8 @@ struct HostMetrics: View {
                 Button { open(reading.metric) } label: {
                     VStack(spacing: 5) {
                         Text(reading.metric.title)
-                            .font(.footnote.weight(.medium))
-                            .opacity(0.86)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color.quiet)
                         Text(reading.fraction, format: .percent.precision(.fractionLength(0)))
                             .font(.title2.bold())
                             .monospacedDigit()
@@ -431,7 +432,7 @@ struct HostMetrics: View {
                             .monospacedDigit()
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
-                            .opacity(0.86)
+                            .foregroundStyle(Color.quiet)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 14)
@@ -531,7 +532,7 @@ struct ServiceRow: View {
                         }
                     }
                     .font(.footnote)
-                    .opacity(0.85)
+                    .foregroundStyle(Color.quiet)
                 }
             }
 
@@ -541,7 +542,7 @@ struct ServiceRow: View {
                 Text(Duration.seconds(Date.now.timeIntervalSince(since)).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1)))
                     .font(.footnote)
                     .monospacedDigit()
-                    .opacity(0.85)
+                    .foregroundStyle(Color.quiet)
             }
 
             Image(systemName: "chevron.right")

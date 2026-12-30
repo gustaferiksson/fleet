@@ -34,7 +34,7 @@ struct HistoryView: View {
                     }
                 } header: {
                     Text(title(for: day))
-                        .foregroundStyle(Color.primary.opacity(0.85))
+                        .foregroundStyle(Color.quiet)
                 }
             }
         }

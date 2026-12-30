@@ -52,12 +52,15 @@ private struct GlassCardModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     let isDimmed: Bool
+    let isFrosted: Bool
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 24)
 
         if backdrop == .none || reduceTransparency || contrast == .increased {
             content.background(Color.card, in: shape)
+        } else if isFrosted {
+            content.glassEffect(in: shape)
         } else {
             content.glassEffect(colorScheme == .dark ? .clear.tint(.black.opacity(isDimmed ? 0.45 : 0.3)) : .clear, in: shape)
         }
@@ -73,8 +76,8 @@ extension View {
         modifier(BackdropModifier())
     }
 
-    func glassCard(isDimmed: Bool = false) -> some View {
-        modifier(GlassCardModifier(isDimmed: isDimmed))
+    func glassCard(isDimmed: Bool = false, isFrosted: Bool = false) -> some View {
+        modifier(GlassCardModifier(isDimmed: isDimmed, isFrosted: isFrosted))
     }
 }
 
@@ -86,6 +89,8 @@ extension Color {
     static let canvas = Color(uiColor: .systemGroupedBackground)
     static let card = Color(uiColor: .secondarySystemGroupedBackground)
     #endif
+
+    static let quiet = Color.primary.opacity(0.65)
 
     static func usage(_ fraction: Double) -> Color {
         if fraction > 0.9 { return Color(.alarm) }
