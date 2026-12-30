@@ -262,6 +262,13 @@ static long long usedAt(void) {
     return NSDate.date.timeIntervalSince1970 - CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType);
 }
 
+static BOOL isTrusted(void) {
+    if (AXIsProcessTrusted()) return YES;
+    // AXIsProcessTrusted keeps answering NO when access is given while the process runs.
+    pid_t dock = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"].firstObject.processIdentifier;
+    return string(CFBridgingRelease(AXUIElementCreateApplication(dock)), @"AXRole").length > 0;
+}
+
 char *approvals_read(void) {
     @autoreleasepool {
         shown = readDialogs();
@@ -270,7 +277,7 @@ char *approvals_read(void) {
         for (Dialog *dialog in shown) {
             [dialogs addObject:@{ @"id" : dialog.identifier, @"app" : dialog.app ?: @"", @"text" : dialog.text, @"buttons" : dialog.labels, @"needsPassword" : @((BOOL)(dialog.passwordField != nil)) }];
         }
-        NSDictionary *state = @{ @"trusted" : @((BOOL)AXIsProcessTrusted()), @"locked" : @(isLocked()), @"usedAt" : @(shown.count > 0 ? usedAt() : 0), @"dialogs" : dialogs };
+        NSDictionary *state = @{ @"trusted" : @(isTrusted()), @"locked" : @(isLocked()), @"usedAt" : @(shown.count > 0 ? usedAt() : 0), @"dialogs" : dialogs };
         NSData *json = [NSJSONSerialization dataWithJSONObject:state options:NSJSONWritingSortedKeys error:nil];
         return strndup(json.bytes, json.length);
     }

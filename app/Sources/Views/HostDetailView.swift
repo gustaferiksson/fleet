@@ -81,7 +81,7 @@ struct HostDetailView: View {
 
                     if let approvals = store.approvals[host.id] {
                         if !approvals.trusted {
-                            Text("To answer this Mac\u{2019}s dialogs here, turn on fleet on the Mac under System Settings, Privacy & Security, Accessibility.")
+                            Text("To answer this Mac\u{2019}s dialogs here, turn on fleet on the Mac under System Settings, Privacy & Security, System & App Protection Override (Accessibility before macOS 27).")
                                 .font(.subheadline)
                                 .multilineTextAlignment(.center)
                         } else if approvals.locked {
