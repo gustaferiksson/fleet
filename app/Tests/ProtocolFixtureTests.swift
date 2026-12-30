@@ -58,7 +58,7 @@ struct ProtocolFixtureTests {
         #expect(hosts.map(\.host.displayName) == ["juno", "pi", "Work laptop"])
     }
 
-    @Test func hostListFollowsThePrimaryWatcher() throws {
+    @Test func hostListFollowsTheSignedList() throws {
         let host = { (name: String, spki: String) in Host(name: name, address: "192.0.2.1:7443", spkiId: spki) }
         let shared = ["atlas", "pi"].map { Host(name: $0, address: "192.0.2.9:7443", spkiId: $0, quiet: false) }
         var atlas = host("atlas", "atlas")
@@ -66,28 +66,34 @@ struct ProtocolFixtureTests {
         let own = [atlas, host("removed", "removed"), host("unsent", "unsent")]
         let known: Set = ["atlas", "removed"]
 
-        #expect(HostStore.merge(own, with: shared, known: known, addsAndRemoves: true).map(\.name) == ["atlas", "unsent", "pi"])
-        #expect(HostStore.merge(own, with: shared, known: known, addsAndRemoves: true).first == Host(name: "atlas", address: "192.0.2.1:7443", spkiId: "atlas", quiet: false, label: "Attic"))
-        #expect(HostStore.merge(own, with: shared, known: known, addsAndRemoves: false).map(\.name) == ["atlas", "removed", "unsent"])
-        #expect(HostStore.merge([host("pi", "other")], with: shared, known: [], addsAndRemoves: true).map(\.spkiId) == ["other", "atlas"])
+        #expect(HostStore.merge(own, with: shared, known: known).map(\.name) == ["atlas", "unsent", "pi"])
+        #expect(HostStore.merge(own, with: shared, known: known).first == Host(name: "atlas", address: "192.0.2.1:7443", spkiId: "atlas", quiet: false, label: "Attic"))
+        #expect(HostStore.merge([host("pi", "other")], with: shared, known: []).map(\.spkiId) == ["other", "atlas"])
     }
 
-    @Test func onlyAnActionKeyCanSetTheHostList() throws {
+    @Test func onlyAnActionKeyCanSetAList() throws {
         let action = P256.Signing.PrivateKey(), watcher = P256.Signing.PrivateKey()
         let trusted = [KeySet.Key(action.publicKey, role: .action, label: "iPhone"), KeySet.Key(watcher.publicKey, role: .status, label: "atlas watcher")]
         let body = Data(#"[{"name": "mac-mini", "addr": "192.0.2.1:7443", "spki": "real", "quiet": false, "label": ""}]"#.utf8)
-        let signed = { (key: P256.Signing.PrivateKey, target: String, path: String, sent: Data) in
-            let headers = try RequestSigning.headers(method: "PUT", path: path, body: body, target: target, key: key)
-            return SignedHosts(key: headers["Fleet-Key"]!, time: Int(headers["Fleet-Time"]!)!, nonce: headers["Fleet-Nonce"]!, signature: headers["Fleet-Signature"]!, body: sent)
+        let signed = { (key: P256.Signing.PrivateKey, target: String?, path: String, sent: Data) in
+            let headers = try RequestSigning.headers(method: "PUT", path: path, body: body, target: target ?? "atlas", key: key)
+            return SignedList(target: target, key: headers["Fleet-Key"]!, time: Int(headers["Fleet-Time"]!)!, nonce: headers["Fleet-Nonce"]!, signature: headers["Fleet-Signature"]!, body: sent)
+        }
+        let spkis = { (list: SignedList, path: String, keys: [KeySet.Key]) in
+            list.peers(path: path, from: "atlas", known: ["atlas", "vega"], trusting: keys)?.map(\.spki)
         }
         let swapped = Data(String(decoding: body, as: UTF8.self).replacing("real", with: "fake").utf8)
 
-        #expect(try signed(action, "atlas", "/hosts", body).hosts(on: "atlas", trusting: trusted)?.map(\.spkiId) == ["real"])
-        #expect(try signed(action, "atlas", "/hosts", swapped).hosts(on: "atlas", trusting: trusted) == nil)
-        #expect(try signed(watcher, "atlas", "/hosts", body).hosts(on: "atlas", trusting: trusted) == nil)
-        #expect(try signed(action, "juno", "/hosts", body).hosts(on: "atlas", trusting: trusted) == nil)
-        #expect(try signed(action, "atlas", "/keyset", body).hosts(on: "atlas", trusting: trusted) == nil)
-        #expect(try signed(action, "atlas", "/hosts", body).hosts(on: "atlas", trusting: []) == nil)
+        #expect(try spkis(signed(action, "atlas", "/hosts", body), "/hosts", trusted) == ["real"])
+        #expect(try spkis(signed(action, "vega", "/hosts", body), "/hosts", trusted) == ["real"])
+        #expect(try spkis(signed(action, nil, "/hosts", body), "/hosts", trusted) == ["real"])
+        #expect(try spkis(signed(action, "atlas", "/hosts", swapped), "/hosts", trusted) == nil)
+        #expect(try spkis(signed(watcher, "atlas", "/hosts", body), "/hosts", trusted) == nil)
+        #expect(try spkis(signed(action, "stranger", "/hosts", body), "/hosts", trusted) == nil)
+        #expect(try spkis(signed(action, "stranger", "/watchers", body), "/watchers", trusted) == nil)
+        #expect(try spkis(signed(action, "atlas", "/keyset", body), "/hosts", trusted) == nil)
+        #expect(try spkis(signed(action, "atlas", "/hosts", body), "/watchers", trusted) == nil)
+        #expect(try spkis(signed(action, "atlas", "/hosts", body), "/hosts", []) == nil)
     }
 
     @Test func metricPointsAverageAndSplitAtGaps() throws {

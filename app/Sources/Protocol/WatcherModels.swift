@@ -24,24 +24,27 @@ struct WatchedHost: Codable {
     var host: Host { Host(name: name, address: addr, spkiId: spki, group: group, device: device, quiet: quiet, label: label) }
 }
 
-// The request that last set a watcher's host list. A watcher that was broken into cannot sign one, so it cannot swap in a host of its own.
-struct SignedHosts: Codable {
+// The request that last set a list on a watcher, or on the one it got the list from. A watcher that was broken into cannot sign one, so it cannot swap in a host of its own.
+struct SignedList: Codable {
+    let target: String?
     let key: String
     let time: Int
     let nonce: String
     let signature: String
     let body: Data
 
-    func hosts(on watcher: String, trusting keys: [KeySet.Key]) -> [Host]? {
+    func peers(path: String, from watcher: String, known: [String], trusting keys: [KeySet.Key]) -> [Peer]? {
+        let target = target ?? watcher
         guard let signer = keys.first(where: { $0.id == key && $0.role == .action })?.publicKey,
               let raw = Data(base64Encoded: signature),
               let signature = try? P256.Signing.ECDSASignature(derRepresentation: raw),
-              signer.isValidSignature(signature, for: Data(RequestSigning.signedString(target: watcher, method: "PUT", path: "/hosts", time: time, nonce: nonce, body: body).utf8))
+              signer.isValidSignature(signature, for: Data(RequestSigning.signedString(target: target, method: "PUT", path: path, time: time, nonce: nonce, body: body).utf8)),
+              let peers = try? JSONDecoder().decode([Peer].self, from: body)
         else { return nil }
 
-        return try? JSONDecoder().decode([Peer].self, from: body).map {
-            Host(name: $0.name, address: $0.addr, spkiId: $0.spki, group: $0.group, device: $0.device, quiet: $0.quiet, label: $0.label)
-        }
+        let listed = Set(peers.map(\.spki))
+        let namesBoth = path == "/watchers" && listed.isSuperset(of: [watcher, target])
+        return known.contains(target) || namesBoth ? peers : nil
     }
 }
 
@@ -72,11 +75,29 @@ struct HistoryEvent: Codable, Hashable {
     let message: String
     let resolved: Bool
     let since: Date
+
+    static func merged(_ histories: [[HistoryEvent]]) -> [HistoryEvent] {
+        histories.reduce(into: []) { events, history in
+            var unmatched = events
+            for event in history {
+                if let match = unmatched.firstIndex(where: event.isSame) {
+                    unmatched.remove(at: match)
+                } else {
+                    events.append(event)
+                }
+            }
+        }
+    }
+
+    private func isSame(as other: HistoryEvent) -> Bool {
+        // Agents report disks and failed updates only every 10 min, so two watchers can notice one that far apart.
+        let slack: TimeInterval = ["disk", "update-failed"].contains(kind) ? 660 : 120
+        return host == other.host && kind == other.kind && service == other.service && resolved == other.resolved && abs(since.timeIntervalSince(other.since)) < slack
+    }
 }
 
 struct WatcherHealth: Codable {
     let name: String
-    let primary: Bool
     let lastPoll: Date?
     let push: Bool?
 }

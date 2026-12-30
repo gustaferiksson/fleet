@@ -28,15 +28,21 @@ nonisolated final class DemoServer: URLProtocol, @unchecked Sendable {
     }
 
     private func respond() async throws {
-        guard let url = request.url, let host = url.host()?.split(separator: ".").first,
-              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)
-        else { throw URLError(.badURL) }
+        guard let url = request.url, let host = url.host()?.split(separator: ".").first else { throw URLError(.badURL) }
 
         try await Task.sleep(for: .milliseconds(300))
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let service = query.first { $0.name == "service" }?.value
         let range = query.first { $0.name == "range" }?.value
-        let data = try await DemoFleet.shared.answer(method: request.httpMethod ?? "GET", path: url.path(), host: String(host), service: service, range: range, body: body())
+        let (status, data): (Int, Data)
+        do {
+            data = try await DemoFleet.shared.answer(method: request.httpMethod ?? "GET", path: url.path(), host: String(host), service: service, range: range, headers: request.allHTTPHeaderFields ?? [:], body: body())
+            status = 200
+        } catch let error as AgentError {
+            data = Data(error.message.utf8)
+            status = error.status
+        }
+        guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil) else { throw URLError(.badURL) }
 
         try Task.checkCancellation()
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

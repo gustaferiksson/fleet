@@ -12,6 +12,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var ownKeyId: String?
     @State private var revoking: KeySet.Device?
+    @State private var removing: Watcher?
     @State private var isAddingDevice = false
     @State private var isEnrolling = false
     @State private var message: String?
@@ -61,12 +62,13 @@ struct SettingsView: View {
                                 Text(lastSeen, format: .relative(presentation: .numeric, unitsStyle: .narrow))
                             }
                         } label: {
-                            if watcher.isPrimary {
-                                Text("\(watcher.name)  \(Text("Primary").font(.caption).foregroundStyle(.tertiary))")
-                            } else {
-                                Text(watcher.name)
-                            }
+                            Text(watcher.name)
                             Text(watcher.address)
+                        }
+                        .swipeActions {
+                            if !store.isDemo {
+                                Button("Remove", role: .destructive) { removing = watcher }
+                            }
                         }
                     }
                     Button("Enroll Host or Watcher") { isEnrolling = true }
@@ -130,9 +132,19 @@ struct SettingsView: View {
                 titleVisibility: .visible,
                 presenting: revoking
             ) { device in
-                Button("Revoke", role: .destructive) { Task { await revoke(device) } }
+                Button("Revoke", role: .destructive) { Task { await submit { try await store.revoke(device) } } }
             } message: { _ in
                 Text("It can no longer read or control your servers.")
+            }
+            .confirmationDialog(
+                "Remove \(removing?.name ?? "")?",
+                isPresented: .init(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                titleVisibility: .visible,
+                presenting: removing
+            ) { watcher in
+                Button("Remove", role: .destructive) { Task { await submit { try await store.remove(watcher) } } }
+            } message: { _ in
+                Text("It can no longer read your hosts. Run fleet enroll on it to add it again.")
             }
             .sheet(isPresented: $isAddingDevice) { AddDeviceView() }
             .sheet(isPresented: $isEnrolling) { EnrollView() }
@@ -143,10 +155,10 @@ struct SettingsView: View {
         }
     }
 
-    private func revoke(_ device: KeySet.Device) async {
+    private func submit(_ change: () async throws -> [String]) async {
         message = nil
         do {
-            let unreached = try await store.revoke(device)
+            let unreached = try await change()
             message = unreached.isEmpty ? nil : "Not reached yet: \(unreached.joined(separator: ", "))."
         } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
             return
