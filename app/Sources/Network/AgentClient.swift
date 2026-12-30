@@ -73,6 +73,16 @@ struct AgentClient {
         _ = try await send(request(method: "PUT", path: "/approvals", body: body, key: key))
     }
 
+    func display(signedBy key: any SigningKey) async throws -> Display {
+        let data = try await send(request(method: "GET", path: "/display", key: key))
+        return try JSONDecoder.fleet.decode(Display.self, from: data)
+    }
+
+    func setDisplay(_ size: Display.Size, signedBy key: any SigningKey) async throws -> Display {
+        let data = try await send(request(method: "PUT", path: "/display", body: JSONEncoder().encode(size), key: key))
+        return try JSONDecoder.fleet.decode(Display.self, from: data)
+    }
+
     func putKeySet(_ keySet: KeySet, signedBy key: any SigningKey) async throws {
         let body = try JSONEncoder().encode(keySet)
         _ = try await send(request(method: "PUT", path: "/keyset", body: body, key: key))
@@ -105,8 +115,9 @@ struct AgentClient {
     }
 
     func send(_ request: URLRequest) async throws -> Data {
-        // The agent takes up to 30 s to answer a dialog.
-        let session = makeSession(idleTimeout: request.httpMethod == "POST" && request.url?.path == "/approvals" ? 40 : 15)
+        // The agent takes up to 30 s to answer a dialog or to change the display.
+        let isSlow = ["POST /approvals", "PUT /display"].contains("\(request.httpMethod ?? "") \(request.url?.path ?? "")")
+        let session = makeSession(idleTimeout: isSlow ? 40 : 15)
         defer { session.finishTasksAndInvalidate() }
 
         let (bytes, response) = try await session.bytes(for: request, delegate: PinnedSessionDelegate(pin: spkiId))

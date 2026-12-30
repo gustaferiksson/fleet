@@ -4,6 +4,7 @@ import SwiftUI
 
 struct ScreenCanvas: UIViewRepresentable {
     let session: ScreenSession
+    let isTrackpad: Bool
     @Binding var isTyping: Bool
 
     func makeUIView(context: Context) -> ScreenControlView {
@@ -12,6 +13,8 @@ struct ScreenCanvas: UIViewRepresentable {
 
     func updateUIView(_ view: ScreenControlView, context: Context) {
         view.pixels = session.size
+        view.cursor = session.cursor
+        view.isTrackpad = isTrackpad
         view.isTyping = isTyping
     }
 }
@@ -23,7 +26,26 @@ private final class ZoomView: UIScrollView {
     }
 }
 
-final class ScreenControlView: UIView, UIScrollViewDelegate {
+// A pan starts after 10 points, too late to move a cursor by a few pixels. A quick tap can still wobble that much.
+private final class GlideRecognizer: UIPanGestureRecognizer {
+    private var start = (place: CGPoint.zero, time: TimeInterval.zero)
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        guard let touch = touches.first else { return }
+        start = (touch.location(in: view), touch.timestamp)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard state == .possible, event.allTouches?.count == 1, let touch = touches.first, touch.timestamp - start.time > 0.15 else { return }
+
+        let place = touch.location(in: view)
+        if hypot(place.x - start.place.x, place.y - start.place.y) > 3 { state = .began }
+    }
+}
+
+final class ScreenControlView: UIView, UIScrollViewDelegate, UIPointerInteractionDelegate {
     private struct Fit: Equatable {
         let bounds: CGSize
         let safeArea: UIEdgeInsets
@@ -34,7 +56,26 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
         didSet {
             guard pixels != oldValue else { return }
             lastClick = nil
+            pointer = CGPoint(x: pixels.width / 2, y: pixels.height / 2)
             setNeedsLayout()
+        }
+    }
+
+    var cursor: ScreenCursor? {
+        didSet {
+            if cursor != oldValue { drawCursor() }
+        }
+    }
+
+    var isTrackpad = false {
+        didSet {
+            guard isTrackpad != oldValue else { return }
+            glide.isEnabled = isTrackpad
+            zoom.isScrollEnabled = !isTrackpad
+            drawCursor()
+            guard isTrackpad else { return }
+            session.point(at: pointer)
+            reveal(pointer)
         }
     }
 
@@ -50,6 +91,10 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
     // Never seen: it gives two fingers and trackpads the system's own scrolling momentum.
     private let wheel = UIScrollView()
     private let keyboard: ScreenKeyboard
+    private let cursorView = UIImageView()
+    private let glide = GlideRecognizer()
+    private var pointer = CGPoint.zero
+    private var isHovering = false
     private var fit: Fit?
     private var coversBars = false
     private var keyboardHeight: CGFloat = 0
@@ -57,6 +102,7 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
     private var wheelPlace = CGPoint.zero
     private var lastClick: (place: CGPoint, time: TimeInterval)?
     private var dragStart: CGPoint?
+    private var finger = CGPoint.zero
     private var isDragging = false
     private weak var swipeBack: UIGestureRecognizer?
     private var pointerButton = ScreenSession.Button.left
@@ -76,6 +122,7 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
         zoom.topEdgeEffect.isHidden = true
         zoom.panGestureRecognizer.allowedScrollTypesMask = []
         screen.layer.addSublayer(session.picture.layer)
+        screen.addSubview(cursorView)
         zoom.addSubview(screen)
 
         wheel.isHidden = true
@@ -89,9 +136,18 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
         let fingers = [UITouch.TouchType.direct, .pencil].map { NSNumber(value: $0.rawValue) }
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         tap.allowedTouchTypes = fingers
+        let secondaryTap = UITapGestureRecognizer(target: self, action: #selector(secondaryTapped))
+        secondaryTap.allowedTouchTypes = fingers
+        secondaryTap.numberOfTouchesRequired = 2
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(held))
         hold.allowedTouchTypes = fingers
-        [wheel.panGestureRecognizer, tap, hold, UIHoverGestureRecognizer(target: self, action: #selector(hovered))].forEach(addGestureRecognizer)
+        glide.addTarget(self, action: #selector(glided))
+        glide.allowedTouchTypes = fingers
+        glide.allowedScrollTypesMask = []
+        glide.maximumNumberOfTouches = 1
+        glide.isEnabled = false
+        [wheel.panGestureRecognizer, tap, secondaryTap, hold, glide, UIHoverGestureRecognizer(target: self, action: #selector(hovered))].forEach(addGestureRecognizer)
+        addInteraction(UIPointerInteraction(delegate: self))
 
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
@@ -142,6 +198,7 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
 
         fit = current
         let clear = bounds.inset(by: safeAreaInsets).size
+        session.room = clear
         let whole = min(bounds.width / pixels.width, bounds.height / pixels.height)
         let beside = (bounds.width - pixels.width * whole) / 2 - max(safeAreaInsets.left, safeAreaInsets.right)
         coversBars = pixels.height * whole > clear.height && beside >= 60
@@ -159,7 +216,8 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
         centre()
         zoom.contentOffset = CGPoint(x: -zoom.contentInset.left, y: -zoom.contentInset.top)
         sharpen()
-        revealLastClick()
+        drawCursor()
+        revealAboveKeyboard()
     }
 
     private func centre() {
@@ -190,10 +248,12 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centre()
+        drawCursor()
     }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         sharpen()
+        if isTrackpad { reveal(pointer) }
     }
 
     @objc private func keyboardMoved(_ notification: Notification) {
@@ -204,14 +264,57 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
         UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.25) { [self] in
             centre()
             zoom.contentOffset.y = max(-zoom.contentInset.top, min(zoom.contentOffset.y, zoom.contentSize.height + zoom.contentInset.bottom - bounds.height))
-            revealLastClick()
+            revealAboveKeyboard()
         }
     }
 
-    private func revealLastClick() {
-        guard keyboardHeight > 0, let lastClick else { return }
+    private func revealAboveKeyboard() {
+        guard keyboardHeight > 0, let place = isTrackpad ? pointer : lastClick?.place else { return }
+        reveal(place)
+    }
+
+    private func reveal(_ place: CGPoint) {
         let scale = zoom.contentSize.width / pixels.width
-        zoom.scrollRectToVisible(CGRect(x: lastClick.place.x * scale - 44, y: lastClick.place.y * scale - 44, width: 88, height: 88), animated: false)
+        let around = CGRect(x: place.x * scale - 44, y: place.y * scale - 44, width: 88, height: 88)
+        zoom.scrollRectToVisible(around.intersection(CGRect(origin: .zero, size: zoom.contentSize)), animated: false)
+    }
+
+    // MARK: Cursor
+
+    private func drawCursor() {
+        cursorView.isHidden = !isTrackpad && !isHovering
+        guard !cursorView.isHidden, pixels.width > 0 else { return }
+
+        let shape = cursor ?? .arrow
+        let scale = screen.bounds.width / pixels.width
+        let size = max(scale, 20 / max(shape.image.size.width, shape.image.size.height) / zoom.zoomScale)
+        cursorView.image = shape.image
+        cursorView.frame = CGRect(
+            x: pointer.x * scale - shape.hotspot.x * size, y: pointer.y * scale - shape.hotspot.y * size,
+            width: shape.image.size.width * size, height: shape.image.size.height * size
+        )
+    }
+
+    private func move(to place: CGPoint, holding button: ScreenSession.Button? = nil) {
+        pointer = CGPoint(x: min(max(place.x, 0), pixels.width - 1), y: min(max(place.y, 0), pixels.height - 1))
+        session.point(at: pointer, holding: button)
+        drawCursor()
+    }
+
+    private func steer(by distance: CGPoint, speed: CGFloat, holding button: ScreenSession.Button? = nil) {
+        let reach = min(max(speed / 400, 0.6), 2.5) * pixels.width / zoom.contentSize.width
+        move(to: CGPoint(x: pointer.x + distance.x * reach, y: pointer.y + distance.y * reach), holding: button)
+        reveal(pointer)
+    }
+
+    @objc private func glided(_ glide: UIPanGestureRecognizer) {
+        let (distance, velocity) = (glide.translation(in: self), glide.velocity(in: self))
+        glide.setTranslation(.zero, in: self)
+        steer(by: distance, speed: hypot(velocity.x, velocity.y))
+    }
+
+    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+        .hidden()
     }
 
     // MARK: Fingers
@@ -222,10 +325,12 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
 
     private func click(_ button: ScreenSession.Button, at place: CGPoint) {
         session.click(button, at: place)
+        pointer = place
         lastClick = (place, ProcessInfo.processInfo.systemUptime)
     }
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
+        guard !isTrackpad else { return click(.left, at: pointer) }
         let point = tap.location(in: screen)
         guard screen.bounds.contains(point) else { return }
 
@@ -239,26 +344,38 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
         }
     }
 
+    @objc private func secondaryTapped(_ tap: UITapGestureRecognizer) {
+        let point = tap.location(in: screen)
+        guard isTrackpad || screen.bounds.contains(point) else { return }
+        click(.right, at: isTrackpad ? pointer : place(at: point))
+    }
+
     @objc private func held(_ hold: UILongPressGestureRecognizer) {
         let point = hold.location(in: screen)
-        let place = place(at: point)
+        let current = hold.location(in: self)
 
         switch hold.state {
-        case .began where screen.bounds.contains(point):
-            UIImpactFeedbackGenerator(style: .medium, view: self).impactOccurred(at: hold.location(in: self))
-            dragStart = place
+        case .began where isTrackpad || screen.bounds.contains(point):
+            UIImpactFeedbackGenerator(style: .medium, view: self).impactOccurred(at: current)
+            dragStart = isTrackpad ? pointer : place(at: point)
+            finger = current
         case .changed:
             guard let dragStart else { return }
             if !isDragging {
-                guard hypot(place.x - dragStart.x, place.y - dragStart.y) * zoom.contentSize.width / pixels.width > 10 else { return }
+                guard hypot(current.x - finger.x, current.y - finger.y) > 10 else { return }
                 isDragging = true
                 session.point(at: dragStart, holding: .left)
             }
-            session.point(at: place, holding: .left)
+            if isTrackpad {
+                steer(by: CGPoint(x: current.x - finger.x, y: current.y - finger.y), speed: 400, holding: .left)
+                finger = current
+            } else {
+                session.point(at: place(at: point), holding: .left)
+            }
         case .ended, .cancelled:
             if isDragging {
-                session.point(at: place)
-                lastClick = (place, 0)
+                move(to: isTrackpad ? pointer : place(at: point))
+                lastClick = (pointer, 0)
             } else if hold.state == .ended, let dragStart {
                 click(.right, at: dragStart)
             }
@@ -270,7 +387,7 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard scrollView === wheel else { return }
-        wheelPlace = place(at: wheel.panGestureRecognizer.location(in: screen))
+        wheelPlace = isTrackpad ? pointer : place(at: wheel.panGestureRecognizer.location(in: screen))
         wheelTurned = wheel.contentOffset
     }
 
@@ -287,26 +404,27 @@ final class ScreenControlView: UIView, UIScrollViewDelegate {
     // MARK: Mouse and trackpad
 
     @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
-        guard hover.state == .began || hover.state == .changed else { return }
-        session.point(at: place(at: hover.location(in: screen)))
+        isHovering = hover.state == .began || hover.state == .changed
+        guard isHovering else { return drawCursor() }
+        move(to: place(at: hover.location(in: screen)))
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = touches.first, touch.type == .indirectPointer else { return super.touchesBegan(touches, with: event) }
         pointerButton = event?.buttonMask.contains(.secondary) == true ? .right : .left
-        session.point(at: place(at: touch.location(in: screen)), holding: pointerButton)
+        isHovering = true
+        move(to: place(at: touch.location(in: screen)), holding: pointerButton)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = touches.first, touch.type == .indirectPointer else { return super.touchesMoved(touches, with: event) }
-        session.point(at: place(at: touch.location(in: screen)), holding: pointerButton)
+        move(to: place(at: touch.location(in: screen)), holding: pointerButton)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = touches.first, touch.type == .indirectPointer else { return super.touchesEnded(touches, with: event) }
-        let place = place(at: touch.location(in: screen))
-        session.point(at: place)
-        lastClick = (place, 0)
+        move(to: place(at: touch.location(in: screen)))
+        lastClick = (pointer, 0)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {

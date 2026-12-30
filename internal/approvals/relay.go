@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gustaferiksson/fleet/internal/atomicfile"
+	"github.com/gustaferiksson/fleet/internal/desktop"
 )
 
 const (
@@ -128,8 +129,11 @@ func (r *Relay) Run(ctx context.Context) {
 }
 
 func (r *Relay) follow(ctx context.Context) error {
-	cmd, err := helperCommand(ctx)
-	if cmd == nil || err != nil {
+	cmd, err := desktop.Helper(ctx, "approvals-helper")
+	if errors.Is(err, desktop.ErrLoggedOut) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 

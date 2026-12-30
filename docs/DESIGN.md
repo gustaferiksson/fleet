@@ -28,6 +28,7 @@ One Go binary, `fleet`, built for linux/amd64, linux/arm64 and darwin/arm64 (sta
 |---|---|---|
 | `fleet agent` | service, every host | reports on the host, performs actions |
 | `fleet watch` | service, watcher hosts | follows agents' event streams, sends pushes, holds the host list and key set |
+| `fleet shell` | the logged-in user, over SSH | attaches to the user's shell session, or starts it (see Shell session) |
 | `fleet update [--now] [--check]` | root, daily timer | self-update with rollback (see Self-update) |
 | `fleet install [--listen <addr:port>] [--watch [--apns-key-id <id>]] [--approvals]` | root, once | installs everything below; idempotent (see Install) |
 | `fleet enroll [--watch]` | root | reopens the agent's enrollment window (and the watcher's, when it runs on this host) and prints one QR code; `--watch` opens only the watcher's |
@@ -50,6 +51,7 @@ One SwiftUI app target for iPhone, iPad and Mac (a native macOS 26 destination w
 | update state | `/var/lib/fleet-update/update.json` (directory 0755 and file 0644, both root's; the agent only reads it) | `/Library/Application Support/fleet/update.json` |
 | service logs | the journal | `/Library/Logs/fleet/` |
 | control sockets | `/run/fleet/agent.sock`, `/run/fleet-watch/watch.sock` | `/var/run/fleet/agent.sock`, `/var/run/fleet/watch.sock` |
+| shell session | `~/.local/state/fleet/` (0700, the user's own; `$XDG_STATE_HOME/fleet/` when that is set) with `shell.sock` (0600) and `shell.lock` | same |
 | APNs key | `/etc/fleet/apns.p8`, root 0600 (`install` sets it), passed with `LoadCredential=` | `/Library/Application Support/fleet/apns.p8`, root 0600 (`install` sets it) |
 
 `config.json`:
@@ -87,6 +89,8 @@ Accepting a key set (`PUT /keyset`, enrollment or `reset-keys`) immediately ends
 | `POST /restart` `{service}` | action | waits for the job: 204 when it ends `done`, else 500 with the job result (`failed`, `timeout`, …); 404 for an undiscovered id, 403 for a protected one |
 | `GET /approvals` | read | `{trusted, locked, dialogs, notifyAfter}` (see Approvals); 404 when approvals are off |
 | `PUT /approvals` `{notifyAfter}` | action | seconds a dialog waits before `needsApproval` turns true, 0 to 3600; kept in `state/approvals.json` |
+| `GET /display` | read | `{size, virtual, sizes}` of a Mac's main display (see Screen size); 404 on Linux and while nobody is logged in |
+| `PUT /display` `{width, height, retina}` | action | changes it and answers like `GET /display` once the display has the size, within 30 s; 409 when the Mac did not take it |
 | `POST /approvals` `{id, button, password}` | action | presses one button of one dialog: 204 when it closed, 409 when it is no longer open, 422 when the Mac did not take the password |
 | `POST /reboot` | action | answers 202 and flushes it, sends `shutdown` on every open event stream, then asks the host to reboot |
 | `PUT /keyset` | any enrolled key | installs a newer signed key set (see Keys) |
@@ -114,7 +118,7 @@ Protected services are checked by the agent, so every adapter gets the same rule
 }
 ```
 
-`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `model` is the hardware: `/proc/device-tree/model` on a Raspberry Pi, the DMI `product_name` on a PC (`product_version` on a Lenovo, which keeps the model name there), `hw.model` on macOS (`Mac15,6`); absent when the host reports none. `sshHostKeys` are the public keys in `/etc/ssh/ssh_host_*_key.pub`, empty when the host has none. `tags` are the host's Tailscale tags from tailscaled's local API (Linux only, absent without any). `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
+`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `model` is the hardware: `/proc/device-tree/model` on a Raspberry Pi, the DMI `product_name` on a PC (`product_version` on a Lenovo, which keeps the model name there), `hw.model` on macOS (`Mac15,6`); absent when the host reports none. `sshHostKeys` are the public keys in `/etc/ssh/ssh_host_*_key.pub`, empty when the host has none. `tags` are the host's Tailscale tags from tailscaled's local API (absent without any, and with Tailscale's Mac app, which has no socket). `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
 
 The agent samples CPU, memory and disk itself every minute, with its own `/proc/stat` baseline so a `/status` call does not shorten the period it averages. It writes them to `state/metrics.json` every 10 min and when it stops, so a crash or power cut loses at most 10 min. A file it cannot read is logged and replaced, never a reason not to start.
 
@@ -199,6 +203,15 @@ Off by default. `fleet install --approvals` sets `approvals` in `config.json`, a
 - Buttons that decline, the System Settings switches and 1Password's prompt are recognised by their English text, so the Mac has to run in English.
 - macOS hides dialogs from every program while the screen is locked, so an unattended Mac has to stay logged in and unlocked.
 
+### Screen size
+
+A Mac's agent can change the size of its main display, for the app's screen view. It needs no setup and no permission, because every program of the logged-in user may do the same. The agent starts `fleet display-helper <uid> [real|virtual <size>]` in that user's session, like the approvals helper, once per question: a process without a run loop never hears that the displays have changed.
+
+- A real display offers the modes it has in its current shape, from 600 points in height, and its choice lasts until the user logs out.
+- The virtual display of [MiniDisplay](https://github.com/gustaferiksson/minidisplay), known by its vendor `0x4D44`, takes any size. The helper saves it in MiniDisplay's own setting (`defaults write minidisplay resolution 1920x1080@2x`) and restarts its Homebrew service, so the size also survives a restart of the Mac. MiniDisplay is optional.
+
+The agent then waits until the display reports the new size. If it does not within 20 s, for example because the Mac's chip cannot drive it, the agent puts the old size back, so a Mac without a monitor is not left without a screen.
+
 ## Security
 
 ### Device keys
@@ -206,7 +219,7 @@ Off by default. `fleet install --approvals` sets `approvals` in `config.json`, a
 Each client device creates two Secure Enclave P-256 keys:
 
 - read key: `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no prompt; signs `/status`, `/logs` and watcher reads.
-- action key: same, plus `.biometryAny`; signs restart, reboot, dialog answers, the host list and key set changes. `.biometryAny` survives adding a fingerprint. On the Mac it is `.userPresence` instead, which also takes the login password, because a closed lid or a Mac without Touch ID has no fingerprint reader.
+- action key: same, plus `.biometryAny`; signs restart, reboot, dialog answers, the screen size, the host list and key set changes. `.biometryAny` survives adding a fingerprint. On the Mac it is `.userPresence` instead, which also takes the login password, because a closed lid or a Mac without Touch ID has no fingerprint reader.
 
 A key's id is the base64url (unpadded) SHA-256 of its DER SubjectPublicKeyInfo; in a key set, `spki` is that DER in standard base64.
 
@@ -371,6 +384,20 @@ APNs with token auth (team 82K3YC8HVF, key from the credential) over HTTP/2, to 
 
 The `.p8` key is team-wide (it can push to every app on the team); it stays on watcher hosts only.
 
+## Shell session
+
+`fleet shell` gives a user one shell that outlives the SSH connection, without tmux or anything else to install. The first one starts a holder process outside the SSH session. The holder owns a pty with the user's login shell and listens on `shell.sock`. Every later `fleet shell` attaches to it, puts its own terminal in raw mode, sends input and size changes to the holder and prints the output. When the shell exits, the holder removes the socket and ends, and every attached `fleet shell` exits 0. It exits with an error, and prints nothing on stdout, only when it could not attach or start.
+
+- Safety: the socket sits in a directory of the user's own, which `fleet shell` refuses when someone else owns it or can write to it. Only that user and root can connect, and both can already run anything as that user. This is the trust tmux has. Nothing listens on the network, and the output is only kept in memory.
+- Start: a lock on `shell.lock` covers looking for the socket and starting the holder, so two devices that attach at once get the same session. A socket nobody listens on, left by a crash or a reboot, is replaced.
+- Protocol: `fleet shell` sends a version byte and its terminal size, then frames of a type byte, a 16-bit length and the input or new size. The holder answers with its version byte and the length of the replay, then sends plain output. The holder keeps running its old binary after an update, so this must stay compatible, and it skips frame types it does not know.
+- Replay: the holder keeps the last 256 KB of output and sends it to a new client first. When the start was cut off, the replay begins after a line end, or at an escape sequence when there is no line end, and is preceded by the private modes (second screen, cursor, mouse, bracketed paste) that were set in the part that is gone. Then the terminal gets one row less for 250 ms, which makes a full-screen program draw itself again.
+- Several clients: all of them see the output, and the newest size wins. When one leaves, the terminal goes back to the size that was set last among the others. A program that asks the terminal something gets an answer from every attached client. Each one reads from the kept output at its own pace, so one that is slow or dead never holds up the shell or the others. A client that has fallen more than the kept output behind skips to a replay.
+- Input: it waits in the holder until the program in front reads it, so a program that never reads holds up no client. Ctrl-C drops the unread input before it, as in any terminal, and so gets through.
+- Marks: `fleet shell` clears the terminal before the replay and puts the replay between two `OSC 35338` sequences with the same random text. In between, the app sends none of the terminal's answers to questions in the old output, because they would be typed into the shell. Only the first pair on a connection counts, the output cannot know the random text, and typing always goes through.
+- macOS: the shell is started so that macOS does not count it as part of Fleet (`responsibility_spawnattrs_setdisclaim`). Otherwise any program could start a session to use the Accessibility access of the approvals helper. For the same reason the holder and the shell are started from the installed binary, which only root can replace, and not from the path `fleet shell` was started with, which can be a symlink that has changed since. The session also does not have the full disk access that Remote Login can give to an SSH connection.
+- Limits: the session ends with the host. It also ends with the connection where logind has `KillUserProcesses=yes`, as tmux does. `fleet uninstall` leaves a running session and its directory alone.
+
 ## App
 
 - Hosts: the device's own list (from enrollment or the join code), with state and alerts from `/hosts` of the first watcher in the list that answers, matched by SPKI id. The app asks every watcher that answers for `/hosts/signed` and `/watchers/signed` and uses the newest list of each kind that an action key in this device's key set signed for a watcher it knows. Hosts and watchers are added and removed only from those. A list older than the last one used or sent is refused, with one exception: a host list on the watcher that had the last one may be up to 2 min older, because device clocks differ. One signed more than 2 min ahead of the device's clock is refused too. An empty list changes nothing. When the first watcher list a device sees lacks a watcher the device knows, and that watcher's key is still in the key set, the device keeps it and offers Send Host List. For a host already in the list, its address and SPKI id are never used, and a new host with a name already taken is ignored. A watcher that lies can so report a wrong state, but not add, swap or remove a host. A change is written to every watcher and is saved when at least one took it; the others get it from that one. Hosts offers Send Host List when no watcher took the last change, when no watcher has a list this device can use (none was sent yet, or the device that signed it was revoked), or when a watcher still has an older one after 5 min. Sending replaces both lists, so it keeps the hosts and watchers other devices added, and it stops and names the hosts when the watchers have some that this device cannot verify. Display name, group, device picture and `quiet` are edited per host and kept on the watchers, so every device shows the same; a device with an unsent host list keeps its own until it is sent.
@@ -381,7 +408,9 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 - Dialogs: a Mac's open dialog comes up as a sheet with its text and buttons. Its card in the list and on the host's page opens the sheet again after it was closed.
 - Remote access: a host's page has a row for SSH, and one for Screen Sharing when the host is a Mac. Both connect straight to the host over the VPN, on ports 22 and 5900. The Mac app opens them in Terminal and Screen Sharing. The iPhone and iPad app has its own: the terminal is swift-nio-ssh and SwiftTerm, the screen is RoyalVNCKit, and none of them is linked into the Mac app.
 - Remote sign-in: the username is kept in the app's settings and the password in the keychain behind Face ID. Until one is typed here, the one kept for the Mac's dialogs is used. SSH offers a key of its own from the Secure Enclave first (`.biometryAny`, never the action key), then the password. The app accepts only the SSH host keys the agent reports over its pinned connection and offers nothing to any other server, so it never asks whether to trust one. Screen Sharing has no such keys: the app uses only Apple's own login, which encrypts the password, and the VPN is what proves the host and encrypts the picture.
-- Terminal: `exit` goes back to the host's page. A connection that drops opens a new shell under the old text, but not when it lasted less than 3 s.
+- Screen: a tap clicks where the finger is. The Trackpad button turns the whole picture into a trackpad instead: one finger moves the cursor, slowly for small targets and across the screen in one swipe, a tap clicks where the cursor is, and a zoomed picture follows it. In both, two fingers tap for the secondary click and drag to scroll, and holding first drags. The choice is remembered. The Mac sends its cursor's shape and the app draws it, never smaller than 20 points, or an arrow when the Mac hides it. With a mouse or trackpad on an iPad the Mac's cursor replaces the iPad's.
+- Screen size: a button with the sizes the Mac offers, and "Fit This iPhone" (or iPad) on a virtual display, which takes the shape of the free part of the screen, at least 800 points in both directions, in Retina. It is signed with the Face ID that opened the screen, so it does not ask again. The Mac can drop the connection when its display changes; the app then connects again by itself for 20 s. The button is missing when the host's agent is older.
+- Terminal: runs `fleet shell` (see Shell session), so leaving the page, locking the phone or losing the connection keeps the shell and its text, for this device and the others. `exit` ends it and goes back to the host's page. A connection that drops is opened again, but not when it lasted less than 3 s, and coming back from the background opens a new one at once. A host whose `/usr/local/bin/fleet` is missing or too old gives a plain shell: it ends with its connection, a new one starts under the old text, and coming back from the background leaves it alone.
 - Service: state, restart count, image, logs (tail and follow), restart (Face ID).
 - A notification tap opens that service's logs.
 - History: every pushed event, newest first. It merges `/history` from all watchers and shows an event that two of them sent once: same host, kind, service and direction, with `since` less than 2 min apart (11 min for `disk` and `update-failed`, which agents report only every 10 min).
@@ -402,7 +431,7 @@ Public GitHub repo (so `fleet update` and downloads need no token), monorepo, si
 
 ```
 cmd/fleet/          entry point and subcommands
-internal/           agent, watch, update, install, systemd, launchd, keys, sign, apns
+internal/           agent, watch, shell, update, install, systemd, launchd, keys, sign, apns
 protocol/fixtures/  golden JSON both ways: Go writes status/hosts, Swift decodes;
                     Swift writes swift-keyset.json and swift-signed-request.json
                     (with signedString), Go verifies every *-keyset.json and
