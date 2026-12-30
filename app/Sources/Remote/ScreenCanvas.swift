@@ -306,6 +306,7 @@ final class ScreenControlView: UIView, UIScrollViewDelegate, UIPointerInteractio
 
     private func click(_ button: ScreenSession.Button, at place: CGPoint) {
         session.click(button, at: place)
+        pointer = place
         lastClick = (place, ProcessInfo.processInfo.systemUptime)
     }
 
@@ -356,6 +357,7 @@ final class ScreenControlView: UIView, UIScrollViewDelegate, UIPointerInteractio
             if isDragging {
                 let place = isTrackpad ? pointer : place(at: point)
                 session.point(at: place)
+                pointer = place
                 lastClick = (place, 0)
             } else if hold.state == .ended, let dragStart {
                 click(.right, at: dragStart)
