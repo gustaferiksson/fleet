@@ -24,6 +24,7 @@ One Go binary, `fleet`, built for linux/amd64, linux/arm64 and darwin/arm64 (sta
 |---|---|---|
 | `fleet agent` | service, every host | reports on the host, performs actions |
 | `fleet watch` | service, watcher hosts | follows agents' event streams, sends pushes, holds the host list and key set |
+| `fleet shell` | the logged-in user, over SSH | attaches to the user's shell session, or starts it (see Shell session) |
 | `fleet update [--now] [--check]` | root, daily timer | self-update with rollback (see Self-update) |
 | `fleet install [--listen <addr:port>] [--watch [--apns-key-id <id>]] [--approvals]` | root, once | installs everything below; idempotent (see Install) |
 | `fleet enroll [--watch]` | root | reopens the agent's enrollment window (and the watcher's, when it runs on this host) and prints one QR code; `--watch` opens only the watcher's |
@@ -46,6 +47,7 @@ One SwiftUI app target for iPhone, iPad and Mac (a native macOS 26 destination w
 | update state | `/var/lib/fleet-update/update.json` (directory 0755 and file 0644, both root's; the agent only reads it) | `/Library/Application Support/fleet/update.json` |
 | service logs | the journal | `/Library/Logs/fleet/` |
 | control sockets | `/run/fleet/agent.sock`, `/run/fleet-watch/watch.sock` | `/var/run/fleet/agent.sock`, `/var/run/fleet/watch.sock` |
+| shell session | `~/.local/state/fleet/` (0700, the user's own; `$XDG_STATE_HOME/fleet/` when that is set) with `shell.sock` (0600) and `shell.lock` | same |
 | APNs key | `/etc/fleet/apns.p8`, root 0600 (`install` sets it), passed with `LoadCredential=` | `/Library/Application Support/fleet/apns.p8`, root 0600 (`install` sets it) |
 
 `config.json`:
@@ -339,6 +341,19 @@ APNs with token auth (team 82K3YC8HVF, key from the credential) over HTTP/2, to 
 
 The `.p8` key is team-wide (it can push to every app on the team); it stays on watcher hosts only.
 
+## Shell session
+
+`fleet shell` gives a user one shell that outlives the SSH connection, without tmux or anything else to install. The first one starts a holder process outside the SSH session. The holder owns a pty with the user's login shell and listens on `shell.sock`. Every later `fleet shell` attaches to it, puts its own terminal in raw mode, sends input and size changes to the holder and prints the output. When the shell exits, the holder removes the socket and ends, and every attached `fleet shell` exits 0. It exits with an error, and prints nothing on stdout, only when it could not attach or start.
+
+- Safety: the socket sits in a directory of the user's own, which `fleet shell` refuses when someone else owns it or can write to it. Only that user and root can connect, and both can already run anything as that user. This is the trust tmux has. Nothing listens on the network, and the output is only kept in memory.
+- Start: a lock on `shell.lock` covers looking for the socket and starting the holder, so two devices that attach at once get the same session. A socket nobody listens on, left by a crash or a reboot, is replaced.
+- Protocol: `fleet shell` sends a version byte and its terminal size, then frames of a type byte, a 16-bit length and the input or new size. The holder answers with its version byte and the length of the replay, then sends plain output. The holder keeps running its old binary after an update, so this must stay compatible, and it skips frame types it does not know.
+- Replay: the holder keeps the last 256 KB of output and sends it to a new client first. When the start was cut off, the replay begins after a line end, or at an escape sequence when there is no line end, and is preceded by the private modes (second screen, cursor, mouse, bracketed paste) that were set in the part that is gone. Then the terminal gets one row less for 250 ms, which makes a full-screen program draw itself again.
+- Several clients: all of them see the output, and the newest size wins. Each one reads from the kept output at its own pace, so one that is slow or dead never holds up the shell or the others. A client that has fallen more than the kept output behind skips to a replay.
+- Marks: `fleet shell` clears the terminal before the replay and puts the replay between two `OSC 35338` sequences with the same random text. In between, the app sends none of the terminal's answers to questions in the old output, because they would be typed into the shell. Only the first pair on a connection counts, the output cannot know the random text, and typing always goes through.
+- macOS: the shell is started so that macOS does not count it as part of Fleet (`responsibility_spawnattrs_setdisclaim`). Otherwise any program could start a session to use the Accessibility access of the approvals helper. The session also does not have the full disk access that Remote Login can give to an SSH connection.
+- Limits: the session ends with the host. It also ends with the connection where logind has `KillUserProcesses=yes`, as tmux does. `fleet uninstall` leaves a running session and its directory alone.
+
 ## App
 
 - Hosts: the device's own list (from enrollment or the join code), with state and alerts from the primary watcher's `/hosts` (secondary if the primary is down) matched by SPKI id, showing each watcher's last-seen time. Hosts are added, removed and renamed only from the primary's `/hosts/signed`, when an action key in this device's key set signed it and it is at most 2 min older than the last one used or sent (device clocks differ); an empty list changes nothing. For a host already in the list, its address and SPKI id are never used, and a new host with a name already taken is ignored. A watcher that lies can so report a wrong state, but not add, swap or remove a host. When a watcher has no signed list, or the device that signed it was revoked, Hosts offers Send Host List. Sending replaces the whole list, so it stops and names the hosts when the primary has some from another device that this one cannot verify. Display name, group, device picture and `quiet` are edited per host and kept on the watchers, so every device shows the same; a device with an unsent host list keeps its own until it is sent.
@@ -349,7 +364,7 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 - Dialogs: a Mac's open dialog comes up as a sheet with its text and buttons. Its card in the list and on the host's page opens the sheet again after it was closed.
 - Remote access: a host's page has a row for SSH, and one for Screen Sharing when the host is a Mac. Both connect straight to the host over the VPN, on ports 22 and 5900. The Mac app opens them in Terminal and Screen Sharing. The iPhone and iPad app has its own: the terminal is swift-nio-ssh and SwiftTerm, the screen is RoyalVNCKit, and none of them is linked into the Mac app.
 - Remote sign-in: the username is kept in the app's settings and the password in the keychain behind Face ID. Until one is typed here, the one kept for the Mac's dialogs is used. SSH offers a key of its own from the Secure Enclave first (`.biometryAny`, never the action key), then the password. The app accepts only the SSH host keys the agent reports over its pinned connection and offers nothing to any other server, so it never asks whether to trust one. Screen Sharing has no such keys: the app uses only Apple's own login, which encrypts the password, and the VPN is what proves the host and encrypts the picture.
-- Terminal: `exit` goes back to the host's page. A connection that drops opens a new shell under the old text, but not when it lasted less than 3 s.
+- Terminal: runs `fleet shell` (see Shell session), so leaving the page, locking the phone or losing the connection keeps the shell and its text, for this device and the others. `exit` ends it and goes back to the host's page. A connection that drops is opened again, but not when it lasted less than 3 s, and coming back from the background opens a new one at once. A host whose `/usr/local/bin/fleet` is missing or too old gives a plain shell: it ends with its connection, a new one starts under the old text, and coming back from the background leaves it alone.
 - Service: state, restart count, image, logs (tail and follow), restart (Face ID).
 - A notification tap opens that service's logs.
 - History: every pushed event, newest first. It merges `/history` from all watchers, which never overlap because only one sends at a time.
@@ -370,7 +385,7 @@ Public GitHub repo (so `fleet update` and downloads need no token), monorepo, si
 
 ```
 cmd/fleet/          entry point and subcommands
-internal/           agent, watch, update, install, systemd, launchd, keys, sign, apns
+internal/           agent, watch, shell, update, install, systemd, launchd, keys, sign, apns
 protocol/fixtures/  golden JSON both ways: Go writes status/hosts, Swift decodes;
                     Swift writes swift-keyset.json and swift-signed-request.json
                     (with signedString), Go verifies every *-keyset.json and
