@@ -50,6 +50,7 @@ type Notification struct {
 	Body       string
 	Level      Level
 	CollapseID string
+	WakesApp   bool
 	Data       map[string]string
 }
 
@@ -164,6 +165,9 @@ func payload(n Notification) map[string]any {
 	}
 	if n.Level != Passive {
 		aps["sound"] = "default"
+	}
+	if n.WakesApp {
+		aps["content-available"] = 1
 	}
 
 	p := map[string]any{"aps": aps}

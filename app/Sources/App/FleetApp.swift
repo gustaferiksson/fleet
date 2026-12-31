@@ -59,6 +59,21 @@ final class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    private func removeApprovalNotification(_ userInfo: [AnyHashable: Any]) async {
+        guard userInfo["alert"] as? String == "needs-approval", let host = userInfo["host"] as? String else { return }
+
+        // The one that woke the app can reach Notification Center after this is called.
+        let wokenAt = Date.now
+        try? await Task.sleep(for: .seconds(1))
+
+        let center = UNUserNotificationCenter.current()
+        let finished = await center.deliveredNotifications().filter { notification in
+            let info = notification.request.content.userInfo
+            return info["alert"] as? String == "needs-approval" && info["host"] as? String == host && (info["state"] as? String == "resolved" || notification.date < wokenAt)
+        }
+        center.removeDeliveredNotifications(withIdentifiers: finished.map(\.request.identifier))
+    }
+
     private func register(deviceToken: Data) {
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
         Task { await store.register(deviceToken: token) }
@@ -84,6 +99,10 @@ extension AppDelegate: NSApplicationDelegate {
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         register(deviceToken: deviceToken)
     }
+
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        Task { await removeApprovalNotification(userInfo) }
+    }
 }
 #else
 extension AppDelegate: UIApplicationDelegate {
@@ -94,6 +113,11 @@ extension AppDelegate: UIApplicationDelegate {
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         register(deviceToken: deviceToken)
+    }
+
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        await removeApprovalNotification(userInfo)
+        return .noData
     }
 }
 #endif

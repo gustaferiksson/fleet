@@ -58,6 +58,7 @@ targets:
           NSExceptionDomains:
             100.64.0.0/10:
               NSExceptionAllowsInsecureHTTPLoads: true
+        UIBackgroundModes: [remote-notification]
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: dev.gustaf.fleet.host
             UTTypeDescription: Fleet host
