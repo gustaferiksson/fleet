@@ -254,7 +254,7 @@ struct HostsView: View {
 
         #if os(iOS)
         if let update {
-            Link(destination: update.storeURL) {
+            Link(destination: update.url) {
                 Label("Update to Fleet \(update.version)", systemImage: "arrow.down.circle")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
