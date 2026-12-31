@@ -26,36 +26,32 @@ extension HostStore {
 
         try await openDisk(of: host, with: SignIn(username: username, password: password, key: nil), signedBy: key)
 
-        let client = AgentClient(address: host.address, spkiId: host.spkiId)
-        let deadline = ContinuousClock.now + .seconds(180)
-        while (try? await client.status(signedBy: readKey())) == nil {
-            guard ContinuousClock.now < deadline else { throw StoreError("\(host.displayName) took the password, but did not come back.") }
-            try await Task.sleep(for: .seconds(2))
-        }
+        guard try await hasAnswered(host, within: .seconds(180)) else { throw StoreError("\(host.displayName) took the password, but did not come back.") }
 
         unlocking[host.id] = .loggingIn
         do {
-            try await client.logIn(username: username, password: password, signedBy: key)
+            try await AgentClient(address: host.address, spkiId: host.spkiId).logIn(username: username, password: password, signedBy: key)
         } catch {
-            await refresh()
-            throw UnlockFailure.notLoggedIn((error as? AgentError)?.message ?? error.localizedDescription)
+            let reason = (error as? AgentError)?.message ?? ""
+            throw UnlockFailure.notLoggedIn(reason.isEmpty ? error.localizedDescription : reason)
         }
-        await refresh()
+        _ = try await hasAnswered(host, within: .seconds(30))
     }
 
     private func openDisk(of host: Host, with signIn: SignIn, signedBy key: any SigningKey) async throws {
         let hostKeys = readings[host.name]?.status?.sshHostKeys ?? []
         guard !hostKeys.isEmpty else { throw StoreError("Fleet has not seen the SSH key of \(host.displayName) yet, so it cannot tell whether the right Mac answers.") }
 
-        var isSilent = false
+        var refusals: Set<Int> = []
         for watcher in watchers where sightings[watcher.id]?.isReachable != false {
             do {
                 return try await DiskUnlock.send(signIn, to: host, hostKeys: hostKeys, through: watcher, signedBy: key)
             } catch let error as AgentError {
-                isSilent = isSilent || error.status == 504
+                refusals.insert(error.status)
             } catch is NWError {}
         }
-        throw StoreError(isSilent ? "\(host.displayName) did not answer." : "No watcher on the network of \(host.displayName) answered.")
+        guard !refusals.contains(429) else { throw StoreError("Another device is unlocking \(host.displayName).") }
+        throw StoreError(refusals.contains(504) ? "\(host.displayName) did not answer." : "No watcher on the network of \(host.displayName) answered.")
     }
 }
 
@@ -73,7 +69,7 @@ private enum DiskUnlock {
             group.addTask { try await carry(signIn, hostKeys: hostKeys, to: endpoint, pin: watcher.spkiId, opening: opening) }
             group.addTask {
                 try await Task.sleep(for: .seconds(60))
-                throw NWError.posix(.ETIMEDOUT)
+                throw SSHFailure.closed
             }
             defer { group.cancelAll() }
             try await group.next()
@@ -168,7 +164,8 @@ nonisolated private final class UnlockHandler: ChannelInboundHandler {
         context.close(promise: nil)
     }
 
-    func channelInactive(context: ChannelHandlerContext) {
+    // NIOSSHHandler does not pass on that the channel went inactive.
+    func handlerRemoved(context: ChannelHandlerContext) {
         if authentication.hasOffered { ended.succeed() } else { ended.fail(SSHFailure.closed) }
     }
 }

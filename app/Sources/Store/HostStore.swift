@@ -232,17 +232,21 @@ final class HostStore {
         for send in sends where (try? await send.value) != nil { isSent = true }
         guard isSent else { throw StoreError("No other host is on the network of \(host.displayName).") }
 
+        guard try await hasAnswered(host, within: .seconds(60)) else { throw StoreError("\(host.displayName) did not wake up.") }
+        try? await AgentClient(address: host.address, spkiId: host.spkiId).stayAwake(seconds: 600, signedBy: key)
+    }
+
+    func hasAnswered(_ host: Host, within limit: Duration) async throws -> Bool {
         let client = AgentClient(address: host.address, spkiId: host.spkiId)
-        let deadline = ContinuousClock.now + .seconds(60)
+        let deadline = ContinuousClock.now + limit
         while ContinuousClock.now < deadline {
             if let status = try? await client.status(signedBy: readKey()) {
-                try? await client.stayAwake(seconds: 600, signedBy: key)
                 readings[host.name] = HostReading(status: status, reachedAt: .now, isReachable: true)
-                return
+                return true
             }
             try await Task.sleep(for: .seconds(2))
         }
-        throw StoreError("\(host.displayName) did not wake up.")
+        return false
     }
 
     func summary(of host: Host) -> HostSummary {

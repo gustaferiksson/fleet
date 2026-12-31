@@ -98,7 +98,7 @@ struct HostDetailView: View {
                             .foregroundStyle(Color.quiet)
                     }
 
-                    if !needsUnlock, let approvals = store.approvals[host.id] {
+                    if !needsUnlock, unlockError == nil, let approvals = store.approvals[host.id] {
                         if !approvals.trusted {
                             Text("To answer this Mac\u{2019}s dialogs here, turn on fleet on the Mac under System Settings, Privacy & Security, System & App Protection Override (Accessibility before macOS 27).")
                                 .font(.subheadline)
@@ -459,9 +459,9 @@ struct HostDetailView: View {
         } catch SSHFailure.unknownHost {
             unlockError = "Something else answered at \(current.displayName)\u{2019}s address, so Fleet did not send the password."
         } catch UnlockFailure.notLoggedIn(let reason) {
-            unlockError = "Unlocked, but not logged in: \(reason)."
+            unlockError = "Unlocked, but not logged in (\(reason))."
         } catch {
-            unlockError = error.localizedDescription
+            unlockError = (error as? LocalizedError)?.errorDescription ?? "\(current.displayName) did not answer."
         }
     }
 

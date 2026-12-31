@@ -95,7 +95,7 @@ struct HostEditView: View {
                             }
                         }
                     } footer: {
-                        Text("Notifies you when this Mac waits for its FileVault password, so you can unlock it and log in from here. It needs Remote Login, Screen Sharing, an address that stays the same and a watcher on its network.")
+                        Text("Notifies you when this Mac waits for its FileVault password, so you can unlock it here. It needs Remote Login, Screen Sharing and an address that stays the same.")
                     }
                 }
 
