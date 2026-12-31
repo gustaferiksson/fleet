@@ -222,7 +222,7 @@ struct HostsView: View {
                 Button("Settings", systemImage: "gearshape") { isShowingSettings = true }
             }
             if !store.hosts.isEmpty {
-                ToolbarItem(placement: .principal) { overallStatus }
+                ToolbarItem(placement: .principal) { listTitle }
                     .sharedBackgroundVisibility(.hidden)
             }
             ToolbarItem(placement: .primaryAction) {
@@ -288,6 +288,8 @@ struct HostsView: View {
         Dictionary(grouping: store.hosts) { host in (groupsByTag ? store.readings[host.name]?.status?.tagGroup : nil) ?? host.group ?? "" }
             .map { (name: $0.key, hosts: $0.value) }
             .sorted { left, right in
+                guard left.name.isEmpty == right.name.isEmpty else { return left.name.isEmpty }
+
                 let places = [left, right].map { store.groupOrder.firstIndex(of: $0.name) ?? .max }
                 guard places[0] == places[1] else { return places[0] < places[1] }
 
@@ -297,36 +299,23 @@ struct HostsView: View {
             }
     }
 
-    private var overallStatus: some View {
-        let headline = FleetHeadline(hosts: store.hosts.map { ($0.displayName, store.health(of: $0)) })
+    private var listTitle: some View {
         let age = Date.now.timeIntervalSince(store.refreshedAt ?? .now)
-        let isOutdated = headline.health != .offline && age > 120
-        let isUrgent = !isOutdated && headline.health.needsAttention
-        let affected = isOutdated ? nil : groups.flatMap(\.hosts).first { store.health(of: $0).needsAttention || store.health(of: $0) == .rebooting }
 
-        return Button {
-            if let affected { show([.host(affected)]) }
-        } label: {
-            HStack(spacing: 5) {
-                if isOutdated {
-                    Image(systemName: "clock")
-                    Text("Checked \(Duration.seconds(age).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1))) ago")
-                } else if headline.health == .ok || headline.health == .unknown {
-                    Text("Hosts")
-                } else {
-                    Image(systemName: headline.health.symbol)
-                    Text(headline.title)
-                        .minimumScaleFactor(0.7)
-                }
+        return HStack(spacing: 5) {
+            if store.hosts.contains(where: { store.health(of: $0) == .offline }) {
+                Image(systemName: HostHealth.offline.symbol)
+                Text(HostHealth.offline.title)
+            } else if age > 120 {
+                Image(systemName: "clock")
+                Text("Checked \(Duration.seconds(age).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1))) ago")
+            } else {
+                Text("Hosts")
             }
-            .font(.headline)
-            .foregroundStyle(isUrgent ? headline.health.color : .primary)
-            .lineLimit(1)
-            .frame(minHeight: 44)
-            .dynamicTypeSize(...DynamicTypeSize.large)
         }
-        .buttonStyle(.plain)
-        .allowsHitTesting(affected != nil)
+        .font(.headline)
+        .lineLimit(1)
+        .dynamicTypeSize(...DynamicTypeSize.large)
     }
 
     @ViewBuilder
@@ -384,7 +373,7 @@ struct HostsView: View {
             .onDrag { startDrag(of: group, isGroup: true) }
             .onDragChanged { isDragging = $0 }
             .accessibilityActions {
-                let names = groups.map(\.name)
+                let names = groups.map(\.name).filter { !$0.isEmpty }
                 if let index = names.firstIndex(of: group) {
                     if index > 0 { Button("Move Up") { store.moveGroup(group, to: names[index - 1], in: names) } }
                     if index < names.count - 1 { Button("Move Down") { store.moveGroup(group, to: names[index + 1], in: names) } }
@@ -393,7 +382,7 @@ struct HostsView: View {
     }
 
     private func groupDrop(on group: String) -> MoveDrop {
-        MoveDrop(isAllowed: drag?.isGroup == true) {
+        MoveDrop(isAllowed: drag?.isGroup == true && !group.isEmpty) {
             moveDragged(over: group) { store.moveGroup($0, to: group, in: groups.map(\.name)) }
         }
     }
