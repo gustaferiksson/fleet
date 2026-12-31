@@ -183,8 +183,8 @@ extension DeviceModel {
 extension HostHealth {
     var needsAttention: Bool {
         switch self {
-        case .failing, .needsApproval, .unreachable: true
-        case .ok, .asleep, .waking, .rebooting, .offline, .unknown: false
+        case .failing, .needsApproval, .unreachable, .locked: true
+        case .ok, .unlocking, .loggingIn, .asleep, .waking, .rebooting, .offline, .unknown: false
         }
     }
 
@@ -196,6 +196,9 @@ extension HostHealth {
         case .unreachable: "Unreachable"
         case .asleep: "Asleep"
         case .waking: "Waking"
+        case .locked: "Locked"
+        case .unlocking: "Unlocking"
+        case .loggingIn: "Logging in"
         case .rebooting: "Rebooting"
         case .offline: "Not Connected"
         case .unknown: "Checking"
@@ -210,6 +213,8 @@ extension HostHealth {
         case .unreachable: "exclamationmark.circle.fill"
         case .asleep: "moon.fill"
         case .waking: "sun.max.fill"
+        case .locked: "lock.fill"
+        case .unlocking, .loggingIn: "lock.open.fill"
         case .rebooting: "arrow.clockwise"
         case .offline: "wifi.slash"
         case .unknown: "clock"
@@ -219,9 +224,9 @@ extension HostHealth {
     var color: Color {
         switch self {
         case .ok: .green
-        case .failing, .needsApproval: Color(.caution)
+        case .failing, .needsApproval, .locked: Color(.caution)
         case .unreachable: Color(.alarm)
-        case .asleep, .waking, .rebooting, .offline, .unknown: .gray
+        case .unlocking, .loggingIn, .asleep, .waking, .rebooting, .offline, .unknown: .gray
         }
     }
 }

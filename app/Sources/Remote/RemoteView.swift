@@ -77,6 +77,7 @@ struct RemoteView: View {
         .task(id: scenePhase) { await followScene() }
         .sheet(isPresented: $isAsking, onDismiss: finishAsking) {
             SignInForm(host: host, offersKey: session != .screen, wasRejected: wasRejected, username: username, submit: submit)
+                .preferredColorScheme(.dark)
         }
     }
 

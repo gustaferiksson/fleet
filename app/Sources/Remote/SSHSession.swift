@@ -128,9 +128,10 @@ extension NIOSSHPrivateKey {
     }
 }
 
-nonisolated private final class UserAuthentication: NIOSSHClientUserAuthenticationDelegate {
+nonisolated final class UserAuthentication: NIOSSHClientUserAuthenticationDelegate {
     private let username: String
     private var offers: [(method: NIOSSHAvailableUserAuthenticationMethods, offer: NIOSSHUserAuthenticationOffer.Offer)]
+    private(set) var hasOffered = false
 
     init(username: String, key: NIOSSHPrivateKey?, password: String?) {
         self.username = username
@@ -145,11 +146,12 @@ nonisolated private final class UserAuthentication: NIOSSHClientUserAuthenticati
             nextChallengePromise.fail(SSHFailure.signInRejected)
             return
         }
+        hasOffered = true
         nextChallengePromise.succeed(NIOSSHUserAuthenticationOffer(username: username, serviceName: "", offer: offers.remove(at: index).offer))
     }
 }
 
-nonisolated private struct HostAuthentication: NIOSSHClientServerAuthenticationDelegate {
+nonisolated struct HostAuthentication: NIOSSHClientServerAuthenticationDelegate {
     let trusted: Set<NIOSSHPublicKey>
 
     func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {

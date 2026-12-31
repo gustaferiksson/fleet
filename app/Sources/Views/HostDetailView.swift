@@ -25,9 +25,13 @@ struct HostDetailView: View {
     @Environment(HostStore.self) private var store
     #if os(macOS)
     @Environment(\.openURL) private var openURL
-    @AppStorage private var username: String
     @State private var isNamingUser = false
+    #else
+    @State private var isSigningIn = false
+    @State private var hasSignedIn = false
+    @State private var wasRejected = false
     #endif
+    @AppStorage private var username: String
     let host: Host
     @State private var status: HostStatus?
     @State private var error: String?
@@ -38,6 +42,7 @@ struct HostDetailView: View {
     @State private var isRequestingReboot = false
     @State private var rebootError: String?
     @State private var wakeError: String?
+    @State private var unlockError: String?
     @State private var query = ""
     @AppStorage private var filter: ServiceFilter
 
@@ -45,14 +50,13 @@ struct HostDetailView: View {
         self.host = host
         _status = State(initialValue: status)
         _filter = AppStorage(wrappedValue: .important, "serviceFilter.\(host.spkiId)")
-        #if os(macOS)
         _username = AppStorage(wrappedValue: "", "username.\(host.spkiId)")
-        #endif
     }
 
     var body: some View {
         let summary = store.summary(of: current)
         let needsWake = summary.health == .waking || store.canWake(current)
+        let needsUnlock = [.locked, .unlocking, .loggingIn].contains(summary.health)
 
         ScrollView {
             GlassEffectContainer(spacing: 0) {
@@ -72,7 +76,7 @@ struct HostDetailView: View {
                             .padding(.horizontal, 44)
                         HostIssue(summary: summary)
                             .font(.system(size: issueSize, weight: .semibold))
-                        if let status, !needsWake {
+                        if let status, !needsWake, !needsUnlock {
                             Text("\(status.shortOS), up \(Duration.seconds(Date.now.timeIntervalSince(status.bootTime)).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1)))")
                                 .font(.subheadline)
                                 .foregroundStyle(Color.quiet)
@@ -87,8 +91,14 @@ struct HostDetailView: View {
                         Text(rebootError)
                             .foregroundStyle(Color(.alarm))
                     }
+                    if let unlockError, !needsUnlock {
+                        Text(unlockError)
+                            .font(.subheadline)
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(Color.quiet)
+                    }
 
-                    if let approvals = store.approvals[host.id] {
+                    if !needsUnlock, let approvals = store.approvals[host.id] {
                         if !approvals.trusted {
                             Text("To answer this Mac\u{2019}s dialogs here, turn on fleet on the Mac under System Settings, Privacy & Security, System & App Protection Override (Accessibility before macOS 27).")
                                 .font(.subheadline)
@@ -101,8 +111,16 @@ struct HostDetailView: View {
                         ForEach(approvals.dialogs) { ApprovalCard(host: current, dialog: $0, showsHost: false) }
                     }
 
-                    if needsWake {
-                        wakeControls(for: summary)
+                    if needsUnlock {
+                        #if os(iOS)
+                        recovery("Unlock", isBusy: summary.health != .locked, lastSeen: summary.lastSeenText, error: unlockError) { await unlock() }
+                        #else
+                        Text("Unlock it in Fleet on an iPhone or iPad.")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.quiet)
+                        #endif
+                    } else if needsWake {
+                        recovery("Wake", isBusy: summary.health == .waking, lastSeen: summary.lastSeenText, error: wakeError) { await wake() }
                     } else if let status {
                         HostMetrics(status: status, trace: store.traces[host.id]) { shownMetric = $0 }
                         remoteAccess(of: status)
@@ -150,6 +168,11 @@ struct HostDetailView: View {
             }
         }
         .sheet(isPresented: $isEditing) { HostEditView(host: current) }
+        #if os(iOS)
+        .sheet(isPresented: $isSigningIn, onDismiss: finishSigningIn) {
+            SignInForm(host: current, offersKey: false, wasRejected: wasRejected, username: username, submit: signIn)
+        }
+        #endif
         .sheet(item: $shownMetric) { MetricView(host: current, metric: $0) }
         .confirmationDialog("Reboot \(current.displayName)?", isPresented: $isConfirmingReboot, titleVisibility: .visible) {
             Button("Reboot", role: .destructive) { Task { await reboot() } }
@@ -174,7 +197,7 @@ struct HostDetailView: View {
             await waitForBoot(after: bootId)
         }
         .onChange(of: summary.health) { previous, _ in
-            guard previous == .waking else { return }
+            guard [.waking, .loggingIn].contains(previous) else { return }
             error = nil
             Task { await load() }
         }
@@ -186,20 +209,18 @@ struct HostDetailView: View {
     }
 
     @ViewBuilder
-    private func wakeControls(for summary: HostSummary) -> some View {
-        let isWaking = summary.health == .waking
-
-        if let lastSeen = summary.lastSeenText {
+    private func recovery(_ title: String, isBusy: Bool, lastSeen: String?, error: String?, action: @escaping () async -> Void) -> some View {
+        if let lastSeen {
             Text(lastSeen)
                 .font(.subheadline)
                 .foregroundStyle(Color.quiet)
                 .padding(.top, -10)
         }
-        Button { Task { await wake() } } label: {
-            Text(wakeError == nil ? "Wake" : "Try Again")
-                .opacity(isWaking ? 0 : 1)
+        Button { Task { await action() } } label: {
+            Text(error == nil ? title : "Try Again")
+                .opacity(isBusy ? 0 : 1)
                 .overlay {
-                    if isWaking {
+                    if isBusy {
                         ProgressView()
                             .controlSize(.small)
                     }
@@ -207,9 +228,9 @@ struct HostDetailView: View {
         }
         .buttonStyle(.glass)
         .controlSize(.large)
-        .disabled(isWaking)
-        if let wakeError {
-            Text(wakeError)
+        .disabled(isBusy)
+        if let error {
+            Text(error)
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Color.quiet)
@@ -417,6 +438,46 @@ struct HostDetailView: View {
             wakeError = error.localizedDescription
         }
     }
+
+    #if os(iOS)
+    private func unlock() async {
+        guard !wasRejected else {
+            isSigningIn = true
+            return
+        }
+
+        unlockError = nil
+        do {
+            try await store.unlock(current, username: username)
+        } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
+            return
+        } catch UnlockFailure.needsSignIn {
+            isSigningIn = true
+        } catch SSHFailure.signInRejected {
+            wasRejected = true
+            isSigningIn = true
+        } catch SSHFailure.unknownHost {
+            unlockError = "Something else answered at \(current.displayName)\u{2019}s address, so Fleet did not send the password."
+        } catch UnlockFailure.notLoggedIn(let reason) {
+            unlockError = "Unlocked, but not logged in: \(reason)."
+        } catch {
+            unlockError = error.localizedDescription
+        }
+    }
+
+    private func signIn(username: String, password: String) throws {
+        try MacPassword.save(password, for: host, use: .remote)
+        self.username = username
+        wasRejected = false
+        hasSignedIn = true
+    }
+
+    private func finishSigningIn() {
+        guard hasSignedIn else { return }
+        hasSignedIn = false
+        Task { await unlock() }
+    }
+    #endif
 
     private func reboot() async {
         guard let bootId = status?.bootId else { return }
