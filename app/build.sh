@@ -3,7 +3,8 @@
 # `./build.sh device` builds and installs on the paired iPhone, `./build.sh mac` builds and installs /Applications/Fleet.app,
 # `./build.sh appstore <version>` uploads a build to App Store Connect, signed with the installed `Fleet App Store` and `Fleet Widgets App Store` profiles.
 # `./build.sh mac-release <version>` exports build/mac-export/Fleet.app, signed with the installed `Fleet Developer ID` profile, for scripts/release.sh.
-# Device, mac, mac-release and appstore builds need ASC_KEY_ID and ASC_ISSUER_ID in the environment, ../.env or the login keychain (device also FLEET_DEVICE, the UDID), and the key in ~/.appstoreconnect/private_keys.
+# `./build.sh ipa <version>` exports build/adhoc-export/Fleet.ipa and manifest.plist, signed with the installed `Fleet Release Ad Hoc` and `Fleet Widgets Release Ad Hoc` profiles, for scripts/release.sh.
+# Device, mac, mac-release, ipa and appstore builds need ASC_KEY_ID and ASC_ISSUER_ID in the environment, ../.env or the login keychain (device also FLEET_DEVICE, the UDID), and the key in ~/.appstoreconnect/private_keys.
 set -euo pipefail
 cd "$(dirname "$0")"
 [[ -f ../.env ]] && { set -a; source ../.env; set +a; }
@@ -60,6 +61,20 @@ if [[ "$MODE" == mac-release ]]; then
   codesign -d --entitlements - --xml build/mac-export/Fleet.app 2>/dev/null | plutil -extract 'com\.apple\.developer\.aps-environment' raw - | grep -qx production \
     || { echo "✗ Fleet.app is not signed for production pushes"; exit 1; }
   echo "✅ Built build/mac-export/Fleet.app"
+  exit 0
+fi
+
+if [[ "$MODE" == ipa ]]; then
+  VERSION="${2:?usage: ./build.sh ipa <version>}"
+  echo "▸ Archiving Fleet ${VERSION} for iOS…"
+  rm -rf build/Fleet-adhoc.xcarchive build/adhoc-export
+  CONFIGURATION=Release signed -destination "generic/platform=iOS" -archivePath build/Fleet-adhoc.xcarchive MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$(date +%Y%m%d%H%M)" \
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) AD_HOC' archive
+  xcodebuild -exportArchive -quiet -archivePath build/Fleet-adhoc.xcarchive -exportPath build/adhoc-export -exportOptionsPlist ExportOptions-adhoc.plist
+  unzip -q build/adhoc-export/Fleet.ipa -d build/adhoc-export
+  codesign -d --entitlements - --xml build/adhoc-export/Payload/Fleet.app 2>/dev/null | plutil -extract aps-environment raw - | grep -qx production \
+    || { echo "✗ The IPA is not signed for production pushes"; exit 1; }
+  echo "✅ Exported build/adhoc-export/Fleet.ipa"
   exit 0
 fi
 

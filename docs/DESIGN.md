@@ -355,7 +355,7 @@ Run by `fleet update` as root, never by the network-facing agent: on Linux `flee
 3. Download, verify the SHA-256, write `fleet.new` next to the binary, hard-link the current binary to `fleet.prev`, rename `fleet.new` over it (so the path always holds a complete binary), and restart the agent (and watcher) with `systemctl restart` or `launchctl kickstart -k`.
 4. Health check: within 30 s, `GET /health` on each restarted service's control socket must answer the new version. When it does not, or the restart fails, rename `fleet.prev` back, record `{"failedUpdate": "<version>"}` in `update.json` in the update state directory (see Files) and restart again. That directory belongs to root, never to the service users, and the file is written by opening a fresh temp name with `O_EXCL` inside it (after removing any old one) and renaming it into place, so root never follows a link the agent could plant. The agent reports it as `failedUpdate` in `/status` (absent otherwise), so the watcher alerts; the next successful update removes the file.
 
-The ed25519 private key lives in 1Password and is used only by `scripts/release.sh <version>` on the Mac. It builds the three binaries (version in `-ldflags`; cgo only on macOS, for Accessibility), builds the Mac app with `app/build.sh mac-release` (profile `Fleet Developer ID`), signs the macOS binary with the Developer ID (hardened runtime, timestamp), notarizes both when notarytool credentials are set, writes the manifest, signs it with `openssl pkeyutl -sign -rawin` using the key from `op read` in a temp file removed on exit, checks it with the hidden `fleet verify-manifest <manifest> <sig>`, and prints the `gh release create` command that publishes it all. Publishing starts `.github/workflows/cask.yml`, which updates the cask in `gustaferiksson/homebrew-tap`. CI never holds the key.
+The ed25519 private key lives in 1Password and is used only by `scripts/release.sh <version>` on the Mac. It builds the three binaries (version in `-ldflags`; cgo only on macOS, for Accessibility), builds the Mac app with `app/build.sh mac-release` (profile `Fleet Developer ID`) and the IPA with `app/build.sh ipa` (profiles `Fleet Release Ad Hoc` and `Fleet Widgets Release Ad Hoc`), signs the macOS binary with the Developer ID (hardened runtime, timestamp), notarizes both when notarytool credentials are set, writes the manifest, signs it with `openssl pkeyutl -sign -rawin` using the key from `op read` in a temp file removed on exit, checks it with the hidden `fleet verify-manifest <manifest> <sig>`, and prints the `gh release create` command that publishes it all. Publishing starts `.github/workflows/cask.yml`, which updates the cask in `gustaferiksson/homebrew-tap`. CI never holds the key.
 
 ## Watcher
 
@@ -494,8 +494,8 @@ A user can have up to 99 of them. `fleet shell <n>` is the session with that num
 - Settings: devices (add, revoke), watchers with their last-seen time (remove), enroll host (QR scanner).
 - Talks to agents and watchers directly over the overlay; pushes arrive without it.
 - Logs stay in memory, never in on-disk caches.
-- Bundle id `dev.gustaf.fleet`, team 82K3YC8HVF. Debug builds from Xcode register sandbox tokens, the App Store build production ones.
-- iOS update: when the app becomes active it asks Apple's lookup service for the App Store version, and when that is newer Hosts shows a row that opens the App Store page. Debug builds never check. The Mac app does not update itself, Homebrew does.
+- Bundle id `dev.gustaf.fleet`, team 82K3YC8HVF. Debug builds from Xcode register sandbox tokens, the App Store build and the release's IPA production ones.
+- iOS update: when the app becomes active it looks for a newer version, and Hosts shows a row that installs it. The App Store build asks Apple's lookup service and opens the App Store page. Each release also carries `Fleet.ipa`, an Ad Hoc build that only my own registered devices can install, and its install manifest `Fleet.plist`. That build is compiled with `AD_HOC`, reads `releases/latest/download/Fleet.plist` and opens the `itms-services` install. Its profile ends with the distribution certificate, and the app does not open after that date. Debug builds never check. The Mac app does not update itself, Homebrew does.
 - Push needs the APNs key of the team that signed the app, so nobody else's watcher can push to the App Store build. The app asks for notification permission and mentions notifications only when a watcher's `/health` says it can push, or does not say (watchers from before the field all have a key).
 - iPad and iPhone Duo open: a split view with the hosts on the left and the selected host on the right. iPhone and Duo closed show one column. The Mac keeps a single stack.
 - Widgets (iOS): `FleetWidgets` compiles the app's store, network and key code and refreshes on its own about every 20 min with the shared read key. The app hands it the hosts, watchers and last readings through the app group `group.dev.gustaf.fleet`; it never writes back. When nothing answers (VPN off, device locked) it keeps the last result with its time.
@@ -516,7 +516,7 @@ protocol/fixtures/  golden JSON both ways: Go writes status/hosts, Swift decodes
 app/                Xcode project
 install.sh          download the latest build and run fleet install
 app/build.sh        build, test and upload the app to App Store Connect
-scripts/release.sh  cross-compile, build the Mac app, sign and notarize, write
+scripts/release.sh  cross-compile, build the apps, sign and notarize, write
                     and sign manifest, print the commands that publish them
 docs/DESIGN.md
 ```
