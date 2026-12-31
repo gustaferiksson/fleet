@@ -74,7 +74,6 @@ struct HostsView: View {
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(store.isConnected ? 30 : 5)) } catch { return }
                     await store.refresh()
-                    await store.refreshTraces()
                 }
             }
             .task(id: isInBackground) {
@@ -472,7 +471,6 @@ struct HostsView: View {
     private func refresh() async {
         await store.refresh()
         troubledGroups = Set(groups.filter { $0.hosts.contains { store.health(of: $0).needsAttention } }.map(\.name))
-        await store.refreshTraces()
     }
 
     private func openLink() {

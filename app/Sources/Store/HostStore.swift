@@ -231,20 +231,24 @@ final class HostStore {
     func refresh() async {
         guard let readKey = try? self.readKey() else { return }
 
+        let startedAt = Date.now
         let reads = hosts.map { host in
-            Task { (host.name, try? await AgentClient(address: host.address, spkiId: host.spkiId).status(signedBy: readKey)) }
+            Task {
+                guard let status = try? await AgentClient(address: host.address, spkiId: host.spkiId).status(signedBy: readKey) else { return }
+
+                readings[host.name] = HostReading(status: status, reachedAt: .now, isReachable: true)
+                refreshedAt = .now
+                if let reboot = reboots[host.name], status.bootId != reboot.bootId { reboots[host.name] = nil }
+                await refreshTrace(of: host, signedBy: readKey)
+            }
         }
         await refreshWatchers(signedBy: readKey)
 
-        for read in reads {
-            let (name, status) = await read.value
-            guard !Task.isCancelled else { return }
+        for read in reads { await read.value }
+        guard !Task.isCancelled else { return }
 
-            let previous = readings[name]
-            readings[name] = HostReading(status: status ?? previous?.status, reachedAt: status == nil ? previous?.reachedAt : .now, isReachable: status != nil)
-            if let status, let reboot = reboots[name], status.bootId != reboot.bootId {
-                reboots[name] = nil
-            }
+        for host in hosts where (readings[host.name]?.reachedAt ?? .distantPast) < startedAt {
+            readings[host.name] = HostReading(status: readings[host.name]?.status, reachedAt: readings[host.name]?.reachedAt, isReachable: false)
         }
         isOffline = !hosts.isEmpty && !isConnected
         guard isConnected else { return }
@@ -272,19 +276,11 @@ final class HostStore {
         approvals = current
     }
 
-    func refreshTraces() async {
-        guard let readKey = try? self.readKey() else { return }
-
-        let due = hosts.filter { host in
-            readings[host.name]?.isReachable == true && (traces[host.id]?.loadedAt ?? .distantPast) < .now - 300
-        }
-        let reads = due.map { host in
-            Task { (host.id, try? await AgentClient(address: host.address, spkiId: host.spkiId).metrics(range: "day", signedBy: readKey)) }
-        }
-        for read in reads {
-            let (id, samples) = await read.value
-            if let samples { traces[id] = MetricTrace(samples: samples) }
-        }
+    private func refreshTrace(of host: Host, signedBy readKey: any SigningKey) async {
+        guard (traces[host.id]?.loadedAt ?? .distantPast) < .now - 300,
+              let samples = try? await AgentClient(address: host.address, spkiId: host.spkiId).metrics(range: "day", signedBy: readKey)
+        else { return }
+        traces[host.id] = MetricTrace(samples: samples)
     }
 
     // When nothing answers at all, the VPN on this device is most likely off.
