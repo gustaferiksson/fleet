@@ -239,14 +239,14 @@ final class HostStore {
     func hasAnswered(_ host: Host, within limit: Duration) async throws -> Bool {
         let client = AgentClient(address: host.address, spkiId: host.spkiId)
         let deadline = ContinuousClock.now + limit
-        while ContinuousClock.now < deadline {
+        while true {
             if let status = try? await client.status(signedBy: readKey()) {
                 readings[host.name] = HostReading(status: status, reachedAt: .now, isReachable: true)
                 return true
             }
+            guard ContinuousClock.now < deadline else { return false }
             try await Task.sleep(for: .seconds(2))
         }
-        return false
     }
 
     func summary(of host: Host) -> HostSummary {
@@ -407,6 +407,7 @@ final class HostStore {
         for watcher in answering {
             guard let watched = try? await watcher.client.hosts(signedBy: readKey) else { continue }
             overviews = Dictionary(watched.map { ($0.spki, $0) }) { first, _ in first }
+            for host in hosts where overviews[host.spkiId]?.alerts.contains(where: { $0.kind == "needs-unlock" }) == true { reboots[host.name] = nil }
             await adoptLists(from: answering, signedBy: readKey)
             return
         }
@@ -765,7 +766,7 @@ final class HostStore {
         }
         let previous = hosts.first { $0.spkiId == endpoint.spkiId || $0.name == name }
         hosts.removeAll { $0.spkiId == endpoint.spkiId || $0.name == name }
-        hosts.append(Host(name: name, address: endpoint.address, spkiId: endpoint.spkiId, group: previous?.group, device: previous?.device, quiet: previous?.quiet ?? false, label: previous?.label))
+        hosts.append(Host(name: name, address: endpoint.address, spkiId: endpoint.spkiId, group: previous?.group, device: previous?.device, quiet: previous?.quiet ?? false, label: previous?.label, unlock: previous?.unlock))
         try saveHosts()
         return name
     }

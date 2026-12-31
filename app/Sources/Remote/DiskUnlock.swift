@@ -126,20 +126,25 @@ private enum DiskUnlock {
     private nonisolated static func enter(_ signIn: SignIn, hostKeys: [String], through socket: CInt, on loop: any EventLoop) async throws {
         let trusted = Set(hostKeys.compactMap { try? NIOSSHPublicKey(openSSHPublicKey: $0) })
         let ended = loop.makePromise(of: Void.self)
-        let channel = try await ClientBootstrap(group: loop)
-            .channelInitializer { channel in
-                channel.eventLoop.makeCompletedFuture {
-                    let authentication = UserAuthentication(username: signIn.username, key: nil, password: signIn.password)
-                    let configuration = SSHClientConfiguration(userAuthDelegate: authentication, serverAuthDelegate: HostAuthentication(trusted: trusted))
-                    try channel.pipeline.syncOperations.addHandlers([
-                        NIOSSHHandler(role: .client(configuration), allocator: channel.allocator, inboundChildChannelInitializer: nil),
-                        UnlockHandler(authentication: authentication, ended: ended),
-                    ])
+        do {
+            let channel = try await ClientBootstrap(group: loop)
+                .channelInitializer { channel in
+                    channel.eventLoop.makeCompletedFuture {
+                        let authentication = UserAuthentication(username: signIn.username, key: nil, password: signIn.password)
+                        let configuration = SSHClientConfiguration(userAuthDelegate: authentication, serverAuthDelegate: HostAuthentication(trusted: trusted))
+                        try channel.pipeline.syncOperations.addHandlers([
+                            NIOSSHHandler(role: .client(configuration), allocator: channel.allocator, inboundChildChannelInitializer: nil),
+                            UnlockHandler(authentication: authentication, ended: ended),
+                        ])
+                    }
                 }
-            }
-            .withConnectedSocket(socket)
-            .get()
-        try await withTaskCancellationHandler { try await ended.futureResult.get() } onCancel: { channel.close(promise: nil) }
+                .withConnectedSocket(socket)
+                .get()
+            try await withTaskCancellationHandler { try await ended.futureResult.get() } onCancel: { channel.close(promise: nil) }
+        } catch {
+            ended.fail(error)
+            throw error
+        }
     }
 }
 

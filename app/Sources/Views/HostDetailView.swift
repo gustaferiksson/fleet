@@ -30,6 +30,7 @@ struct HostDetailView: View {
     @State private var isSigningIn = false
     @State private var hasSignedIn = false
     @State private var wasRejected = false
+    @State private var extraTime = UIBackgroundTaskIdentifier.invalid
     #endif
     @AppStorage private var username: String
     let host: Host
@@ -98,8 +99,8 @@ struct HostDetailView: View {
                             .foregroundStyle(Color.quiet)
                     }
 
-                    if !needsUnlock, unlockError == nil, let approvals = store.approvals[host.id] {
-                        if !approvals.trusted {
+                    if !needsUnlock, let approvals = store.approvals[host.id] {
+                        if !approvals.trusted, unlockError == nil {
                             Text("To answer this Mac\u{2019}s dialogs here, turn on fleet on the Mac under System Settings, Privacy & Security, System & App Protection Override (Accessibility before macOS 27).")
                                 .font(.subheadline)
                                 .multilineTextAlignment(.center)
@@ -196,12 +197,16 @@ struct HostDetailView: View {
             }
             await waitForBoot(after: bootId)
         }
-        .onChange(of: summary.health) { previous, _ in
+        .onChange(of: summary.health) { previous, health in
+            if previous == .locked, health != .unlocking { unlockError = nil }
             guard [.waking, .loggingIn].contains(previous) else { return }
             error = nil
             Task { await load() }
         }
-        .refreshable { await load() }
+        .refreshable {
+            unlockError = nil
+            await load()
+        }
     }
 
     private var current: Host {
@@ -447,10 +452,15 @@ struct HostDetailView: View {
         }
 
         unlockError = nil
+        let time = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(extraTime) }
+        extraTime = time
+        defer { UIApplication.shared.endBackgroundTask(time) }
         do {
             try await store.unlock(current, username: username)
         } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
             return
+        } catch let error as LAError {
+            unlockError = error.localizedDescription
         } catch UnlockFailure.needsSignIn {
             isSigningIn = true
         } catch SSHFailure.signInRejected {
