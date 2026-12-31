@@ -3,8 +3,10 @@
 package launchd
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -15,6 +17,11 @@ import (
 )
 
 const dataVolume = "/System/Volumes/Data"
+
+var (
+	batteryLine   = regexp.MustCompile(`InternalBattery.*\t(\d+)%; ([^;]+);.*present: true`)
+	batteryStates = map[string]string{"charging": "charging", "finishing charge": "charging", "charged": "full", "discharging": "discharging"}
+)
 
 func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 	version, err := output(ctx, "/usr/bin/sw_vers", "-productVersion")
@@ -42,7 +49,23 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 	info.Tags = agent.TailscaleTags(ctx)
 	info.SSHHostKeys = agent.SSHHostKeys()
 	info.Networks = networks(ctx)
+
+	pmset, _ := output(ctx, "/usr/bin/pmset", "-g", "batt")
+	info.Battery = parseBattery(pmset)
 	return info, nil
+}
+
+func parseBattery(pmset string) *agent.Battery {
+	found := batteryLine.FindStringSubmatch(pmset)
+	if found == nil {
+		return nil
+	}
+
+	percent, err := strconv.Atoi(found[1])
+	if err != nil {
+		return nil
+	}
+	return &agent.Battery{Percent: percent, State: cmp.Or(batteryStates[found[2]], "idle")}
 }
 
 func (h *Host) Metrics(ctx context.Context) (agent.Metrics, error) {

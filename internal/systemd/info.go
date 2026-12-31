@@ -1,9 +1,11 @@
 package systemd
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -13,6 +15,8 @@ import (
 
 	"github.com/gustaferiksson/fleet/internal/agent"
 )
+
+var batteryStates = map[string]string{"Charging": "charging", "Discharging": "discharging", "Full": "full"}
 
 func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 	osRelease, err := os.ReadFile("/etc/os-release")
@@ -55,7 +59,29 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 
 		SSHHostKeys: agent.SSHHostKeys(),
 		Networks:    networks(),
+		Battery:     readBattery(),
 	}, nil
+}
+
+func readBattery() *agent.Battery {
+	supplies, _ := filepath.Glob("/sys/class/power_supply/*")
+	for _, supply := range supplies {
+		kind, _ := os.ReadFile(filepath.Join(supply, "type"))
+		scope, _ := os.ReadFile(filepath.Join(supply, "scope"))
+		if strings.TrimSpace(string(kind)) != "Battery" || strings.TrimSpace(string(scope)) == "Device" {
+			continue
+		}
+
+		capacity, _ := os.ReadFile(filepath.Join(supply, "capacity"))
+		percent, err := strconv.Atoi(strings.TrimSpace(string(capacity)))
+		if err != nil {
+			continue
+		}
+
+		status, _ := os.ReadFile(filepath.Join(supply, "status"))
+		return &agent.Battery{Percent: percent, State: cmp.Or(batteryStates[strings.TrimSpace(string(status))], "idle")}
+	}
+	return nil
 }
 
 func (h *Host) Metrics(ctx context.Context) (agent.Metrics, error) {

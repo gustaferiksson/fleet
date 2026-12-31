@@ -35,6 +35,12 @@ type HostInfo struct {
 	SSHHostKeys []string  `json:"sshHostKeys"`
 	Networks    []Network `json:"networks,omitempty"`
 	Metrics
+	Battery *Battery `json:"battery,omitempty"`
+}
+
+type Battery struct {
+	Percent int    `json:"percent"`
+	State   string `json:"state"`
 }
 
 type Network struct {

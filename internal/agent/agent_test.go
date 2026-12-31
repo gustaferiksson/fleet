@@ -23,7 +23,7 @@ import (
 	"github.com/gustaferiksson/fleet/internal/keys"
 )
 
-var update = flag.Bool("update", false, "rewrite protocol/fixtures/status.json and metrics.json")
+var update = flag.Bool("update", false, "rewrite protocol/fixtures/status.json, metrics.json and processes.json")
 
 const spkiID = "host-spki-id"
 
@@ -45,6 +45,7 @@ func (h *fakeHost) Info(context.Context) (agent.HostInfo, error) {
 		BootTime: time.Date(2026, 12, 20, 3, 12, 0, 0, time.UTC),
 		Load1:    0.4,
 		Metrics:  h.metrics,
+		Battery:  &agent.Battery{Percent: 82, State: "charging"},
 
 		SSHHostKeys: []string{"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJiHyx0KxykvVgA5CdYBuRWclqMiy6lZmoddxUzxkJkG"},
 		Networks:    []agent.Network{{MAC: "02:00:5e:10:20:30", Address: netip.MustParsePrefix("192.168.1.20/24"), Wakes: true}},
