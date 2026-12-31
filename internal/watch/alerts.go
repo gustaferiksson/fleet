@@ -332,6 +332,7 @@ func (e Event) notification() apns.Notification {
 		Body:       strings.NewReplacer("{service}", e.Alert.Service, "{detail}", e.Alert.Detail).Replace(text),
 		Level:      level,
 		CollapseID: e.Host + "/" + e.Alert.Service + "/" + string(e.Alert.Kind),
+		WakesApp:   e.Resolved && e.Alert.Kind == NeedsApproval,
 		Data: map[string]string{
 			"host":    e.Host,
 			"service": e.Alert.Service,
