@@ -23,6 +23,7 @@ struct KeyBar: View {
     let keys: [RemoteKey]
     let held: Set<RemoteKey>
     let press: (RemoteKey) -> Void
+    var paste: ((String) -> Void)?
     @GestureState private var repeating: RemoteKey?
     @State private var repeatedAt = Date.distantPast
 
@@ -48,6 +49,12 @@ struct KeyBar: View {
                 )
                 .accessibilityLabel(key.title)
                 .accessibilityAddTraits(held.contains(key) ? .isSelected : [])
+            }
+            if let paste {
+                // iOS asks before each paste when this button is part of a glass toolbar.
+                PasteButton(payloadType: String.self) { paste($0.joined(separator: "\n")) }
+                    .labelStyle(.iconOnly)
+                    .tint(Color(white: 0.13))
             }
         }
         .task(id: repeating) {

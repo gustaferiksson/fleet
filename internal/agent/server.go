@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"iter"
 	"log"
 	"net/http"
 	"os"
@@ -55,11 +56,11 @@ type Server struct {
 	keyset     keys.Set
 	enrollment enrollment
 	streams    map[string]*eventStream
-	follows    map[*logFollow]struct{}
+	follows    map[*follower]struct{}
 	samples    sampleHistory
 }
 
-type logFollow struct {
+type follower struct {
 	key    keys.Key
 	cancel context.CancelFunc
 }
@@ -75,7 +76,7 @@ func NewServer(opts Options) (*Server, error) {
 		verifier: sign.NewVerifier(opts.SPKIID, opts.Now),
 		keyset:   keyset,
 		streams:  map[string]*eventStream{},
-		follows:  map[*logFollow]struct{}{},
+		follows:  map[*follower]struct{}{},
 		samples:  loadSamples(filepath.Join(opts.StateDir, samplesFile)),
 	}, nil
 }
@@ -93,6 +94,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /approvals", s.handleApprovalSettings)
 	mux.HandleFunc("GET /display", s.handleDisplay)
 	mux.HandleFunc("PUT /display", s.handleSetDisplay)
+	mux.HandleFunc("GET /clipboard", s.handleClipboard)
+	mux.HandleFunc("PUT /clipboard", s.handleSetClipboard)
 	mux.HandleFunc("PUT /keyset", s.handlePutKeyset)
 	mux.HandleFunc("POST /enroll", s.handleEnroll)
 	return mux
@@ -192,57 +195,58 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	if follow {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, followDuration)
-		defer cancel()
-
-		f := &logFollow{key: key, cancel: cancel}
-		if !s.openFollow(f) {
-			http.Error(w, "too many log follows", http.StatusTooManyRequests)
+		var end func()
+		ctx, end, ok = s.openFollow(ctx, key)
+		if !ok {
+			http.Error(w, "too many follows", http.StatusTooManyRequests)
 			return
 		}
-		defer func() {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			delete(s.follows, f)
-		}()
+		defer end()
 	}
 
-	s.streamLogs(ctx, w, id, lines, follow)
+	stream(w, "logs "+id, s.opts.Host.Logs(ctx, id, lines, follow), follow)
 }
 
-func (s *Server) openFollow(f *logFollow) bool {
+func (s *Server) openFollow(ctx context.Context, key keys.Key) (following context.Context, end func(), ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if len(s.follows) >= maxFollows {
-		return false
+		return nil, nil, false
 	}
+
+	following, cancel := context.WithTimeout(ctx, followDuration)
+	f := &follower{key: key, cancel: cancel}
 	s.follows[f] = struct{}{}
-	if current, found := s.keyset.Find(f.key.ID); !found || current.Role != f.key.Role {
-		f.cancel()
+	if current, found := s.keyset.Find(key.ID); !found || current.Role != key.Role {
+		cancel()
 	}
-	return true
+	return following, func() {
+		cancel()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.follows, f)
+	}, true
 }
 
-func (s *Server) streamLogs(ctx context.Context, w http.ResponseWriter, id string, lines int, follow bool) {
+func stream[T any](w http.ResponseWriter, name string, items iter.Seq2[T, error], follow bool) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	encoder := json.NewEncoder(w)
 	flusher := http.NewResponseController(w)
 	started := false
 
-	for line, err := range s.opts.Host.Logs(ctx, id, lines, follow) {
+	for item, err := range items {
 		if err != nil && !started {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		if err != nil {
-			log.Printf("logs %s: %v", id, err)
+			log.Printf("%s: %v", name, err)
 			return
 		}
 
 		started = true
-		if encoder.Encode(line) != nil {
+		if encoder.Encode(item) != nil {
 			return
 		}
 		if follow {

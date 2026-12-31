@@ -52,7 +52,7 @@ private struct SessionKeyBar: View {
     let session: ScreenSession
 
     var body: some View {
-        KeyBar(keys: RemoteKey.allCases, held: session.held, press: session.press)
+        KeyBar(keys: RemoteKey.allCases, held: session.held, press: session.press, paste: session.isOpen ? session.paste : nil)
     }
 }
 

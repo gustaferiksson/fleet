@@ -12,6 +12,9 @@ struct ScreenView: View {
     let address: String
     let signIn: SignIn
     let context: LAContext
+    let isAway: Bool
+    let canPaste: Bool
+    let paste: (String) async throws -> Void
     let signInRejected: () -> Void
     @Environment(HostStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
@@ -23,6 +26,7 @@ struct ScreenView: View {
     @State private var isResizing = false
     @State private var resizedAt = Date.distantPast
     @State private var resizeFailure: String?
+    @State private var pasteFailure: String?
     @AppStorage("screenTrackpad") private var isTrackpad = false
 
     var body: some View {
@@ -62,14 +66,21 @@ struct ScreenView: View {
         } message: {
             Text(resizeFailure ?? "")
         }
+        .alert("Couldn\u{2019}t Paste", isPresented: Binding(get: { pasteFailure != nil }, set: { if !$0 { pasteFailure = nil } })) {
+        } message: {
+            Text(pasteFailure ?? "")
+        }
         .navigationTitle(host.displayName)
         .toolbarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .persistentSystemOverlays(.hidden)
-        .onChange(of: scenePhase) { attempt.isInBackground = scenePhase == .background }
+        .onChange(of: isAway) { attempt.isInBackground = isAway }
+        .onChange(of: scenePhase) { session.picture.setVisible(scenePhase != .background) }
         .task(id: attempt) { await connect() }
+        .onChange(of: canPaste, initial: true) { session.paste = canPaste ? { send($0) } : nil }
+        .onDisappear { session.paste = nil }
         .task(id: session.isOpen) {
             guard session.isOpen else { return }
             display = try? await store.display(of: host)
@@ -105,6 +116,17 @@ struct ScreenView: View {
             }
             resizedAt = .now
             isResizing = false
+        }
+    }
+
+    private func send(_ text: String) {
+        Task {
+            do {
+                try await paste(text)
+                session.pressPaste()
+            } catch {
+                pasteFailure = error.localizedDescription
+            }
         }
     }
 

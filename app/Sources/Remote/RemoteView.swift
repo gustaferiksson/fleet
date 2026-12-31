@@ -2,6 +2,7 @@
 import LocalAuthentication
 import NIOSSH
 import SwiftUI
+import UniformTypeIdentifiers
 
 nonisolated struct SignIn: Sendable {
     let username: String
@@ -21,6 +22,7 @@ struct RemoteView: View {
 
     @Environment(HostStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     let host: Host
     let session: RemoteSession
     @AppStorage private var username: String
@@ -31,6 +33,10 @@ struct RemoteView: View {
     @State private var wasRejected = false
     @State private var isSubmitted = false
     @State private var error: String?
+    @State private var clipboardKey: (any SigningKey)?
+    @State private var pasted: String?
+    @State private var isAway = false
+    @State private var extraTime = UIBackgroundTaskIdentifier.invalid
 
     init(host: Host, session: RemoteSession) {
         self.host = host
@@ -47,7 +53,7 @@ struct RemoteView: View {
             } else if let signIn {
                 switch session {
                 case .screen:
-                    ScreenView(host: host, address: address, signIn: signIn, context: context, signInRejected: reject)
+                    ScreenView(host: host, address: address, signIn: signIn, context: context, isAway: isAway, canPaste: clipboardKey != nil, paste: paste, signInRejected: reject)
                         .id(attempt)
                 case .terminal(let hostKeys, let isMac):
                     TerminalScreen(
@@ -67,6 +73,8 @@ struct RemoteView: View {
         .navigationTitle(host.displayName)
         .toolbarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .task(id: isAway ? nil : attempt) { await followClipboard() }
+        .task(id: scenePhase) { await followScene() }
         .sheet(isPresented: $isAsking, onDismiss: finishAsking) {
             SignInForm(host: host, offersKey: session != .screen, wasRejected: wasRejected, username: username, submit: submit)
         }
@@ -78,6 +86,53 @@ struct RemoteView: View {
         guard let hostKeys else { return "\(host.displayName) needs Fleet 0.8.7 or later for SSH. Hosts update themselves within two days." }
         guard hostKeys.isEmpty else { return nil }
         return isMac ? Self.remoteLoginIsOff : "SSH is not running on \(host.displayName)."
+    }
+
+    // iOS lets an app run for about 30 s after it is left.
+    private func followScene() async {
+        guard scenePhase == .background else {
+            isAway = false
+            return
+        }
+
+        let time = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(extraTime) }
+        extraTime = time
+        defer { UIApplication.shared.endBackgroundTask(time) }
+        try? await Task.sleep(for: .seconds(20))
+        guard !Task.isCancelled else { return }
+        isAway = true
+        try? await Task.sleep(for: .seconds(1))
+    }
+
+    private func paste(_ text: String) async throws {
+        guard let clipboardKey else { return }
+        pasted = text
+        try await AgentClient(address: host.address, spkiId: host.spkiId).setClipboard(Clipboard(text: text), signedBy: clipboardKey)
+    }
+
+    private func followClipboard() async {
+        if case .terminal(_, isMac: false) = session { return }
+        guard !isAway, signIn != nil, let key = try? await store.actionKey(reason: "Share the clipboard with \(host.displayName).", context: context) else { return }
+
+        while !Task.isCancelled {
+            do {
+                for try await clipboard in try await AgentClient(address: host.address, spkiId: host.spkiId).clipboard(signedBy: key) {
+                    clipboardKey = key
+                    guard clipboard.text != pasted else {
+                        pasted = nil
+                        continue
+                    }
+                    // Universal Clipboard would send the text back to a Mac that has it already.
+                    if !clipboard.text.isEmpty { UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: clipboard.text]], options: [.localOnly: true]) }
+                }
+            } catch is URLError {
+            } catch is DecodingError {
+            } catch let error as AgentError where [429, 500].contains(error.status) {
+            } catch {
+                return
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
     }
 
     private func reject() {
