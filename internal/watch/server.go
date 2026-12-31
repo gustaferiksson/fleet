@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/gustaferiksson/fleet/internal/apns"
 	"github.com/gustaferiksson/fleet/internal/keys"
+	"github.com/gustaferiksson/fleet/internal/lan"
 	"github.com/gustaferiksson/fleet/internal/sign"
 )
 
@@ -46,6 +48,7 @@ type Server struct {
 	state      state
 	lastPoll   time.Time
 	sending    bool
+	passing    map[netip.Addr]bool
 	history    []HistoryEntry
 	enrollment window
 }
@@ -98,6 +101,7 @@ func NewServer(opts Options, spkiID string, push Pusher) (*Server, error) {
 		push:      push,
 		state:     st,
 		history:   history,
+		passing:   map[netip.Addr]bool{},
 
 		hostsChanged:    make(chan struct{}, 1),
 		watchersChanged: make(chan struct{}, 1),
@@ -116,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /watchers", s.handlePutList)
 	mux.HandleFunc("GET /watchers/signed", s.handleSignedList)
 	mux.HandleFunc("GET /history", s.handleHistory)
+	mux.HandleFunc("POST /ssh", s.handleSSH)
 	mux.HandleFunc("GET /keyset", s.handleKeyset)
 	mux.HandleFunc("PUT /keyset", s.handlePutKeyset)
 	mux.HandleFunc("POST /devices", s.handleDevice)
@@ -166,7 +171,7 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	for _, h := range s.state.Hosts {
 		st := s.state.HostStates[h.Name]
 		view := hostView{Peer: h, State: st.overall(now), LastSeen: st.LastSeen, Alerts: append([]Alert{}, st.Alerts...)}
-		if h.Quiet && view.State == "unreachable" {
+		if h.Quiet && view.State == "unreachable" && !st.isLocked() {
 			view.State = "asleep"
 			view.Alerts = slices.DeleteFunc(view.Alerts, func(a Alert) bool { return a.Kind == Unreachable })
 		}
@@ -277,6 +282,9 @@ func validatePeers(hosts []Peer) error {
 		}
 		if raw, err := base64.RawURLEncoding.DecodeString(h.SPKI); err != nil || len(raw) != 32 {
 			return fmt.Errorf("host %s: spki must be a base64url SHA-256", h.Name)
+		}
+		if _, err := lan.Broadcast(h.Unlock.Address); h.Unlock.Address.IsValid() && err != nil {
+			return fmt.Errorf("host %s: unlock %w", h.Name, err)
 		}
 	}
 	return nil

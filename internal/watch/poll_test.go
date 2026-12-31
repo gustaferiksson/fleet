@@ -30,6 +30,7 @@ type fakeAgent struct {
 	verifier *sign.Verifier
 	server   *httptest.Server
 	state    string
+	isAway   bool
 	events   chan string
 
 	mu     sync.Mutex
@@ -49,6 +50,10 @@ func newFakeAgent(t *testing.T, keyset keys.Set, now func() time.Time) (*fakeAge
 }
 
 func (a *fakeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if a.isAway {
+		panic(http.ErrAbortHandler)
+	}
+
 	a.mu.Lock()
 	keyset := a.keyset
 	a.mu.Unlock()

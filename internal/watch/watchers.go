@@ -34,6 +34,7 @@ type health struct {
 	KeysetVersion int       `json:"keysetVersion"`
 	WatchersTime  int64     `json:"watchersTime"`
 	HostsTime     int64     `json:"hostsTime"`
+	NeedsUnlock   []string  `json:"needsUnlock,omitempty"`
 }
 
 type watcherState struct {
@@ -88,6 +89,13 @@ func (s *Server) healthLocked() health {
 		senderSeen = 0
 	}
 
+	var needsUnlock []string
+	for _, host := range s.state.Hosts {
+		if s.state.HostStates[host.Name].isLocked() {
+			needsUnlock = append(needsUnlock, host.SPKI)
+		}
+	}
+
 	return health{
 		Name:          s.opts.Name,
 		Primary:       len(before) == 0,
@@ -97,6 +105,7 @@ func (s *Server) healthLocked() health {
 		KeysetVersion: s.state.Keyset.Version,
 		WatchersTime:  cmp.Or(s.state.WatchersRequest, &signedRequest{}).Time,
 		HostsTime:     cmp.Or(s.state.HostsRequest, &signedRequest{}).Time,
+		NeedsUnlock:   needsUnlock,
 	}
 }
 

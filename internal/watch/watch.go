@@ -20,6 +20,7 @@ import (
 
 	"github.com/gustaferiksson/fleet/internal/apns"
 	"github.com/gustaferiksson/fleet/internal/keys"
+	"github.com/gustaferiksson/fleet/internal/lan"
 )
 
 const (
@@ -43,6 +44,7 @@ type Options struct {
 	APNsKeyID   string
 	Primary     *Peer
 	Now         func() time.Time
+	Dial        lan.DialFunc
 }
 
 func Run(ctx context.Context, opts Options) error {

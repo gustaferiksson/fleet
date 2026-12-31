@@ -45,10 +45,12 @@ func (s *Server) Poll(ctx context.Context) {
 	wg.Wait()
 
 	for i, host := range hosts {
-		s.notify(ctx, s.observeHost(host, func(st *hostState, now time.Time) []Event { return st.observe(host.Name, statuses[i], now) }))
-		if statuses[i] != nil {
-			s.pushKeyset(ctx, host, statuses[i].KeysetVersion)
+		if statuses[i] == nil {
+			s.notify(ctx, s.miss(ctx, host, false))
+			continue
 		}
+		s.notify(ctx, s.observeHost(host, func(st *hostState, now time.Time) []Event { return st.observe(host.Name, statuses[i], now) }))
+		s.pushKeyset(ctx, host, statuses[i].KeysetVersion)
 	}
 }
 
@@ -70,8 +72,14 @@ func (s *Server) observeHost(host Peer, observe func(st *hostState, now time.Tim
 		return nil
 	}
 
-	now := s.opts.Now()
+	now, bootID := s.opts.Now(), st.BootID
 	events := observe(st, now)
+	if st.knocked && st.Failures == 0 {
+		st.knocked, st.knockAt = false, now.Add(host.sleepPause())
+	}
+	if st.BootID != bootID {
+		st.knockAt = time.Time{}
+	}
 	events = slices.DeleteFunc(events, func(e Event) bool { return st.floods(e.Alert.Kind, now) })
 	if host.Quiet {
 		events = slices.DeleteFunc(events, func(e Event) bool { return e.Alert.Kind == Unreachable })

@@ -199,6 +199,7 @@ func runWatch(ctx context.Context, p paths) error {
 		APNsKeyID:   cfg.Watch.APNsKeyID,
 		Primary:     cfg.Watch.Primary,
 		Now:         time.Now,
+		Dial:        new(net.Dialer).DialContext,
 	})
 }
 
