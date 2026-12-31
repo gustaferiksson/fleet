@@ -7,6 +7,7 @@ struct Approvals: Codable, Equatable {
         let text: [String]
         let buttons: [String]
         let needsPassword: Bool
+        var isReport: Bool? = nil
     }
 
     let trusted: Bool

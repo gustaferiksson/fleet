@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,6 +35,7 @@ type Dialog struct {
 	Text          []string `json:"text"`
 	Buttons       []string `json:"buttons"`
 	NeedsPassword bool     `json:"needsPassword"`
+	IsReport      bool     `json:"isReport,omitempty"`
 }
 
 type State struct {
@@ -179,7 +181,14 @@ func (r *Relay) update(state State, helper io.Writer) {
 	defer r.mu.Unlock()
 
 	idleFrom := map[string]time.Time{}
-	for _, dialog := range state.Dialogs {
+	for i, dialog := range state.Dialogs {
+		// macOS says that an app or the Mac crashed: Ignore, and Report… to send the details to Apple.
+		isReport := dialog.App == "" && slices.Contains(dialog.Buttons, "Ignore") && slices.ContainsFunc(dialog.Buttons, func(b string) bool { return strings.HasPrefix(b, "Report") })
+		if isReport {
+			state.Dialogs[i].IsReport = true
+			continue
+		}
+
 		from, known := r.idleFrom[dialog.ID]
 		if !known {
 			from = time.Now()

@@ -169,7 +169,7 @@ struct HostsView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     notices
                     ForEach(store.hosts) { host in
-                        ForEach(store.approvals[host.id]?.dialogs ?? []) { dialog in
+                        ForEach((store.approvals[host.id]?.dialogs ?? []).filter { $0.isReport != true }) { dialog in
                             ApprovalCard(host: host, dialog: dialog, showsHost: true)
                                 .frame(maxWidth: 680)
                         }

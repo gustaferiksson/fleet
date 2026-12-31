@@ -273,6 +273,8 @@ final class HostStore {
         }
         guard !Task.isCancelled, current != approvals else { return }
 
+        let known = Set(approvals.values.flatMap(\.dialogs).map(\.id))
+        closedDialogs.formUnion(current.values.flatMap(\.dialogs).filter { $0.isReport == true && !known.contains($0.id) }.map(\.id))
         approvals = current
     }
 
@@ -291,7 +293,7 @@ final class HostStore {
     func health(of host: Host) -> HostHealth {
         if let reboot = reboots[host.name], reboot.deadline > .now { return .rebooting }
         if isOffline, !isConnected { return .offline }
-        let isWaiting = approvals[host.id].map { !$0.dialogs.isEmpty }
+        let isWaiting = approvals[host.id].map { $0.dialogs.contains { $0.isReport != true } }
 
         if let overview = overviews[host.spkiId] {
             if overview.state == .asleep { return .asleep }
