@@ -102,8 +102,16 @@ func restartMiniDisplay(uid int, size string) error {
 	if out, err := exec.Command("/usr/bin/defaults", "write", "minidisplay", "resolution", size).CombinedOutput(); err != nil {
 		return fmt.Errorf("saving the resolution: %w: %s", err, out)
 	}
-	if out, err := exec.Command("/bin/launchctl", "kickstart", "-k", fmt.Sprintf("gui/%d/homebrew.mxcl.minidisplay", uid)).CombinedOutput(); err != nil {
-		return fmt.Errorf("restarting MiniDisplay: %w: %s", err, out)
+
+	// Homebrew 7 renamed its services, and one started before that keeps the old name.
+	var err error
+	for _, service := range []string{"sh.brew.minidisplay", "homebrew.mxcl.minidisplay"} {
+		var out []byte
+		out, err = exec.Command("/bin/launchctl", "kickstart", "-k", fmt.Sprintf("gui/%d/%s", uid, service)).CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		err = fmt.Errorf("restarting MiniDisplay: %w: %s", err, out)
 	}
-	return nil
+	return err
 }
