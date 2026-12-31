@@ -54,6 +54,7 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 		Metrics:  metrics,
 
 		SSHHostKeys: agent.SSHHostKeys(),
+		Networks:    networks(),
 	}, nil
 }
 
