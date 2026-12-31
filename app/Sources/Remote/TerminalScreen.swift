@@ -178,6 +178,8 @@ final class RemoteTerminal: TerminalViewDelegate {
     }
 
     func paste(_ text: String) {
+        // Otherwise a text could end the bracketed paste itself, and its next line would run.
+        let text = text.replacing("\u{1B}", with: "")
         view.send(txt: view.getTerminal().bracketedPasteMode ? "\u{1B}[200~" + text + "\u{1B}[201~" : text)
     }
 

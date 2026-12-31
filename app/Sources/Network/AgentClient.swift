@@ -42,7 +42,6 @@ struct AgentClient {
         return try await stream(request(method: "GET", path: components.string ?? "/logs", key: key), idleTimeout: follow ? 660 : 15)
     }
 
-    // Starts with an empty text, then sends each one that is copied.
     func clipboard(signedBy key: any SigningKey) async throws -> some AsyncSequence<Clipboard, any Error> {
         try await stream(request(method: "GET", path: "/clipboard", key: key), idleTimeout: 660)
     }

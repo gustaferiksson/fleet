@@ -47,6 +47,9 @@ func Help(uid int, sets bool) error {
 		}
 		for C.changeCount() == seen {
 			time.Sleep(watchInterval)
+			if owner, err := desktop.ConsoleUser(); err != nil || owner != uid {
+				return err
+			}
 		}
 		seen = C.changeCount()
 

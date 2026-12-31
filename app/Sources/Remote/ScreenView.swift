@@ -12,7 +12,9 @@ struct ScreenView: View {
     let address: String
     let signIn: SignIn
     let context: LAContext
-    let clipboardKey: (any SigningKey)?
+    let isAway: Bool
+    let canPaste: Bool
+    let paste: (String) async throws -> Void
     let signInRejected: () -> Void
     @Environment(HostStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
@@ -74,11 +76,11 @@ struct ScreenView: View {
         .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .persistentSystemOverlays(.hidden)
-        .task(id: scenePhase) { await followScene() }
+        .onChange(of: isAway) { attempt.isInBackground = isAway }
+        .onChange(of: scenePhase) { session.picture.setVisible(scenePhase != .background) }
         .task(id: attempt) { await connect() }
-        .onChange(of: clipboardKey != nil, initial: true) {
-            session.paste = clipboardKey.map { key in { paste($0, key: key) } }
-        }
+        .onChange(of: canPaste, initial: true) { session.paste = canPaste ? { send($0) } : nil }
+        .onDisappear { session.paste = nil }
         .task(id: session.isOpen) {
             guard session.isOpen else { return }
             display = try? await store.display(of: host)
@@ -117,31 +119,15 @@ struct ScreenView: View {
         }
     }
 
-    private func paste(_ text: String, key: any SigningKey) {
+    private func send(_ text: String) {
         Task {
             do {
-                try await AgentClient(address: host.address, spkiId: host.spkiId).setClipboard(Clipboard(text: text), signedBy: key)
+                try await paste(text)
                 session.pressPaste()
             } catch {
                 pasteFailure = error.localizedDescription
             }
         }
-    }
-
-    // iOS lets an app run for about 30 s after it is left.
-    private func followScene() async {
-        session.picture.setVisible(scenePhase != .background)
-        guard scenePhase == .background else {
-            attempt.isInBackground = false
-            return
-        }
-
-        let time = UIApplication.shared.beginBackgroundTask()
-        defer { UIApplication.shared.endBackgroundTask(time) }
-        try? await Task.sleep(for: .seconds(20))
-        guard !Task.isCancelled else { return }
-        attempt.isInBackground = true
-        try? await Task.sleep(for: .seconds(1))
     }
 
     private func connect() async {
