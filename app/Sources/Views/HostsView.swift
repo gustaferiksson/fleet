@@ -1,3 +1,4 @@
+import LocalAuthentication
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -6,6 +7,7 @@ enum Route: Hashable {
     case service(Host, Service)
     case logs(Host, service: String)
     case history
+    case processes(Host, isMac: Bool)
     #if os(iOS)
     case remote(Host, RemoteSession)
     #endif
@@ -39,6 +41,7 @@ struct HostsView: View {
     @State private var drag: Drag?
     @State private var isDragging = false
     @State private var error: String?
+    @State private var wakeError: String?
     @FocusState private var focusedHost: Host.ID?
     @AppStorage("groupsByTag") private var groupsByTag = false
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -61,6 +64,9 @@ struct HostsView: View {
             }
             .onChange(of: shownDialog?.id) { _, shown in
                 if shown == nil { store.closedDialogs.formUnion(openDialogs.map(\.id)) }
+            }
+            .alert("Wake Failed", isPresented: .init(get: { wakeError != nil }, set: { if !$0 { wakeError = nil } })) {} message: {
+                Text(wakeError ?? "")
             }
             .alert("Could Not Update Watchers", isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") {}
@@ -156,6 +162,7 @@ struct HostsView: View {
         case .service(let host, let service): ServiceDetailView(host: host, service: service)
         case .logs(let host, let service): LogsView(host: host, service: service)
         case .history: HistoryView()
+        case .processes(let host, let isMac): ProcessesView(host: host, isMac: isMac)
         #if os(iOS)
         case .remote(let host, let session): RemoteView(host: host, session: session)
         #endif
@@ -419,6 +426,9 @@ struct HostsView: View {
         .focused($focusedHost, equals: host.id)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
+            if store.canWake(host) {
+                Button("Wake", systemImage: "sun.max") { Task { await wake(host) } }
+            }
             Button(isSmall ? "Large Card" : "Small Card", systemImage: isSmall ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left") {
                 // UIKit clips the card to its old shape until the menu has closed, and SwiftUI has no callback for that.
                 CATransaction.setCompletionBlock {
@@ -488,7 +498,7 @@ struct HostsView: View {
     private func closeRemovedHosts() {
         path.removeAll { route in
             switch route {
-            case .host(let host), .service(let host, _), .logs(let host, _): !store.hosts.contains { $0.id == host.id }
+            case .host(let host), .service(let host, _), .logs(let host, _), .processes(let host, _): !store.hosts.contains { $0.id == host.id }
             #if os(iOS)
             case .remote(let host, _): !store.hosts.contains { $0.id == host.id }
             #endif
@@ -496,6 +506,16 @@ struct HostsView: View {
             }
         }
         if path.isEmpty { column = .sidebar }
+    }
+
+    private func wake(_ host: Host) async {
+        do {
+            try await store.wake(host)
+        } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
+            return
+        } catch {
+            wakeError = error.localizedDescription
+        }
     }
 
     private func pushLists() async {

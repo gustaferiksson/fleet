@@ -17,6 +17,9 @@ class DemoFleet {
     private var restarts: [String: Date] = [:]
     private var reboots: [String: Date] = [:]
     private var notifyAfter = 20
+    private var wakesAt: Date?
+    private var amped = Amped(keepAwake: true, lidClosed: false)
+    private var ended: Set<Int> = []
     private var dialogs = [
         Approvals.Dialog(id: "downloads", app: nil, text: ["\u{201C}node\u{201D} would like to access files in your Downloads folder."], buttons: ["Don\u{2019}t Allow", "Allow"], needsPassword: false),
     ]
@@ -33,11 +36,13 @@ class DemoFleet {
         defaults.set(try? JSONEncoder().encode(hosts), forKey: "hosts")
         defaults.set(try? JSONEncoder().encode([watcher]), forKey: "watchers")
         defaults.set(try? JSONEncoder().encode(keySet), forKey: "keyset")
+        let asleep = HostReading(status: shared.status(of: "notebook"), reachedAt: shared.start - 9_000, isReachable: false)
+        defaults.set(try? JSONEncoder().encode(["notebook": asleep]), forKey: "readings")
         return HostStore(defaults: defaults, demoKey: key)
     }
 
     func answer(method: String, path: String, host: String, service: String?, range: String?, headers: [String: String], body: Data) throws -> Data {
-        guard host != "notebook", !isRebooting(host) else { throw URLError(.cannotConnectToHost) }
+        guard !isAsleep(host), !isRebooting(host) else { throw URLError(.cannotConnectToHost) }
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -59,6 +64,24 @@ class DemoFleet {
         case ("POST", "/approvals"):
             let answer = try JSONDecoder().decode(ApprovalAnswer.self, from: body)
             dialogs.removeAll { $0.id == answer.id }
+        case ("GET", "/processes"):
+            return try encoder.encode(processes(on: host))
+        case ("POST", "/quit"):
+            let quit = try JSONDecoder.fleet.decode(QuitRequest.self, from: body)
+            // Xcode asks to save first.
+            guard quit.pid != 510 || quit.force else { throw AgentError(status: 202, message: "") }
+            ended.insert(quit.pid)
+        case ("GET", "/amped"):
+            guard host == "notebook" else { throw AgentError(status: 404, message: "Amped is not installed") }
+            return try encoder.encode(amped)
+        case ("PUT", "/amped"):
+            let change = try JSONDecoder().decode(AmpedChange.self, from: body)
+            amped = Amped(keepAwake: change.keepAwake ?? amped.keepAwake, lidClosed: change.lidClosed ?? amped.lidClosed)
+            return try encoder.encode(amped)
+        case ("POST", "/wake"):
+            wakesAt = .now + 5
+        case ("POST", "/awake"):
+            break
         case ("POST", "/reboot"):
             reboots[host] = .now
         case ("GET", "/health"):
@@ -84,6 +107,10 @@ class DemoFleet {
         return try encoder.encode(LogLine(time: .now, priority: 6, message: message)) + Data("\n".utf8)
     }
 
+    private func isAsleep(_ host: String) -> Bool {
+        host == "notebook" && wakesAt ?? .distantFuture > .now
+    }
+
     private func isRebooting(_ host: String) -> Bool {
         reboots[host].map { $0 > .now - 8 } ?? false
     }
@@ -100,8 +127,8 @@ class DemoFleet {
         } else {
             [HostAlert]()
         }
-        let state: WatchedHost.State = if peer.name == "notebook" { .asleep } else if isRebooting(peer.name) { .rebooting } else { alerts.isEmpty ? .ok : .degraded }
-        let lastSeen = peer.name == "notebook" ? start - 9_000 : .now
+        let state: WatchedHost.State = if isAsleep(peer.name) { .asleep } else if isRebooting(peer.name) { .rebooting } else { alerts.isEmpty ? .ok : .degraded }
+        let lastSeen = isAsleep(peer.name) ? start - 9_000 : .now
 
         return WatchedHost(name: peer.name, addr: peer.addr, spki: peer.spki, group: peer.group, device: peer.device, quiet: peer.quiet, label: peer.label ?? "", state: state, lastSeen: lastSeen, alerts: alerts)
     }
@@ -128,6 +155,7 @@ class DemoFleet {
         let machine: (os: String, model: String, uptime: TimeInterval, cores: Int, cpu: ClosedRange<Double>, memory: (Int64, Int64), disk: (Int64, Int64)) = switch host {
         case "birdhouse": ("Debian GNU/Linux 13 (trixie)", "Raspberry Pi Zero 2 W Rev 1.0", 96_000, 4, 18...31, (gibibyte * 21 / 100, gibibyte / 2), (9 * gigabyte, 32 * gigabyte))
         case "studio": ("macOS 27.2", "Mac16,10", 1_900_000, 10, 4...12, (11 * gibibyte, 16 * gibibyte), (212 * gigabyte, 494 * gigabyte))
+        case "notebook": ("macOS 27.2", "Mac15,6", 440_000, 11, 18...27, (12 * gibibyte, 18 * gibibyte), (318 * gigabyte, 494 * gigabyte))
         case "vega": ("openSUSE Leap 16.0", "ThinkCentre M720q", 260_000, 6, 3...9, (9 * gibibyte, 16 * gibibyte), (420 * gigabyte, 500 * gigabyte))
         default: ("Ubuntu 26.04 LTS", "ThinkCentre M720q", 1_120_000, 6, 8...22, (13 * gibibyte, 32 * gibibyte), (610 * gigabyte, 1_000 * gigabyte))
         }
@@ -138,7 +166,9 @@ class DemoFleet {
             bootTime: reboots[host].map { $0 + 8 } ?? start - machine.uptime, load1: cpu / 100 * Double(machine.cores), cpu: HostStatus.CPU(percent: cpu, cores: machine.cores),
             memory: HostStatus.Usage(usedBytes: machine.memory.0, totalBytes: machine.memory.1),
             disk: HostStatus.Disk(path: "/", usedBytes: machine.disk.0, totalBytes: machine.disk.1),
-            keysetVersion: 1, services: services(on: host, bootedAgo: machine.uptime), needsApproval: host == "studio" ? !dialogs.isEmpty : nil
+            keysetVersion: 1, services: services(on: host, bootedAgo: machine.uptime), needsApproval: host == "studio" ? !dialogs.isEmpty : nil,
+            battery: host == "notebook" ? HostStatus.Battery(percent: 69, state: "charging") : nil,
+            networks: [HostStatus.Network(mac: "02:00:5e:10:20:30", address: "192.168.1.20/24", wakes: true)]
         )
     }
 
@@ -160,6 +190,28 @@ class DemoFleet {
                 disk: disk + 2 * Double(index) / Double(count)
             )
         }
+    }
+
+    private func processes(on host: String) -> RunningProcesses {
+        let isMac = host == "notebook" || host == "studio"
+        let apps: [(name: String, cpu: Double, megabytes: Int64)] = [
+            ("Xcode", 14, 3_100), ("Safari", 6, 2_400), ("Photos", 3, 910), ("Music", 2, 420), ("Terminal", 1, 180), ("Mail", 0.6, 360), ("Messages", 0.2, 240), ("Calendar", 0.1, 150), ("Finder", 0.1, 130), ("Notes", 0, 120),
+        ]
+        let processes: [(name: String, cpu: Double, megabytes: Int64, user: String, service: String?, isProtected: Bool)] = isMac ? [
+            ("swift-frontend", 5, 640, "tester", nil, false), ("WindowServer", 4, 780, "_windowserver", nil, true), ("transcode", 3, 310, "tester", nil, false), ("kernel_task", 2, 540, "root", nil, true),
+            ("mds_stores", 1, 220, "root", nil, false), ("coreaudiod", 0.6, 45, "_coreaudiod", nil, false), ("fleet", 0.1, 28, "root", nil, true), ("sshd", 0, 9, "root", nil, true), ("zsh", 0, 5, "tester", nil, false),
+        ] : [
+            ("immich", 7, 1_200, "root", "immich-server.service", false), ("postgres", 3, 860, "root", "immich-postgres.service", false), ("granian", 2, 540, "root", "paperless.service", false), ("caddy", 1, 62, "root", "caddy.service", false),
+            ("tailscaled", 0.4, 58, "root", "tailscaled.service", true), ("fleet", 0.1, 26, "fleet", "fleet-agent.service", true), ("systemd", 0, 14, "root", nil, true), ("sshd", 0, 8, "root", "sshd.service", true), ("bash", 0, 3, "ops", nil, false),
+        ]
+
+        let open = apps.enumerated().map { index, app in
+            HostProcess(pid: 510 + index, start: start - 11_520, name: app.name, user: "tester", cpu: app.cpu * .random(in: 0.8...1.2), memoryBytes: app.megabytes * 1_000_000, service: nil, protected: false)
+        }
+        let running = processes.enumerated().map { index, process in
+            HostProcess(pid: 610 + index, start: start - 96_000, name: process.name, user: process.user, cpu: process.cpu * .random(in: 0.8...1.2), memoryBytes: process.megabytes * 1_000_000, service: process.service, protected: process.isProtected)
+        }
+        return RunningProcesses(processes: ((isMac ? open : []) + running).filter { !ended.contains($0.pid) }, apps: isMac ? open.filter { !ended.contains($0.pid) } : nil)
     }
 
     private func services(on host: String, bootedAgo uptime: TimeInterval) -> [Service] {

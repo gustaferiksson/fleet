@@ -176,7 +176,7 @@ extension DeviceModel {
     }
 
     func photo(health: HostHealth) -> String {
-        self == .macBookPro14 && health == .asleep ? "\(rawValue)-asleep" : rawValue
+        self == .macBookPro14 && [.asleep, .waking].contains(health) ? "\(rawValue)-asleep" : rawValue
     }
 }
 
@@ -184,7 +184,7 @@ extension HostHealth {
     var needsAttention: Bool {
         switch self {
         case .failing, .needsApproval, .unreachable: true
-        case .ok, .asleep, .rebooting, .offline, .unknown: false
+        case .ok, .asleep, .waking, .rebooting, .offline, .unknown: false
         }
     }
 
@@ -195,6 +195,7 @@ extension HostHealth {
         case .needsApproval: "Needs approval"
         case .unreachable: "Unreachable"
         case .asleep: "Asleep"
+        case .waking: "Waking"
         case .rebooting: "Rebooting"
         case .offline: "Not Connected"
         case .unknown: "Checking"
@@ -208,6 +209,7 @@ extension HostHealth {
         case .needsApproval: "questionmark.circle.fill"
         case .unreachable: "exclamationmark.circle.fill"
         case .asleep: "moon.fill"
+        case .waking: "sun.max.fill"
         case .rebooting: "arrow.clockwise"
         case .offline: "wifi.slash"
         case .unknown: "clock"
@@ -219,7 +221,7 @@ extension HostHealth {
         case .ok: .green
         case .failing, .needsApproval: Color(.caution)
         case .unreachable: Color(.alarm)
-        case .asleep, .rebooting, .offline, .unknown: .gray
+        case .asleep, .waking, .rebooting, .offline, .unknown: .gray
         }
     }
 }

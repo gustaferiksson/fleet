@@ -22,11 +22,17 @@ struct HostTile: View {
                 .frame(maxWidth: isRow ? nil : .infinity)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(summary.host.displayName)
-                    .font(isSmall ? .headline : .system(size: nameSize, weight: .bold))
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                    .truncationMode(.middle)
-                    .accessibilityValue(health == .ok ? health.title : "")
+                HStack(spacing: 6) {
+                    Text(summary.host.displayName)
+                        .font(isSmall ? .headline : .system(size: nameSize, weight: .bold))
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .truncationMode(.middle)
+                        .accessibilityValue(health == .ok ? health.title : "")
+                    if summary.isReporting, let battery = summary.status?.battery {
+                        Spacer(minLength: 0)
+                        BatteryIcon(battery: battery, scale: 0.85)
+                    }
+                }
 
                 HostIssue(summary: summary)
                     .font(isSmall ? .subheadline : .system(size: specSize))

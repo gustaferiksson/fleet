@@ -84,6 +84,38 @@ struct AgentClient {
         return try JSONDecoder.fleet.decode(Display.self, from: data)
     }
 
+    func processes(signedBy key: any SigningKey) async throws -> RunningProcesses {
+        let data = try await send(request(method: "GET", path: "/processes", key: key))
+        return try JSONDecoder.fleet.decode(RunningProcesses.self, from: data)
+    }
+
+    // Returns false when it is still running after 5 s.
+    func quit(_ process: HostProcess, force: Bool, signedBy key: any SigningKey) async throws -> Bool {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let body = try encoder.encode(QuitRequest(pid: process.pid, start: process.start, force: force))
+        return try await answer(to: request(method: "POST", path: "/quit", body: body, key: key)).status != 202
+    }
+
+    func amped(signedBy key: any SigningKey) async throws -> Amped {
+        let data = try await send(request(method: "GET", path: "/amped", key: key))
+        return try JSONDecoder.fleet.decode(Amped.self, from: data)
+    }
+
+    func setAmped(_ change: AmpedChange, signedBy key: any SigningKey) async throws -> Amped {
+        let data = try await send(request(method: "PUT", path: "/amped", body: JSONEncoder().encode(change), key: key))
+        return try JSONDecoder.fleet.decode(Amped.self, from: data)
+    }
+
+    func wake(_ network: HostStatus.Network, signedBy key: any SigningKey) async throws {
+        let body = try JSONEncoder().encode(["mac": network.mac, "address": network.address])
+        _ = try await send(request(method: "POST", path: "/wake", body: body, key: key))
+    }
+
+    func stayAwake(seconds: Int, signedBy key: any SigningKey) async throws {
+        _ = try await send(request(method: "POST", path: "/awake", body: JSONEncoder().encode(["seconds": seconds]), key: key))
+    }
+
     func putKeySet(_ keySet: KeySet, signedBy key: any SigningKey) async throws {
         let body = try JSONEncoder().encode(keySet)
         _ = try await send(request(method: "PUT", path: "/keyset", body: body, key: key))
@@ -116,11 +148,15 @@ struct AgentClient {
     }
 
     func send(_ request: URLRequest) async throws -> Data {
-        // The agent takes up to 30 s to answer a dialog or to change the display.
-        let isSlow = ["POST /approvals", "PUT /display"].contains("\(request.httpMethod ?? "") \(request.url?.path ?? "")")
+        try await answer(to: request).data
+    }
+
+    private func answer(to request: URLRequest) async throws -> (data: Data, status: Int) {
+        // The agent takes up to 30 s to answer a dialog or to change the display, and up to 45 s to change Amped.
+        let isSlow = ["POST /approvals", "PUT /display", "PUT /amped"].contains("\(request.httpMethod ?? "") \(request.url?.path ?? "")")
         // A sleeping Mac wakes up within 8 s of the first contact.
         let isCheck = request.url?.path == "/status" || request.url?.path == "/health"
-        let session = makeSession(idleTimeout: isSlow ? 40 : isCheck ? 9 : 15)
+        let session = makeSession(idleTimeout: isSlow ? 50 : isCheck ? 9 : 15)
         defer { session.finishTasksAndInvalidate() }
 
         let (bytes, response) = try await session.bytes(for: request, delegate: PinnedSessionDelegate(pin: spkiId))
@@ -129,7 +165,7 @@ struct AgentClient {
         guard (200..<300).contains(status) else {
             throw AgentError(status: status, message: String(decoding: data.prefix(500), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        return data
+        return (data, status)
     }
 
     private func stream<Line: Decodable & SendableMetatype>(_ request: URLRequest, idleTimeout: TimeInterval) async throws -> some AsyncSequence<Line, any Error> {

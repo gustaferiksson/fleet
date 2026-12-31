@@ -41,7 +41,7 @@ struct HostSummary: Identifiable {
             return "\(problem) \(Duration.seconds(max(Date.now.timeIntervalSince(since), 1)).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1)))"
         case .offline:
             return lastSeenText ?? health.title
-        case .needsApproval, .unreachable, .asleep, .rebooting, .unknown:
+        case .needsApproval, .unreachable, .asleep, .waking, .rebooting, .unknown:
             return health.title
         }
     }
