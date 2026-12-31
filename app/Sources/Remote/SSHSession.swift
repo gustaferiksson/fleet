@@ -59,7 +59,34 @@ nonisolated struct SSHSession: Sendable {
         }
     }
 
-    func startShell(columns: Int, rows: Int) async throws {
+    // Nil from a host whose Fleet has only one shell for each user.
+    func terminals() async throws -> [Int]? {
+        try await run("/usr/local/bin/fleet shell --list")?.split(separator: "\n").compactMap { Int($0) }
+    }
+
+    func closeTerminal(_ number: Int) async throws -> Bool {
+        try await run("/usr/local/bin/fleet shell --close \(number)") != nil
+    }
+
+    private func run(_ command: String) async throws -> String? {
+        guard let connection = channel.parent else { throw SSHFailure.closed }
+
+        let opened = connection.eventLoop.makePromise(of: (any Channel).self)
+        let (output, continuation) = AsyncThrowingStream.makeStream(of: [UInt8].self, throwing: (any Error).self)
+        try await connection.eventLoop.submit {
+            try connection.pipeline.syncOperations.handler(type: NIOSSHHandler.self).createChannel(opened, channelType: .session) { channel, _ in
+                channel.eventLoop.makeCompletedFuture { try channel.pipeline.syncOperations.addHandler(ShellHandler(output: continuation)) }
+            }
+        }.get()
+        let done = "fleet-done"
+        try await opened.futureResult.get().triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: "\(command) 2>/dev/null && echo \(done)", wantReply: false))
+
+        let bytes = try await output.reduce(into: [UInt8]()) { $0 += $1 }
+        let text = String(decoding: bytes, as: UTF8.self)
+        return text.contains(done) ? text : nil
+    }
+
+    func startShell(_ number: Int, columns: Int, rows: Int) async throws {
         try await channel.triggerUserOutboundEvent(SSHChannelRequestEvent.PseudoTerminalRequest(
             wantReply: false, term: "xterm-256color",
             terminalCharacterWidth: columns, terminalRowHeight: rows, terminalPixelWidth: 0, terminalPixelHeight: 0,
@@ -68,7 +95,7 @@ nonisolated struct SSHSession: Sendable {
         // A Mac starts the shell without a character set of its own.
         try await channel.triggerUserOutboundEvent(SSHChannelRequestEvent.EnvironmentRequest(wantReply: false, name: "LC_CTYPE", value: "C.UTF-8"))
         // A host whose Fleet has no `shell` yet, or no Fleet there, gives a plain shell.
-        let command = #"/usr/local/bin/fleet shell 2>/dev/null || exec "$SHELL" -l"#
+        let command = #"/usr/local/bin/fleet shell \#(number == 1 ? "" : "\(number)") 2>/dev/null || exec "$SHELL" -l"#
         try await channel.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: command, wantReply: false))
         readMore()
     }

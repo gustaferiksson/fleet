@@ -17,6 +17,8 @@ struct TerminalScreen: View {
     @State private var terminal = RemoteTerminal()
     @State private var attempt = 0
     @State private var failure: String?
+    @State private var isClosing = false
+    @State private var closeFailed = false
 
     var body: some View {
         ZStack {
@@ -41,13 +43,38 @@ struct TerminalScreen: View {
                     }
             }
         }
+        .navigationSubtitle(terminal.numbers.count > 1 ? "Terminal \(terminal.number)" : "")
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if !terminal.numbers.isEmpty {
+                    Menu("Terminals", systemImage: "square.on.square") {
+                        Picker("Terminals", selection: Binding { terminal.number } set: { show($0) }) {
+                            ForEach(terminal.numbers, id: \.self) { Text("Terminal \($0)").tag($0) }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                        if let unused = (1...99).first(where: { !terminal.numbers.contains($0) }) {
+                            Button("New Terminal", systemImage: "plus") { show(unused) }
+                        }
+                        Button("Close Terminal \(terminal.number)", systemImage: "xmark", role: .destructive) { isClosing = true }
+                    }
+                    .disabled(!terminal.isConnected)
+                    .confirmationDialog("Close Terminal \(terminal.number) on \(title)?", isPresented: $isClosing, titleVisibility: .visible) {
+                        Button("Close Terminal", role: .destructive) {
+                            Task { closeFailed = await !terminal.close() }
+                        }
+                    } message: {
+                        Text("What runs in it stops.")
+                    }
+                }
                 Button(terminal.isTyping ? "Hide Keyboard" : "Show Keyboard", systemImage: terminal.isTyping ? "keyboard.chevron.compact.down" : "keyboard") {
                     terminal.isTyping.toggle()
                 }
                 .disabled(!terminal.isConnected)
             }
+        }
+        .alert("Terminal \(terminal.number) Did Not Close", isPresented: $closeFailed) {} message: {
+            Text("Type exit in it instead.")
         }
         .onChange(of: scenePhase) { previous, _ in
             guard previous == .background, !terminal.isPlainShell else { return }
@@ -55,6 +82,12 @@ struct TerminalScreen: View {
             attempt += 1
         }
         .task(id: attempt) { await run() }
+    }
+
+    private func show(_ number: Int) {
+        guard number != terminal.number else { return }
+        terminal.number = number
+        attempt += 1
     }
 
     private func run() async {
@@ -94,6 +127,8 @@ final class RemoteTerminal: TerminalViewDelegate {
     private(set) var isConnected = false
     private(set) var hasConnected = false
     private(set) var isControlHeld = false
+    private(set) var numbers: [Int] = []
+    var number = 1
     var isTyping = true {
         didSet {
             guard isTyping != oldValue else { return }
@@ -140,9 +175,6 @@ final class RemoteTerminal: TerminalViewDelegate {
             let connectedAt = ContinuousClock.now
             self.session = session
             replay = .expected
-            isConnected = true
-            hasConnected = true
-            _ = view.becomeFirstResponder()
             defer {
                 session.close()
                 self.session = nil
@@ -152,7 +184,15 @@ final class RemoteTerminal: TerminalViewDelegate {
 
             let hasExited: Bool
             do {
-                try await session.startShell(columns: view.getTerminal().cols, rows: view.getTerminal().rows)
+                if let running = try? await session.terminals() {
+                    if !hasConnected, let first = running.first, !running.contains(number) { number = first }
+                    numbers = Set(running + [number]).sorted()
+                }
+                try Task.checkCancellation()
+                isConnected = true
+                hasConnected = true
+                _ = view.becomeFirstResponder()
+                try await session.startShell(number, columns: view.getTerminal().cols, rows: view.getTerminal().rows)
                 for try await bytes in session.output {
                     isFeeding = true
                     view.receive(bytes)
@@ -166,13 +206,22 @@ final class RemoteTerminal: TerminalViewDelegate {
             }
 
             try Task.checkCancellation()
-            if hasExited, replay == .finished { return }
+            if hasExited, replay == .finished {
+                guard let running = try? await session.terminals(), let next = running.last(where: { $0 < number }) ?? running.first else { return }
+                number = next
+                continue
+            }
             guard connectedAt.duration(to: .now) > .seconds(3) else { throw SSHFailure.closed }
             if hasExited { return }
             guard isPlainShell else { continue }
             // What the lost shell switched on must not reach the new one: the second screen, mouse and focus reports, bracketed paste.
             view.feed(text: "\u{1B}[?1047l\u{1B}[?1000l\u{1B}[?1004l\u{1B}[?1006l\u{1B}[?2004l\u{1B}[!p\r\n")
         }
+    }
+
+    func close() async -> Bool {
+        guard let session else { return false }
+        return (try? await session.closeTerminal(number)) == true
     }
 
     func press(_ key: RemoteKey) {
