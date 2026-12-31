@@ -84,6 +84,21 @@ struct HostEditView: View {
                         : "Turn off for a laptop. It shows as asleep when it goes away.")
                 }
 
+                if !store.watchers.isEmpty, !addresses.isEmpty {
+                    Section {
+                        Toggle("Unlock After a Restart", isOn: Binding { host.unlock != nil } set: { host.unlock = $0 ? Host.Unlock(address: addresses[0]) : nil })
+                        if host.unlock != nil, addresses.count > 1 {
+                            Picker("Address", selection: $host.unlock) {
+                                ForEach(addresses, id: \.self) { address in
+                                    Text(address.prefix { $0 != "/" }).tag(Optional(Host.Unlock(address: address)))
+                                }
+                            }
+                        }
+                    } footer: {
+                        Text("Notifies you when this Mac waits for its FileVault password, so you can unlock it here. It needs Remote Login, Screen Sharing and an address that stays the same.")
+                    }
+                }
+
                 if let current = store.approvals[host.id]?.notifyAfter {
                     Section {
                         LabeledContent("Notify About Dialogs After") {
@@ -154,6 +169,12 @@ struct HostEditView: View {
                 }
             }
         }
+    }
+
+    private var addresses: [String] {
+        let status = store.readings[host.name]?.status
+        let current = status?.os.hasPrefix("macOS") == true ? status?.networks?.map(\.address) ?? [] : []
+        return current + [host.unlock?.address].compactMap(\.self).filter { !current.contains($0) }
     }
 
     private var groups: [String] {

@@ -17,11 +17,12 @@ struct WatchedHost: Codable {
     let device: String?
     let quiet: Bool?
     let label: String?
+    var unlock: Host.Unlock? = nil
     let state: State
     let lastSeen: Date?
     let alerts: [HostAlert]
 
-    var host: Host { Host(name: name, address: addr, spkiId: spki, group: group, device: device, quiet: quiet, label: label) }
+    var host: Host { Host(name: name, address: addr, spkiId: spki, group: group, device: device, quiet: quiet, label: label, unlock: unlock) }
 }
 
 // The request that last set a list on a watcher, or on the one it got the list from. A watcher that was broken into cannot sign one, so it cannot swap in a host of its own.
@@ -61,6 +62,7 @@ struct HostAlert: Codable, Hashable {
         if kind == "unreachable" { return "Unreachable" }
         if kind == "rebooted" { return "Rebooted" }
         if kind == "needs-approval" { return "Needs approval" }
+        if kind == "needs-unlock" { return "Locked" }
         if kind == "disk" { return "Disk \(detail ?? "") full" }
         if kind == "update-failed" { return "Update to \(detail ?? "a new version") failed" }
         return kind

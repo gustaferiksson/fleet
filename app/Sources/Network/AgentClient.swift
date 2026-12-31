@@ -116,6 +116,11 @@ struct AgentClient {
         _ = try await send(request(method: "POST", path: "/awake", body: JSONEncoder().encode(["seconds": seconds]), key: key))
     }
 
+    func logIn(username: String, password: String, signedBy key: any SigningKey) async throws {
+        let body = try JSONEncoder().encode(["username": username, "password": password])
+        _ = try await send(request(method: "POST", path: "/login", body: body, key: key))
+    }
+
     func putKeySet(_ keySet: KeySet, signedBy key: any SigningKey) async throws {
         let body = try JSONEncoder().encode(keySet)
         _ = try await send(request(method: "PUT", path: "/keyset", body: body, key: key))
@@ -152,11 +157,11 @@ struct AgentClient {
     }
 
     private func answer(to request: URLRequest) async throws -> (data: Data, status: Int) {
-        // The agent takes up to 30 s to answer a dialog or to change the display, and up to 45 s to change Amped.
-        let isSlow = ["POST /approvals", "PUT /display", "PUT /amped"].contains("\(request.httpMethod ?? "") \(request.url?.path ?? "")")
+        // The agent takes up to 30 s to answer a dialog or to change the display, 45 s to change Amped and 70 s to log in.
+        let isSlow = ["POST /approvals", "PUT /display", "PUT /amped", "POST /login"].contains("\(request.httpMethod ?? "") \(request.url?.path ?? "")")
         // A sleeping Mac wakes up within 8 s of the first contact.
         let isCheck = request.url?.path == "/status" || request.url?.path == "/health"
-        let session = makeSession(idleTimeout: isSlow ? 50 : isCheck ? 9 : 15)
+        let session = makeSession(idleTimeout: isSlow ? 80 : isCheck ? 9 : 15)
         defer { session.finishTasksAndInvalidate() }
 
         let (bytes, response) = try await session.bytes(for: request, delegate: PinnedSessionDelegate(pin: spkiId))

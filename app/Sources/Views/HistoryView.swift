@@ -120,6 +120,7 @@ struct HistoryRow: View {
         if event.resolved { return .ok }
         return switch event.kind {
         case "unreachable", "watcher-unreachable": .unreachable
+        case "needs-unlock": .locked
         case "rebooted": .rebooting
         default: .failing(1)
         }

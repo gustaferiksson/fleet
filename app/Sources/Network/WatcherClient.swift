@@ -54,6 +54,7 @@ struct Peer: Codable {
     var device: String?
     var quiet: Bool?
     var label: String?
+    var unlock: Host.Unlock?
 
-    var host: Host { Host(name: name, address: addr, spkiId: spki, group: group, device: device, quiet: quiet, label: label) }
+    var host: Host { Host(name: name, address: addr, spkiId: spki, group: group, device: device, quiet: quiet, label: label, unlock: unlock) }
 }

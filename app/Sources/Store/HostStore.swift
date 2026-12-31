@@ -7,6 +7,10 @@ import UIKit
 #endif
 
 struct Host: Codable, Hashable, Identifiable {
+    struct Unlock: Codable, Hashable {
+        let address: String
+    }
+
     let name: String
     let address: String
     let spkiId: String
@@ -14,6 +18,7 @@ struct Host: Codable, Hashable, Identifiable {
     var device: String?
     var quiet: Bool?
     var label: String?
+    var unlock: Unlock?
 
     var id: String { spkiId }
     var displayName: String { label.flatMap { $0.isEmpty ? nil : $0 } ?? name }
@@ -48,7 +53,7 @@ struct PendingReboot {
 }
 
 enum HostHealth: Equatable {
-    case ok, failing(Int), needsApproval, unreachable, asleep, waking, rebooting, offline, unknown
+    case ok, failing(Int), needsApproval, unreachable, locked, unlocking, loggingIn, asleep, waking, rebooting, offline, unknown
 }
 
 struct FleetHistory {
@@ -100,6 +105,7 @@ final class HostStore {
         didSet { defaults.set(try? JSONEncoder().encode(amped), forKey: "amped") }
     }
     private var waking: Set<Host.ID> = []
+    var unlocking: [Host.ID: HostHealth] = [:]
     private var isOffline = false
     var reboots: [String: PendingReboot] = [:]
     private(set) var needsHostPush: Bool {
@@ -226,17 +232,21 @@ final class HostStore {
         for send in sends where (try? await send.value) != nil { isSent = true }
         guard isSent else { throw StoreError("No other host is on the network of \(host.displayName).") }
 
+        guard try await hasAnswered(host, within: .seconds(60)) else { throw StoreError("\(host.displayName) did not wake up.") }
+        try? await AgentClient(address: host.address, spkiId: host.spkiId).stayAwake(seconds: 600, signedBy: key)
+    }
+
+    func hasAnswered(_ host: Host, within limit: Duration) async throws -> Bool {
         let client = AgentClient(address: host.address, spkiId: host.spkiId)
-        let deadline = ContinuousClock.now + .seconds(60)
-        while ContinuousClock.now < deadline {
+        let deadline = ContinuousClock.now + limit
+        while true {
             if let status = try? await client.status(signedBy: readKey()) {
-                try? await client.stayAwake(seconds: 600, signedBy: key)
                 readings[host.name] = HostReading(status: status, reachedAt: .now, isReachable: true)
-                return
+                return true
             }
+            guard ContinuousClock.now < deadline else { return false }
             try await Task.sleep(for: .seconds(2))
         }
-        throw StoreError("\(host.displayName) did not wake up.")
     }
 
     func summary(of host: Host) -> HostSummary {
@@ -249,7 +259,7 @@ final class HostStore {
             alerts: overviews[host.id]?.alerts ?? [],
             lastSeen: [overviews[host.id]?.lastSeen, readings[host.name]?.reachedAt].compactMap(\.self).max(),
             isReachable: readings[host.name]?.isReachable == true,
-            isLoading: readings[host.name] == nil && ![.asleep, .unreachable, .waking, .rebooting, .offline].contains(health)
+            isLoading: readings[host.name] == nil && ![.asleep, .unreachable, .locked, .unlocking, .waking, .rebooting, .offline].contains(health)
         )
     }
 
@@ -351,12 +361,14 @@ final class HostStore {
         if let reboot = reboots[host.name], reboot.deadline > .now { return .rebooting }
         if isOffline, !isConnected { return .offline }
         if waking.contains(host.id) { return .waking }
+        if let step = unlocking[host.id] { return step }
         let isWaiting = approvals[host.id].map { $0.dialogs.contains { $0.isReport != true } }
 
         // A watcher notices a woken host only at its next check.
         let hasJustAnswered = readings[host.name]?.isReachable == true && (readings[host.name]?.reachedAt ?? .distantPast) > .now - 60
         if let overview = overviews[host.spkiId], !hasJustAnswered || ![.asleep, .unreachable].contains(overview.state) {
             if overview.state == .asleep { return .asleep }
+            if overview.alerts.contains(where: { $0.kind == "needs-unlock" }) { return .locked }
             if overview.state == .unreachable { return host.quiet == true ? .asleep : .unreachable }
             if overview.state == .rebooting { return .rebooting }
             if overview.state == .unknown { return .unknown }
@@ -395,6 +407,7 @@ final class HostStore {
         for watcher in answering {
             guard let watched = try? await watcher.client.hosts(signedBy: readKey) else { continue }
             overviews = Dictionary(watched.map { ($0.spki, $0) }) { first, _ in first }
+            for host in hosts where overviews[host.spkiId]?.alerts.contains(where: { $0.kind == "needs-unlock" }) == true { reboots[host.name] = nil }
             await adoptLists(from: answering, signedBy: readKey)
             return
         }
@@ -508,7 +521,7 @@ final class HostStore {
     static func merge(_ hosts: [Host], with shared: [Host], known: Set<String>) -> [Host] {
         let updated = hosts.map { host in
             guard let match = shared.first(where: { $0.id == host.id }) else { return host }
-            return Host(name: host.name, address: host.address, spkiId: host.spkiId, group: match.group, device: match.device, quiet: match.quiet, label: match.label ?? host.label)
+            return Host(name: host.name, address: host.address, spkiId: host.spkiId, group: match.group, device: match.device, quiet: match.quiet, label: match.label ?? host.label, unlock: match.unlock)
         }
         let kept = updated.filter { host in shared.contains { $0.id == host.id } || !known.contains(host.id) }
         let added = shared.filter { host in !kept.contains { $0.id == host.id || $0.name == host.name } }
@@ -753,7 +766,7 @@ final class HostStore {
         }
         let previous = hosts.first { $0.spkiId == endpoint.spkiId || $0.name == name }
         hosts.removeAll { $0.spkiId == endpoint.spkiId || $0.name == name }
-        hosts.append(Host(name: name, address: endpoint.address, spkiId: endpoint.spkiId, group: previous?.group, device: previous?.device, quiet: previous?.quiet ?? false, label: previous?.label))
+        hosts.append(Host(name: name, address: endpoint.address, spkiId: endpoint.spkiId, group: previous?.group, device: previous?.device, quiet: previous?.quiet ?? false, label: previous?.label, unlock: previous?.unlock))
         try saveHosts()
         return name
     }
@@ -820,7 +833,7 @@ final class HostStore {
         let time = max(Int(Date.now.timeIntervalSince1970), lastSigned + 1)
         let signingDate = Date(timeIntervalSince1970: TimeInterval(time))
         let watcherList = try JSONEncoder().encode(watchers.map { Peer(name: $0.name, addr: $0.address, spki: $0.spkiId) })
-        let hostList = try JSONEncoder().encode(pushed.map { Peer(name: $0.name, addr: $0.address, spki: $0.spkiId, group: $0.group, device: $0.device, quiet: $0.quiet == true, label: $0.label) })
+        let hostList = try JSONEncoder().encode(pushed.map { Peer(name: $0.name, addr: $0.address, spki: $0.spkiId, group: $0.group, device: $0.device, quiet: $0.quiet == true, label: $0.label, unlock: $0.unlock) })
         let writes = watchers.map { watcher in
             Task {
                 do {
@@ -855,7 +868,7 @@ final class HostStore {
         let isNew = { (other: Host) in !self.sharedHosts.contains(other.id) && !self.hosts.contains { $0.id == other.id || $0.name == other.name } }
         // Join codes carry no settings, so `quiet` is nil until the first signed list arrives.
         let hasUnknownSettings = { (other: Host) in
-            (other.quiet == true || other.group != nil || other.device != nil || other.label?.isEmpty == false) && self.hosts.contains { $0.id == other.id && $0.quiet == nil }
+            (other.quiet == true || other.group != nil || other.device != nil || other.label?.isEmpty == false || other.unlock != nil) && self.hosts.contains { $0.id == other.id && $0.quiet == nil }
         }
 
         var held: [(watcher: Watcher, hosts: [Host])] = []

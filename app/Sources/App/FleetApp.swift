@@ -59,8 +59,8 @@ final class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    private func removeApprovalNotification(_ userInfo: [AnyHashable: Any]) async {
-        guard userInfo["alert"] as? String == "needs-approval", let host = userInfo["host"] as? String else { return }
+    private func removeAnsweredNotification(_ userInfo: [AnyHashable: Any]) async {
+        guard let kind = userInfo["alert"] as? String, ["needs-approval", "needs-unlock"].contains(kind), let host = userInfo["host"] as? String else { return }
 
         // The one that woke the app can reach Notification Center after this is called.
         let wokenAt = Date.now
@@ -69,7 +69,7 @@ final class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
         let center = UNUserNotificationCenter.current()
         let finished = await center.deliveredNotifications().filter { notification in
             let info = notification.request.content.userInfo
-            return info["alert"] as? String == "needs-approval" && info["host"] as? String == host && (info["state"] as? String == "resolved" || notification.date < wokenAt)
+            return info["alert"] as? String == kind && info["host"] as? String == host && (info["state"] as? String == "resolved" || notification.date < wokenAt)
         }
         center.removeDeliveredNotifications(withIdentifiers: finished.map(\.request.identifier))
     }
@@ -101,7 +101,7 @@ extension AppDelegate: NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
-        Task { await removeApprovalNotification(userInfo) }
+        Task { await removeAnsweredNotification(userInfo) }
     }
 }
 #else
@@ -116,7 +116,7 @@ extension AppDelegate: UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
-        await removeApprovalNotification(userInfo)
+        await removeAnsweredNotification(userInfo)
         return .noData
     }
 }

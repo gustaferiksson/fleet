@@ -63,7 +63,6 @@ struct SignInForm: View {
         }
         .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
-        .preferredColorScheme(.dark)
     }
 
     private func signIn() {
