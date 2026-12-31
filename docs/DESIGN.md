@@ -28,7 +28,7 @@ One Go binary, `fleet`, built for linux/amd64, linux/arm64 and darwin/arm64 (sta
 |---|---|---|
 | `fleet agent` | service, every host | reports on the host, performs actions |
 | `fleet watch` | service, watcher hosts | follows agents' event streams, sends pushes, holds the host list and key set |
-| `fleet shell` | the logged-in user, over SSH | attaches to the user's shell session, or starts it (see Shell session) |
+| `fleet shell [n \| --list \| --close n]` | the logged-in user, over SSH | attaches to the user's shell session with that number (1 without one), or starts it; lists the numbers of the running ones; ends one (see Shell session) |
 | `fleet copy` | the logged-in user, in a terminal | puts its input on the clipboard of the device that shows the terminal, with an `OSC 52` sequence |
 | `fleet update [--now] [--check]` | root, daily timer | self-update with rollback (see Self-update) |
 | `fleet install [--listen <addr:port>] [--watch [--apns-key-id <id>]] [--approvals]` | root, once | installs everything below; idempotent (see Install) |
@@ -52,7 +52,7 @@ One SwiftUI app target for iPhone, iPad and Mac (a native macOS 26 destination w
 | update state | `/var/lib/fleet-update/update.json` (directory 0755 and file 0644, both root's; the agent only reads it) | `/Library/Application Support/fleet/update.json` |
 | service logs | the journal | `/Library/Logs/fleet/` |
 | control sockets | `/run/fleet/agent.sock`, `/run/fleet-watch/watch.sock` | `/var/run/fleet/agent.sock`, `/var/run/fleet/watch.sock` |
-| shell session | `~/.local/state/fleet/` (0700, the user's own; `$XDG_STATE_HOME/fleet/` when that is set) with `shell.sock` (0600) and `shell.lock` | same |
+| shell session | `~/.local/state/fleet/` (0700, the user's own; `$XDG_STATE_HOME/fleet/` when that is set) with `shell.sock` for session 1, `shell-<n>.sock` for the others (0600) and `shell.lock` | same |
 | APNs key | `/etc/fleet/apns.p8`, root 0600 (`install` sets it), passed with `LoadCredential=` | `/Library/Application Support/fleet/apns.p8`, root 0600 (`install` sets it) |
 
 `config.json`:
@@ -429,9 +429,12 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 
 `fleet shell` gives a user one shell that outlives the SSH connection, without tmux or anything else to install. The first one starts a holder process outside the SSH session. The holder owns a pty with the user's login shell and listens on `shell.sock`. Every later `fleet shell` attaches to it, puts its own terminal in raw mode, sends input and size changes to the holder and prints the output. When the shell exits, the holder removes the socket and ends, and every attached `fleet shell` exits 0. It exits with an error, and prints nothing on stdout, only when it could not attach or start.
 
+A user can have up to 99 of them. `fleet shell <n>` is the session with that number, each with its own holder and socket, and `fleet shell` alone is number 1. `fleet shell --list` prints the numbers of the running ones, one per line in ascending order, and leaves out a socket nobody listens on. `fleet shell --close <n>` ends a session the way closing a terminal window does, and succeeds when there is none. A Fleet from before the numbers refuses every argument with exit code 1 and nothing on stdout, and starts nothing, so `--list` also tells whether a host has them.
+
 - Safety: the socket sits in a directory of the user's own, which `fleet shell` refuses when someone else owns it or can write to it. Only that user and root can connect, and both can already run anything as that user. This is the trust tmux has. Nothing listens on the network, and the output is only kept in memory.
 - Start: a lock on `shell.lock` covers looking for the socket and starting the holder, so two devices that attach at once get the same session. A socket nobody listens on, left by a crash or a reboot, is replaced.
 - Protocol: `fleet shell` sends a version byte and its terminal size, then frames of a type byte, a 16-bit length and the input or new size. The holder answers with its version byte and the length of the replay, then sends plain output. The holder keeps running its old binary after an update, so this must stay compatible, and it skips frame types it does not know.
+- Close: `fleet shell --close` sends one byte, `c`, instead of the version byte and size. The holder removes its socket and ends, which closes the terminal, so the kernel sends SIGHUP to the shell. A program that ignores SIGHUP keeps running, as after closing a window. A holder from before the numbers waits for the rest of the size, so its session is left as it was and `--close` fails after 10 s; `exit` still ends it.
 - Replay: the holder keeps the last 256 KB of output and sends it to a new client first. When the start was cut off, the replay begins after a line end, or at an escape sequence when there is no line end, and is preceded by the private modes (second screen, cursor, mouse, bracketed paste) that were set in the part that is gone. Then the terminal gets one row less for 250 ms, which makes a full-screen program draw itself again.
 - Several clients: all of them see the output, and the newest size wins. When one leaves, the terminal goes back to the size that was set last among the others. A program that asks the terminal something gets an answer from every attached client. Each one reads from the kept output at its own pace, so one that is slow or dead never holds up the shell or the others. A client that has fallen more than the kept output behind skips to a replay.
 - Input: it waits in the holder until the program in front reads it, so a program that never reads holds up no client. Ctrl-C drops the unread input before it, as in any terminal, and so gets through.
