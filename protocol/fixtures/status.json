@@ -12,6 +12,13 @@
   "sshHostKeys": [
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJiHyx0KxykvVgA5CdYBuRWclqMiy6lZmoddxUzxkJkG"
   ],
+  "networks": [
+    {
+      "mac": "02:00:5e:10:20:30",
+      "address": "192.168.1.20/24",
+      "wakes": true
+    }
+  ],
   "cpu": {
     "percent": 12.5,
     "cores": 4
@@ -24,6 +31,10 @@
     "path": "/var",
     "usedBytes": 120000000000,
     "totalBytes": 500000000000
+  },
+  "battery": {
+    "percent": 82,
+    "state": "charging"
   },
   "keysetVersion": 1,
   "services": [

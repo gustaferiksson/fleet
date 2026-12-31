@@ -56,6 +56,7 @@ func Run(ctx context.Context, cfg Config, paths Paths, host Host, version string
 		Host:           host,
 		Approver:       approver,
 		Now:            time.Now,
+		Dial:           new(net.Dialer).DialContext,
 	})
 	if err != nil {
 		return err

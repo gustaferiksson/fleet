@@ -21,7 +21,9 @@ import (
 	"github.com/skip2/go-qrcode"
 
 	"github.com/gustaferiksson/fleet/internal/agent"
+	"github.com/gustaferiksson/fleet/internal/amped"
 	"github.com/gustaferiksson/fleet/internal/approvals"
+	"github.com/gustaferiksson/fleet/internal/apps"
 	"github.com/gustaferiksson/fleet/internal/clipboard"
 	"github.com/gustaferiksson/fleet/internal/display"
 	"github.com/gustaferiksson/fleet/internal/install"
@@ -104,6 +106,24 @@ func run(ctx context.Context, command string, args []string) error {
 			kind, size = args[1], args[2]
 		}
 		return display.Help(uid, kind, size)
+	}
+	if command == "amped-helper" && len(args) > 1 {
+		uid, err := strconv.Atoi(args[0])
+		if err != nil {
+			return err
+		}
+		return amped.Help(uid, args[1:])
+	}
+	if command == "apps-helper" && (len(args) == 1 || len(args) == 3) {
+		uid, err := strconv.Atoi(args[0])
+		if err != nil {
+			return err
+		}
+		quits, start := "", ""
+		if len(args) == 3 {
+			quits, start = args[1], args[2]
+		}
+		return apps.Help(uid, quits, start)
 	}
 	if command == "clipboard-helper" && (len(args) == 1 || slices.Equal(args[1:], []string{"set"})) {
 		uid, err := strconv.Atoi(args[0])
