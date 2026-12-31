@@ -48,6 +48,7 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 	info.Metrics = metrics
 	info.Tags = agent.TailscaleTags(ctx)
 	info.SSHHostKeys = agent.SSHHostKeys()
+	info.Networks = networks(ctx)
 
 	pmset, _ := output(ctx, "/usr/bin/pmset", "-g", "batt")
 	info.Battery = parseBattery(pmset)

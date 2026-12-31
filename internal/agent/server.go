@@ -6,7 +6,9 @@ import (
 	"errors"
 	"iter"
 	"log"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,6 +48,7 @@ type Options struct {
 	Host           Host
 	Approver       Approver
 	Now            func() time.Time
+	Dial           func(ctx context.Context, network, address string) (net.Conn, error)
 }
 
 type Server struct {
@@ -58,6 +61,7 @@ type Server struct {
 	streams    map[string]*eventStream
 	follows    map[*follower]struct{}
 	samples    sampleHistory
+	waking     map[netip.Addr]bool
 }
 
 type follower struct {
@@ -78,6 +82,7 @@ func NewServer(opts Options) (*Server, error) {
 		streams:  map[string]*eventStream{},
 		follows:  map[*follower]struct{}{},
 		samples:  loadSamples(filepath.Join(opts.StateDir, samplesFile)),
+		waking:   map[netip.Addr]bool{},
 	}, nil
 }
 
@@ -100,6 +105,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /clipboard", s.handleSetClipboard)
 	mux.HandleFunc("GET /amped", s.handleAmped)
 	mux.HandleFunc("PUT /amped", s.handleSetAmped)
+	mux.HandleFunc("POST /wake", s.handleWake)
+	mux.HandleFunc("POST /awake", s.handleAwake)
 	mux.HandleFunc("PUT /keyset", s.handlePutKeyset)
 	mux.HandleFunc("POST /enroll", s.handleEnroll)
 	return mux

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"net/netip"
 	"os"
 	"time"
 
@@ -31,7 +32,8 @@ type HostInfo struct {
 	BootTime time.Time `json:"bootTime"`
 	Load1    float64   `json:"load1"`
 
-	SSHHostKeys []string `json:"sshHostKeys"`
+	SSHHostKeys []string  `json:"sshHostKeys"`
+	Networks    []Network `json:"networks,omitempty"`
 	Metrics
 	Battery *Battery `json:"battery,omitempty"`
 }
@@ -39,6 +41,12 @@ type HostInfo struct {
 type Battery struct {
 	Percent int    `json:"percent"`
 	State   string `json:"state"`
+}
+
+type Network struct {
+	MAC     string       `json:"mac"`
+	Address netip.Prefix `json:"address"`
+	Wakes   bool         `json:"wakes"`
 }
 
 type Metrics struct {

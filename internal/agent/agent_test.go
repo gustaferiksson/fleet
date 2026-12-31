@@ -9,6 +9,7 @@ import (
 	"iter"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -47,6 +48,7 @@ func (h *fakeHost) Info(context.Context) (agent.HostInfo, error) {
 		Battery:  &agent.Battery{Percent: 82, State: "charging"},
 
 		SSHHostKeys: []string{"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJiHyx0KxykvVgA5CdYBuRWclqMiy6lZmoddxUzxkJkG"},
+		Networks:    []agent.Network{{MAC: "02:00:5e:10:20:30", Address: netip.MustParsePrefix("192.168.1.20/24"), Wakes: true}},
 	}, nil
 }
 

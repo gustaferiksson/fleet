@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -26,6 +27,9 @@ type Host struct {
 	dir     string
 	include []string
 	exclude []string
+
+	awakeMu sync.Mutex
+	awake   *exec.Cmd
 }
 
 func New(include, exclude []string) *Host {

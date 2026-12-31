@@ -98,12 +98,14 @@ Accepting a key set (`PUT /keyset`, enrollment or `reset-keys`) immediately ends
 | `PUT /amped` `{keepAwake}` or `{lidClosed}` | action | changes one of them and answers like `GET /amped`, within 45 s; 409 with Amped's own message when it did not work |
 | `GET /clipboard` | action | NDJSON `{text}`: an empty one at once, then each text that is copied on a Mac (see Clipboard); ends after 10 min and counts as a follow of `/logs`; 404 on Linux, 500 while nobody is logged in |
 | `PUT /clipboard` `{text}` | action | puts the text on the Mac's clipboard: 204; 404 on Linux, 500 while nobody is logged in |
+| `POST /wake` `{mac, address}` | action | wakes a sleeping computer on the host's own network (see Wake): 204 when sending has started, 409 when the host is not on that network, 400 for a malformed MAC address or an address that is not a private IPv4 one with its prefix length |
+| `POST /awake` `{seconds}` | action | keeps a Mac awake for 1 to 3600 s (see Wake): 204; 404 on Linux |
 | `POST /approvals` `{id, button, password}` | action | presses one button of one dialog: 204 when it closed, 409 when it is no longer open, 422 when the Mac did not take the password |
 | `POST /reboot` | action | answers 202 and flushes it, sends `shutdown` on every open event stream, then asks the host to reboot |
 | `PUT /keyset` | any enrolled key | installs a newer signed key set (see Keys) |
 | `POST /enroll` `{token, keyset}` | one-time token | key set, only while the window is open; answers `{name}` |
 
-Failures: 401 for a bad or unknown signature, 403 for the wrong role, a closed enrollment window or a protected service, 409 for a rejected key set or a dialog that has closed, 422 for a password the Mac did not accept.
+Failures: 401 for a bad or unknown signature, 403 for the wrong role, a closed enrollment window or a protected service, 409 for a rejected key set, a dialog that has closed or a network the host is not on, 422 for a password the Mac did not accept.
 
 Protected services are checked by the agent, so every adapter gets the same rule, and on Linux again by the polkit rule (rendered from the same lists in `internal/agent/actions.go`). Case-insensitive, `.service` suffix ignored: `sshd`, `ssh`, `com.openssh.sshd`, `dbus`, `dbus-broker`, `polkit`, `NetworkManager`, `debug-shell`, `rescue`, `emergency`, anything containing `tailscale`, `zerotier` or `netbird`, and anything starting with `fleet-`, `dev.gustaf.fleet.` or `systemd-`. So is every `.service` unit with an `@`: a template runs with whatever follows the `@`, and Podman's `podman-kube@` takes the path of a file to run as root.
 
@@ -114,6 +116,7 @@ Protected services are checked by the agent, so every adapter gets the same rule
   "name": "server", "os": "Ubuntu 26.04 LTS", "model": "NUC11PAHi5", "tags": ["tag:home"], "version": "0.1.0",
   "bootId": "…", "bootTime": "2026-12-20T03:12:00Z", "load1": 0.4,
   "sshHostKeys": ["ssh-ed25519 AAAA…"],
+  "networks": [{"mac": "02:00:5e:10:20:30", "address": "192.168.1.20/24", "wakes": true}],
   "cpu": {"percent": 12.5, "cores": 4},
   "memory": {"usedBytes": 0, "totalBytes": 0},
   "disk": {"path": "/var", "usedBytes": 0, "totalBytes": 0},
@@ -126,7 +129,7 @@ Protected services are checked by the agent, so every adapter gets the same rule
 }
 ```
 
-`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `model` is the hardware: `/proc/device-tree/model` on a Raspberry Pi, the DMI `product_name` on a PC (`product_version` on a Lenovo, which keeps the model name there), `hw.model` on macOS (`Mac15,6`); absent when the host reports none. `sshHostKeys` are the public keys in `/etc/ssh/ssh_host_*_key.pub`, empty when the host has none. `battery` is absent without one, and its `state` is `charging`, `discharging`, `full` or `idle` (plugged in but not charging): on macOS from the InternalBattery line of `pmset -g batt`, on Linux from the first battery in `/sys/class/power_supply` that does not belong to a mouse or another device (`scope` is `Device`). `tags` are the host's Tailscale tags from tailscaled's local API (absent without any, and with Tailscale's Mac app, which has no socket). `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
+`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `model` is the hardware: `/proc/device-tree/model` on a Raspberry Pi, the DMI `product_name` on a PC (`product_version` on a Lenovo, which keeps the model name there), `hw.model` on macOS (`Mac15,6`); absent when the host reports none. `sshHostKeys` are the public keys in `/etc/ssh/ssh_host_*_key.pub`, empty when the host has none. `networks` has one entry per physical Ethernet or Wi-Fi interface with an IPv4 address, and is absent without any (see Wake). `battery` is absent without one, and its `state` is `charging`, `discharging`, `full` or `idle` (plugged in but not charging): on macOS from the InternalBattery line of `pmset -g batt`, on Linux from the first battery in `/sys/class/power_supply` that does not belong to a mouse or another device (`scope` is `Device`). `tags` are the host's Tailscale tags from tailscaled's local API (absent without any, and with Tailscale's Mac app, which has no socket). `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
 
 The agent samples CPU, memory and disk itself every minute, with its own `/proc/stat` baseline so a `/status` call does not shorten the period it averages. It writes them to `state/metrics.json` every 10 min and when it stops, so a crash or power cut loses at most 10 min. A file it cannot read is logged and replaced, never a reason not to start.
 
@@ -240,6 +243,16 @@ The agent starts `fleet clipboard-helper <uid> [set]` in that user's session, li
 
 [Amped](https://github.com/gustaferiksson/amped) keeps a Mac awake, also with the lid closed. It is optional, and nothing changes on a Mac without it. The agent runs its command line tool, `/Applications/Amped.app/Contents/Helpers/amped`, through `fleet amped-helper <uid> <command>` in the logged-in user's session and as that user, because the tool talks to that user's Amped and an admin can replace it. `status` never starts Amped; `awake on|off` and `lid on|off` do.
 
+### Wake
+
+A phone away from home cannot reach the local network of a sleeping computer, so an awake host on the same network wakes it. The app takes `mac` and `address` from the `networks` of the sleeping host's last `/status` and sends them to the other host.
+
+- `networks`: bridges, VPNs and other virtual interfaces are left out, and so is a card whose address sits on a bridge. `wakes` is `womp` from `pmset -g` on a Mac, and `/sys/class/net/<interface>/device/power/wakeup` on Linux. There the interfaces come from `/sys/class/net` and their addresses from the `SIOCGIFADDR` and `SIOCGIFNETMASK` calls, because the unit blocks the netlink socket that Go's `net.Interfaces` needs.
+- Whether the host is on the network is known without sending anything: it opens a UDP socket towards the network's broadcast address and checks that the socket's own address is in that network. A host at another place with the same address range cannot tell the difference and sends for nothing.
+- `POST /wake` sends a magic packet to the broadcast address on UDP port 9 and opens a TCP connection to port 22 of the address, every 2 s for 60 s or until the address accepts or refuses the connection. The connection is what wakes a Mac mini with Apple silicon, after 4 to 8 s. A second call for the same address while one runs starts nothing new.
+- A Mac woken this way sleeps again after about 45 s. `POST /awake` runs `caffeinate -u -t 1`, which turns the network wake into a full one, and then `caffeinate -i -s -t <seconds>`. A new call replaces the earlier one, and `-w` ends it with the agent.
+- A watcher can read `networks` with the rest of `/status`, but it decodes only the fields its alerts need, so it neither stores nor passes on these addresses. Nothing logs them.
+
 ## Security
 
 ### Device keys
@@ -247,7 +260,7 @@ The agent starts `fleet clipboard-helper <uid> [set]` in that user's session, li
 Each client device creates two Secure Enclave P-256 keys:
 
 - read key: `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no prompt; signs `/status`, `/logs` and watcher reads.
-- action key: same, plus `.biometryAny`; signs restart, reboot, quitting a process, dialog answers, the screen size, Amped's settings, the host list and key set changes. `.biometryAny` survives adding a fingerprint. On the Mac it is `.userPresence` instead, which also takes the login password, because a closed lid or a Mac without Touch ID has no fingerprint reader.
+- action key: same, plus `.biometryAny`; signs restart, reboot, waking, quitting a process, dialog answers, the screen size, Amped's settings, the host list and key set changes. `.biometryAny` survives adding a fingerprint. On the Mac it is `.userPresence` instead, which also takes the login password, because a closed lid or a Mac without Touch ID has no fingerprint reader.
 
 A key's id is the base64url (unpadded) SHA-256 of its DER SubjectPublicKeyInfo; in a key set, `spki` is that DER in standard base64.
 
