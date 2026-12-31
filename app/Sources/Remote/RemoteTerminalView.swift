@@ -1,0 +1,205 @@
+#if os(iOS)
+import SwiftTerm
+import UIKit
+
+final class RemoteTerminalView: TerminalView {
+    var typingChanged: (Bool) -> Void = { _ in }
+    // Never seen: it gives a swipe in a full-screen program the system's own scrolling momentum.
+    private let wheel = UIScrollView()
+    private var wheelTurned: CGFloat = 0
+    private var wheelPlace = Position(col: 0, row: 0)
+    private var isReading = false
+    private var kittyPrefix = 0
+
+    private var cell: CGSize {
+        let size = getOptimalFrameSize().size
+        return CGSize(width: size.width / CGFloat(getTerminal().cols), height: size.height / CGFloat(getTerminal().rows))
+    }
+
+    private var bottom: CGFloat { max(0, contentSize.height - getOptimalFrameSize().height) }
+
+    private var isInProgram: Bool { getTerminal().mouseMode != .off || getTerminal().isCurrentBufferAlternate }
+
+    init(font: UIFont) {
+        super.init(frame: .zero, font: font)
+        fillInput()
+
+        for gesture in gestureRecognizers ?? [] {
+            if type(of: gesture) == UILongPressGestureRecognizer.self { gesture.addTarget(self, action: #selector(held)) }
+            if (gesture as? UITapGestureRecognizer)?.numberOfTapsRequired == 1 { gesture.addTarget(self, action: #selector(tapped)) }
+        }
+
+        wheel.isHidden = true
+        wheel.contentSize = CGSize(width: 1, height: 1e7)
+        wheel.contentOffset.y = 5e6
+        wheel.delegate = self
+        addSubview(wheel)
+        addGestureRecognizer(wheel.panGestureRecognizer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError()
+    }
+
+    // MARK: Output
+
+    func receive(_ bytes: [UInt8]) {
+        let terminal = getTerminal()
+        let columns = terminal.cols
+        let height = contentSize.height
+
+        keepPlace {
+            feed(byteArray: withoutKittyKeys(bytes)[...])
+            // The `reset` command asks for 80 columns, and SwiftTerm obeys.
+            terminal.resize(cols: columns, rows: terminal.rows)
+            bufferActivated(source: terminal)
+        }
+        if contentSize.height < height { selectNone() }
+    }
+
+    // SwiftTerm takes CSI > 7 u, which asks for the kitty keyboard, for "restore cursor" and prints over older text. It ignores CSI k.
+    private func withoutKittyKeys(_ bytes: [UInt8]) -> [UInt8] {
+        var bytes = bytes
+        for index in bytes.indices {
+            switch (kittyPrefix, bytes[index]) {
+            case (_, 0x1B): kittyPrefix = 1
+            case (1, UInt8(ascii: "[")): kittyPrefix = 2
+            case (2, UInt8(ascii: "<")...UInt8(ascii: "?")): kittyPrefix = 3
+            case (3, UInt8(ascii: "0")...UInt8(ascii: ";")): break
+            case (3, UInt8(ascii: "u")):
+                bytes[index] = UInt8(ascii: "k")
+                kittyPrefix = 0
+            default: kittyPrefix = 0
+            }
+        }
+        return bytes
+    }
+
+    override func scrolled(source: Terminal, yDisp: Int) {
+        let history = source.options.scrollback
+        // With a full history SwiftTerm forgets which rows are one long line, and copying a command breaks it.
+        if yDisp == history {
+            source.changeHistorySize(history - 100)
+            source.changeHistorySize(history)
+            selectNone()
+            if isReading { super.contentOffset.y = max(0, contentOffset.y - 100 * cell.height) }
+        }
+        super.scrolled(source: source, yDisp: source.buffer.yDisp)
+    }
+
+    // MARK: Scrolling
+
+    // SwiftTerm goes to the bottom on each update.
+    override var contentOffset: CGPoint {
+        get { super.contentOffset }
+        set { if !isReading { super.contentOffset = newValue } }
+    }
+
+    private func keepPlace(during change: () -> Void) {
+        isReading = (isTracking && isDragging) || contentOffset.y < bottom - cell.height
+        change()
+        guard isReading else { return }
+        isReading = false
+        if contentOffset.y > bottom { contentOffset.y = bottom }
+    }
+
+    override func layoutSubviews() {
+        keepPlace { super.layoutSubviews() }
+    }
+
+    // SwiftTerm would turn a swipe into a drag with the mouse button held.
+    override func mouseModeChanged(source: Terminal) {}
+
+    override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        if gesture === panGestureRecognizer, isInProgram { return false }
+        if gesture === wheel.panGestureRecognizer, !isInProgram || selectionActive { return false }
+        return super.gestureRecognizerShouldBegin(gesture)
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        let place = wheel.panGestureRecognizer.location(in: self)
+        wheelPlace = Position(col: Int(place.x / cell.width), row: Int((place.y - contentOffset.y) / cell.height))
+        wheelTurned = wheel.contentOffset.y
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard isInProgram, wheel.isDragging || wheel.isDecelerating else { return }
+        let terminal = getTerminal()
+        let rows = Int((wheel.contentOffset.y - wheelTurned) / cell.height)
+        wheelTurned += CGFloat(rows) * cell.height
+
+        for _ in 0..<abs(rows) {
+            if terminal.mouseMode == .off {
+                send(txt: (terminal.applicationCursor ? "\u{1B}O" : "\u{1B}[") + (rows < 0 ? "A" : "B"))
+            } else {
+                let button = terminal.encodeButton(button: rows < 0 ? 4 : 5, release: false, shift: false, meta: false, control: false)
+                terminal.sendEvent(buttonFlags: button, x: wheelPlace.col, y: wheelPlace.row)
+            }
+        }
+    }
+
+    // MARK: Keyboard
+
+    override func insertText(_ text: String) {
+        super.insertText(text)
+        if !hasText { fillInput() }
+    }
+
+    // iOS repeats a held delete key only while it finds text to delete, and SwiftTerm shows it just what was typed since the last return.
+    private func fillInput() {
+        let filler = String(repeating: "a\n", count: 500)
+        setMarkedText(filler, selectedRange: NSRange(location: filler.count, length: 0))
+        markedTextRange = nil
+    }
+
+    @objc private func tapped() {
+        typingChanged(true)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        typingChanged(false)
+        return super.resignFirstResponder()
+    }
+
+    // MARK: Copy and paste
+
+    @objc private func held(_ hold: UILongPressGestureRecognizer) {
+        let place = hold.location(in: self)
+        guard hold.state == .began, CGRect(origin: .zero, size: contentSize).contains(place) else { return }
+
+        let character = getTerminal().buffer.getChar(atBufferRelative: Position(col: Int(place.x / cell.width), row: Int(place.y / cell.height)))
+        guard ![" ", "\0"].contains(character.getCharacter()) else { return }
+
+        // Without a selection this only hides the menu, which has no Copy. Selecting shows it again.
+        selectionChanged(source: getTerminal())
+        DispatchQueue.main.async { self.select(nil) }
+    }
+
+    // A hold selects a word by itself. On empty space "Select" would take the blank row.
+    override func target(forAction action: Selector, withSender sender: Any?) -> Any? {
+        action == #selector(select(_:)) ? nil : super.target(forAction: action, withSender: sender)
+    }
+
+    override func selectionChanged(source: Terminal) {
+        super.selectionChanged(source: source)
+        // Otherwise SwiftTerm drops the selection at the next output.
+        allowMouseReporting = !selectionActive
+    }
+
+    override func copy(_ sender: Any?) {
+        UIPasteboard.general.string = getSelection()?.replacing(#/ +$/#.anchorsMatchLineEndings(), with: "")
+        selectNone()
+    }
+
+    override func paste(_ sender: Any?) {
+        if let text = UIPasteboard.general.string { paste(text: text) }
+    }
+
+    func paste(text: String) {
+        // Otherwise a text could end the bracketed paste itself, and its next line would run.
+        let text = text.replacing("\u{1B}", with: "").replacing("\r\n", with: "\r").replacing("\n", with: "\r")
+        send(txt: getTerminal().bracketedPasteMode ? "\u{1B}[200~" + text + "\u{1B}[201~" : text)
+    }
+}
+#endif
