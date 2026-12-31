@@ -20,10 +20,10 @@ import (
 )
 
 const (
-	version    = 1
-	inputFrame = 'i'
-	sizeFrame  = 's'
-	socketName = "shell.sock"
+	version      = 1
+	closeRequest = 'c'
+	inputFrame   = 'i'
+	sizeFrame    = 's'
 
 	keptOutput   = 256 << 10
 	keptModes    = 64
@@ -40,6 +40,7 @@ type mode struct{ number, state string }
 
 type holder struct {
 	terminal, slave *os.File
+	removeSocket    func() error
 
 	mu      sync.Mutex
 	size    size
@@ -73,6 +74,7 @@ func Hold(fleet string) error {
 	}
 
 	h := &holder{terminal: terminal, slave: slave, changed: make(chan struct{})}
+	h.removeSocket = sync.OnceValue(func() error { return removeSocket(listener.Addr().String()) })
 	h.entered = sync.NewCond(&h.mu)
 	go h.write()
 	drained, flushed := make(chan struct{}), make(chan struct{})
@@ -92,7 +94,7 @@ func Hold(fleet string) error {
 	case <-time.After(drainWithin):
 	}
 
-	err = removeSocket()
+	err = h.removeSocket()
 	listener.Close()
 	h.end()
 	select {
@@ -107,17 +109,13 @@ func Exec() error {
 	return become(shell, "-"+filepath.Base(shell))
 }
 
-func removeSocket() error {
-	dir, err := stateDir()
-	if err != nil {
-		return err
-	}
-	lock, err := lockDir(dir)
+func removeSocket(socket string) error {
+	lock, err := lockDir(filepath.Dir(socket))
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	return os.Remove(filepath.Join(dir, socketName))
+	return os.Remove(socket)
 }
 
 func (h *holder) read() {
@@ -223,7 +221,15 @@ func (h *holder) accept(listener net.Listener) {
 func (h *holder) serve(conn net.Conn) {
 	defer conn.Close()
 	hello := make([]byte, 1+binary.Size(size{}))
-	if _, err := io.ReadFull(conn, hello); err != nil {
+	if _, err := io.ReadFull(conn, hello[:1]); err != nil {
+		return
+	}
+	if hello[0] == closeRequest {
+		h.removeSocket()
+		// The kernel hangs up on the shell when the terminal closes with this process.
+		os.Exit(0)
+	}
+	if _, err := io.ReadFull(conn, hello[1:]); err != nil {
 		return
 	}
 	client := &size{}
