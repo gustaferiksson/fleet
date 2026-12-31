@@ -27,6 +27,7 @@ import (
 	"github.com/gustaferiksson/fleet/internal/clipboard"
 	"github.com/gustaferiksson/fleet/internal/display"
 	"github.com/gustaferiksson/fleet/internal/install"
+	"github.com/gustaferiksson/fleet/internal/login"
 	"github.com/gustaferiksson/fleet/internal/shell"
 	"github.com/gustaferiksson/fleet/internal/update"
 	"github.com/gustaferiksson/fleet/internal/watch"
@@ -124,6 +125,9 @@ func run(ctx context.Context, command string, args []string) error {
 			quits, start = args[1], args[2]
 		}
 		return apps.Help(uid, quits, start)
+	}
+	if command == "login-helper" && len(args) == 1 {
+		return login.Help(args[0])
 	}
 	if command == "clipboard-helper" && (len(args) == 1 || slices.Equal(args[1:], []string{"set"})) {
 		uid, err := strconv.Atoi(args[0])
