@@ -32,6 +32,21 @@ struct HostStatus: Codable {
     var tags: [String]? = nil
     var needsApproval: Bool? = nil
     var sshHostKeys: [String]? = nil
+    var battery: Battery? = nil
+    var networks: [Network]? = nil
+
+    struct Battery: Codable {
+        let percent: Int
+        let state: String
+
+        var isPluggedIn: Bool { state != "discharging" }
+    }
+
+    struct Network: Codable {
+        let mac: String
+        let address: String
+        let wakes: Bool
+    }
 
     var tagGroup: String? {
         guard let name = tags?.first?.split(separator: ":").last?.replacing("-", with: " ") else { return nil }

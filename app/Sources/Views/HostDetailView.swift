@@ -37,6 +37,7 @@ struct HostDetailView: View {
     @State private var isConfirmingReboot = false
     @State private var isRequestingReboot = false
     @State private var rebootError: String?
+    @State private var wakeError: String?
     @State private var query = ""
     @AppStorage private var filter: ServiceFilter
 
@@ -61,6 +62,13 @@ struct HostDetailView: View {
                         Text(current.displayName)
                             .font(.title.bold())
                             .multilineTextAlignment(.center)
+                            .overlay(alignment: .trailing) {
+                                HStack {
+                                    if summary.isReporting, let battery = status?.battery { BatteryIcon(battery: battery) }
+                                }
+                                .alignmentGuide(.trailing) { $0[.leading] - 8 }
+                            }
+                            .padding(.horizontal, 44)
                         HostIssue(summary: summary)
                             .font(.system(size: issueSize, weight: .semibold))
                         if let status {
@@ -95,8 +103,11 @@ struct HostDetailView: View {
                     if let status {
                         HostMetrics(status: status, trace: store.traces[host.id]) { shownMetric = $0 }
                         remoteAccess(of: status)
+                        if let amped = store.amped[host.id] { AmpedCard(host: current, amped: amped) }
                         services(of: status)
                         details(of: status)
+                    } else if summary.health == .waking || store.canWake(current) {
+                        wake(from: summary)
                     } else if let error {
                         if summary.health != .offline, let lastSeen = summary.lastSeenText { Text(lastSeen) }
                         Text(error)
@@ -168,10 +179,46 @@ struct HostDetailView: View {
         store.hosts.first { $0.id == host.id } ?? host
     }
 
+    @ViewBuilder
+    private func wake(from summary: HostSummary) -> some View {
+        let isWaking = summary.health == .waking
+
+        if let lastSeen = summary.lastSeenText {
+            Text(lastSeen)
+                .font(.subheadline)
+                .foregroundStyle(Color.quiet)
+                .padding(.top, -10)
+        }
+        Button { Task { await wake() } } label: {
+            Text(wakeError == nil ? "Wake" : "Try Again")
+                .opacity(isWaking ? 0 : 1)
+                .overlay {
+                    if isWaking {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+        }
+        .buttonStyle(.glass)
+        .controlSize(.large)
+        .disabled(isWaking)
+        if let wakeError {
+            Text(wakeError)
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(Color.quiet)
+        }
+    }
+
     private func remoteAccess(of status: HostStatus) -> some View {
         let isMac = status.os.hasPrefix("macOS")
 
         return VStack(spacing: 0) {
+            NavigationLink(value: Route.processes(host, isMac: isMac)) {
+                RemoteRow(title: isMac ? "Apps and Processes" : "Processes", symbol: "square.grid.2x2", opensHere: true)
+            }
+            Divider()
+                .padding(.leading, 48)
             #if os(macOS)
             if isMac {
                 Button { open(scheme: "vnc", user: nil) } label: { RemoteRow(title: "Screen Sharing", symbol: "display") }
@@ -354,6 +401,18 @@ struct HostDetailView: View {
         .glassCard()
     }
 
+    private func wake() async {
+        wakeError = nil
+        do {
+            try await store.wake(current)
+            await load()
+        } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
+            return
+        } catch {
+            wakeError = error.localizedDescription
+        }
+    }
+
     private func reboot() async {
         guard let bootId = status?.bootId else { return }
 
@@ -397,6 +456,7 @@ struct HostDetailView: View {
             let status = try await AgentClient(address: host.address, spkiId: host.spkiId).status(signedBy: store.readKey())
             self.status = status
             error = nil
+            if status.os.hasPrefix("macOS") { await store.refreshAmped(of: host) }
             await store.catchUp(host, reportedVersion: status.keysetVersion)
         } catch {
             guard !Task.isCancelled else { return }
@@ -472,6 +532,11 @@ struct HostMetrics: View {
 private struct RemoteRow: View {
     let title: String
     let symbol: String
+    #if os(macOS)
+    var opensHere = false
+    #else
+    var opensHere = true
+    #endif
 
     var body: some View {
         HStack(spacing: 12) {
@@ -479,17 +544,10 @@ private struct RemoteRow: View {
                 .frame(width: 20)
             Text(title)
             Spacer()
-            #if os(macOS)
-            Image(systemName: "arrow.up.forward")
+            Image(systemName: opensHere ? "chevron.right" : "arrow.up.forward")
                 .font(.caption.bold())
                 .opacity(0.6)
                 .accessibilityHidden(true)
-            #else
-            Image(systemName: "chevron.right")
-                .font(.caption.bold())
-                .opacity(0.6)
-                .accessibilityHidden(true)
-            #endif
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 13)

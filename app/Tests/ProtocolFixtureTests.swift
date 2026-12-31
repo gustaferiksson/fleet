@@ -21,6 +21,15 @@ struct ProtocolFixtureTests {
         #expect(status.tagGroup == "Home lab")
     }
 
+    @Test func decodesProcesses() throws {
+        let running = try JSONDecoder.fleet.decode(RunningProcesses.self, from: Data(contentsOf: fixtures.appending(path: "processes.json")))
+
+        #expect(running.processes.map(\.name) == ["node", "systemd"])
+        #expect(running.processes.map(\.protected) == [false, true])
+        #expect(running.processes.first?.service == "photos.service")
+        #expect(running.apps?.first?.memory == "256 MB")
+    }
+
     @Test func servicesFallBackToAGroupWhenTheAgentSendsNone() throws {
         let status = try JSONDecoder.fleet.decode(HostStatus.self, from: Data(sampleStatus.utf8))
         let groups = Dictionary(uniqueKeysWithValues: status.services.map { ($0.id, $0.resolvedGroup) })

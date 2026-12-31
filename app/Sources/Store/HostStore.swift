@@ -48,7 +48,7 @@ struct PendingReboot {
 }
 
 enum HostHealth: Equatable {
-    case ok, failing(Int), needsApproval, unreachable, asleep, rebooting, offline, unknown
+    case ok, failing(Int), needsApproval, unreachable, asleep, waking, rebooting, offline, unknown
 }
 
 struct FleetHistory {
@@ -96,6 +96,8 @@ final class HostStore {
     private(set) var traces: [String: MetricTrace] = [:]
     private(set) var approvals: [Host.ID: Approvals] = [:]
     var closedDialogs: Set<String> = []
+    private(set) var amped: [Host.ID: Amped] = [:]
+    private var waking: Set<Host.ID> = []
     private var isOffline = false
     var reboots: [String: PendingReboot] = [:]
     private(set) var needsHostPush: Bool {
@@ -182,6 +184,58 @@ final class HostStore {
         return true
     }
 
+    func refreshAmped(of host: Host) async {
+        do {
+            amped[host.id] = try await AgentClient(address: host.address, spkiId: host.spkiId).amped(signedBy: readKey())
+        } catch is AgentError {
+            amped[host.id] = nil
+        } catch {}
+    }
+
+    func setAmped(_ change: AmpedChange, on host: Host) async throws {
+        let key = try await actionKey(reason: "Change Amped on \(host.displayName).")
+        amped[host.id] = try await AgentClient(address: host.address, spkiId: host.spkiId).setAmped(change, signedBy: key)
+    }
+
+    func canWake(_ host: Host) -> Bool {
+        [.asleep, .unreachable].contains(health(of: host))
+            && readings[host.name]?.status?.networks?.contains(where: \.wakes) == true
+            && !awakeHosts(besides: host).isEmpty
+    }
+
+    private func awakeHosts(besides host: Host) -> [Host] {
+        hosts.filter { $0.id != host.id && readings[$0.name]?.isReachable == true && readings[$0.name]?.status?.networks != nil }
+    }
+
+    func wake(_ host: Host) async throws {
+        let networks = (readings[host.name]?.status?.networks ?? []).filter(\.wakes)
+        let key = try await actionKey(reason: "Wake \(host.displayName).")
+        guard waking.insert(host.id).inserted else { return }
+        defer { waking.remove(host.id) }
+
+        // A host in another place can have the same addresses and then sends for nothing, so all of them send.
+        let sends = awakeHosts(besides: host).flatMap { helper in
+            networks.map { network in
+                Task { try await AgentClient(address: helper.address, spkiId: helper.spkiId).wake(network, signedBy: key) }
+            }
+        }
+        var isSent = false
+        for send in sends where (try? await send.value) != nil { isSent = true }
+        guard isSent else { throw StoreError("No other host is on the network of \(host.displayName).") }
+
+        let client = AgentClient(address: host.address, spkiId: host.spkiId)
+        let deadline = ContinuousClock.now + .seconds(60)
+        while ContinuousClock.now < deadline {
+            if let status = try? await client.status(signedBy: readKey()) {
+                try? await client.stayAwake(seconds: 600, signedBy: key)
+                readings[host.name] = HostReading(status: status, reachedAt: .now, isReachable: true)
+                return
+            }
+            try await Task.sleep(for: .seconds(2))
+        }
+        throw StoreError("\(host.displayName) did not wake up.")
+    }
+
     func summary(of host: Host) -> HostSummary {
         let health = health(of: host)
         return HostSummary(
@@ -192,7 +246,7 @@ final class HostStore {
             alerts: overviews[host.id]?.alerts ?? [],
             lastSeen: [overviews[host.id]?.lastSeen, readings[host.name]?.reachedAt].compactMap(\.self).max(),
             isReachable: readings[host.name]?.isReachable == true,
-            isLoading: readings[host.name] == nil && ![.asleep, .unreachable, .rebooting, .offline].contains(health)
+            isLoading: readings[host.name] == nil && ![.asleep, .unreachable, .waking, .rebooting, .offline].contains(health)
         )
     }
 
@@ -293,10 +347,11 @@ final class HostStore {
     func health(of host: Host) -> HostHealth {
         if let reboot = reboots[host.name], reboot.deadline > .now { return .rebooting }
         if isOffline, !isConnected { return .offline }
+        if waking.contains(host.id) { return .waking }
         let isWaiting = approvals[host.id].map { $0.dialogs.contains { $0.isReport != true } }
 
         if let overview = overviews[host.spkiId] {
-            if overview.state == .asleep { return .asleep }
+            if overview.state == .asleep, readings[host.name]?.isReachable != true { return .asleep }
             if overview.state == .unreachable { return host.quiet == true ? .asleep : .unreachable }
             if overview.state == .rebooting { return .rebooting }
             if overview.state == .unknown { return .unknown }
