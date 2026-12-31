@@ -25,16 +25,16 @@ const (
 	clearTerminal = "\x1b[?1049l\x1bc\x1b[?1004l\x1b[?1006l\x1b[3J"
 )
 
-func Attach(fleet string) error {
+func Attach(fleet string, number int) error {
 	if os.Getenv(nestedVariable) != "" {
-		return errors.New("this already is the session")
+		return errors.New("this already is a session")
 	}
 	signal.Reset(os.Interrupt, syscall.SIGTERM)
 
 	resized := make(chan os.Signal, 1)
 	signal.Notify(resized, syscall.SIGWINCH)
 
-	conn, replayLength, err := open(fleet)
+	conn, replayLength, err := open(fleet, number)
 	if err != nil {
 		return err
 	}
@@ -79,7 +79,7 @@ func sendInput(conn net.Conn) {
 	}
 }
 
-func open(fleet string) (conn net.Conn, replayLength int64, err error) {
+func open(fleet string, number int) (conn net.Conn, replayLength int64, err error) {
 	var current size
 	if err := ioctl(os.Stdin, syscall.TIOCGWINSZ, unsafe.Pointer(&current)); err != nil {
 		return nil, 0, fmt.Errorf("fleet shell needs a terminal: %w", err)
@@ -95,7 +95,7 @@ func open(fleet string) (conn net.Conn, replayLength int64, err error) {
 	}
 	deadline := time.Now().Add(answerWithin)
 	for range 3 {
-		conn, err := connect(fleet, dir, current)
+		conn, err := connect(fleet, socketPath(dir, number), current)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -117,16 +117,15 @@ func open(fleet string) (conn net.Conn, replayLength int64, err error) {
 	return nil, 0, errors.New("the session did not answer")
 }
 
-func connect(fleet, dir string, current size) (net.Conn, error) {
-	lock, err := lockDir(dir)
+func connect(fleet, socket string, current size) (net.Conn, error) {
+	lock, err := lockDir(filepath.Dir(socket))
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Close()
 
-	socket := filepath.Join(dir, socketName)
-	conn, err := net.Dial("unix", socket)
-	if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
+	conn, err := dial(socket)
+	if conn != nil || err != nil {
 		return conn, err
 	}
 

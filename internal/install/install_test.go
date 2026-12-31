@@ -60,7 +60,7 @@ func TestWriteFilesIsIdempotent(t *testing.T) {
 	}
 
 	unit := read(t, root, "etc/systemd/system/fleet-agent.service")
-	for _, line := range []string{"User=fleet", "ExecStart=/usr/local/bin/fleet agent", "Restart=always", "RestartSec=5", "After=network-online.target", "RuntimeDirectory=fleet", "StateDirectory=fleet", "WantedBy=multi-user.target"} {
+	for _, line := range []string{"User=fleet", "ExecStart=/usr/local/bin/fleet agent", "Restart=always", "RestartSec=5", "After=network-online.target", "RuntimeDirectory=fleet", "StateDirectory=fleet", "ProtectProc=default", "CapabilityBoundingSet=CAP_KILL", "AmbientCapabilities=CAP_KILL", "WantedBy=multi-user.target"} {
 		if !strings.Contains(unit, line+"\n") {
 			t.Errorf("unit lacks %s", line)
 		}

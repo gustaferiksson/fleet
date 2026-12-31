@@ -1,16 +1,12 @@
 package display
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
-	"os/exec"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -49,7 +45,7 @@ func (s Size) String() string {
 
 // Each question is a new process, because one without a run loop never hears that the displays have changed.
 func Read(ctx context.Context) (State, error) {
-	out, err := help(ctx)
+	out, err := desktop.Ask(ctx, answerTimeout, "display-helper")
 	if err != nil {
 		return State{}, err
 	}
@@ -74,7 +70,7 @@ func Set(ctx context.Context, size Size) (State, error) {
 		kind = virtualDisplay
 	}
 
-	_, err = help(ctx, kind, size.String())
+	_, err = desktop.Ask(ctx, answerTimeout, "display-helper", kind, size.String())
 	if err == nil {
 		for range changeTries {
 			state, err := Read(ctx)
@@ -86,27 +82,10 @@ func Set(ctx context.Context, size Size) (State, error) {
 		err = fmt.Errorf("the Mac did not take %v", size)
 	}
 
-	if _, undoErr := help(ctx, kind, before.Size.String()); undoErr != nil {
+	if _, undoErr := desktop.Ask(ctx, answerTimeout, "display-helper", kind, before.Size.String()); undoErr != nil {
 		log.Printf("putting the display back to %v: %v", before.Size, undoErr)
 	}
 	return State{}, err
-}
-
-func help(ctx context.Context, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, answerTimeout)
-	defer cancel()
-
-	cmd, err := desktop.Helper(ctx, "display-helper", args...)
-	if err != nil {
-		return nil, err
-	}
-
-	out, err := cmd.Output()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && len(exit.Stderr) > 0 {
-		return nil, errors.New(strings.TrimPrefix(string(bytes.TrimSpace(exit.Stderr)), "fleet: "))
-	}
-	return out, err
 }
 
 func choices(current Size, sizes []Size) []Size {

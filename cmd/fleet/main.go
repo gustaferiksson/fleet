@@ -21,7 +21,9 @@ import (
 	"github.com/skip2/go-qrcode"
 
 	"github.com/gustaferiksson/fleet/internal/agent"
+	"github.com/gustaferiksson/fleet/internal/amped"
 	"github.com/gustaferiksson/fleet/internal/approvals"
+	"github.com/gustaferiksson/fleet/internal/apps"
 	"github.com/gustaferiksson/fleet/internal/clipboard"
 	"github.com/gustaferiksson/fleet/internal/display"
 	"github.com/gustaferiksson/fleet/internal/install"
@@ -32,7 +34,7 @@ import (
 
 var version = "dev"
 
-const usage = "usage: fleet agent | watch | shell | copy | update [--now] [--check] | enroll [--watch] | reset-keys | install [--listen addr:port] [--watch [--apns-key-id id]] [--approvals] | uninstall"
+const usage = "usage: fleet agent | watch | shell [n | --list | --close n] | copy | update [--now] [--check] | enroll [--watch] | reset-keys | install [--listen addr:port] [--watch [--apns-key-id id]] [--approvals] | uninstall"
 
 type paths struct {
 	binary      string
@@ -105,12 +107,33 @@ func run(ctx context.Context, command string, args []string) error {
 		}
 		return display.Help(uid, kind, size)
 	}
+	if command == "amped-helper" && len(args) > 1 {
+		uid, err := strconv.Atoi(args[0])
+		if err != nil {
+			return err
+		}
+		return amped.Help(uid, args[1:])
+	}
+	if command == "apps-helper" && (len(args) == 1 || len(args) == 3) {
+		uid, err := strconv.Atoi(args[0])
+		if err != nil {
+			return err
+		}
+		quits, start := "", ""
+		if len(args) == 3 {
+			quits, start = args[1], args[2]
+		}
+		return apps.Help(uid, quits, start)
+	}
 	if command == "clipboard-helper" && (len(args) == 1 || slices.Equal(args[1:], []string{"set"})) {
 		uid, err := strconv.Atoi(args[0])
 		if err != nil {
 			return err
 		}
 		return clipboard.Help(uid, len(args) == 2)
+	}
+	if command == "shell" && len(args) > 0 {
+		return runShell(args, p)
 	}
 	if len(args) > 0 {
 		return errors.New(usage)
@@ -132,7 +155,7 @@ func run(ctx context.Context, command string, args []string) error {
 		return install.Uninstall(ctx)
 	}
 	if command == "shell" {
-		return shell.Attach(p.binary)
+		return shell.Attach(p.binary, 1)
 	}
 	if command == "copy" {
 		return shell.Copy(os.Stdin)
@@ -177,6 +200,25 @@ func runWatch(ctx context.Context, p paths) error {
 		Primary:     cfg.Watch.Primary,
 		Now:         time.Now,
 	})
+}
+
+func runShell(args []string, p paths) error {
+	if slices.Equal(args, []string{"--list"}) {
+		return shell.List(os.Stdout)
+	}
+
+	last := args[len(args)-1]
+	number, _ := strconv.Atoi(last)
+	if number < 1 || number > shell.MaxNumber || strconv.Itoa(number) != last {
+		return errors.New(usage)
+	}
+	if len(args) == 1 {
+		return shell.Attach(p.binary, number)
+	}
+	if len(args) == 2 && args[0] == "--close" {
+		return shell.Close(number)
+	}
+	return errors.New(usage)
 }
 
 func runInstall(ctx context.Context, args []string, p paths) error {

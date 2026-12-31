@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -23,8 +24,11 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	number, _ := strconv.Atoi(os.Args[len(os.Args)-1])
 	commands := map[string]func() error{
-		"shell":        func() error { return shell.Attach(self) },
+		"shell":        func() error { return shell.Attach(self, number) },
+		"shell-list":   func() error { return shell.List(os.Stdout) },
+		"shell-close":  func() error { return shell.Close(number) },
 		"shell-holder": func() error { return shell.Hold(self) },
 		"shell-exec":   shell.Exec,
 	}
@@ -53,8 +57,8 @@ func newHome(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if _, err := os.Stat(socket(home)); err == nil {
-			last := attach(t, home, 24, 80)
+		for _, number := range strings.Fields(run(t, home, "shell-list")) {
+			last := attach(t, home, 24, 80, number)
 			last.enter("\x03exit")
 			last.process.Wait()
 		}
@@ -65,15 +69,30 @@ func newHome(t *testing.T) string {
 
 func socket(home string) string { return filepath.Join(home, "state/fleet/shell.sock") }
 
-func start(t *testing.T, home string, rows, columns uint16) *client {
+func environment(home string) []string {
+	return []string{"HOME=" + home, "XDG_STATE_HOME=" + filepath.Join(home, "state"), "SHELL=/bin/sh", "TERM=xterm-256color", "PATH=" + os.Getenv("PATH")}
+}
+
+func run(t *testing.T, home string, args ...string) string {
+	t.Helper()
+	command := exec.Command(os.Args[0], args...)
+	command.Env = environment(home)
+	output, err := command.Output()
+	if err != nil {
+		t.Errorf("%v: %v", args, err)
+	}
+	return string(output)
+}
+
+func start(t *testing.T, home string, rows, columns uint16, number ...string) *client {
 	terminal, slave, err := shell.OpenPTY(rows, columns)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer slave.Close()
 
-	process := exec.Command(os.Args[0], "shell")
-	process.Env = []string{"HOME=" + home, "XDG_STATE_HOME=" + filepath.Join(home, "state"), "SHELL=/bin/sh", "TERM=xterm-256color", "PATH=" + os.Getenv("PATH")}
+	process := exec.Command(os.Args[0], "shell", append(number, "1")[0])
+	process.Env = environment(home)
 	process.Stdin, process.Stdout = slave, slave
 	process.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	if err := process.Start(); err != nil {
@@ -82,8 +101,8 @@ func start(t *testing.T, home string, rows, columns uint16) *client {
 	return &client{t: t, terminal: terminal, process: process}
 }
 
-func attach(t *testing.T, home string, rows, columns uint16) *client {
-	c := start(t, home, rows, columns)
+func attach(t *testing.T, home string, rows, columns uint16, number ...string) *client {
+	c := start(t, home, rows, columns, number...)
 	go c.read()
 	return c
 }
@@ -279,6 +298,62 @@ func TestSimultaneousFirstAttachesShareOneSession(t *testing.T) {
 	clients[0].enter("exit")
 	for _, c := range clients {
 		c.expectExit(0)
+	}
+}
+
+func TestSeveralSessions(t *testing.T) {
+	home := newHome(t)
+	if list := run(t, home, "shell-list"); list != "" {
+		t.Fatalf("list %q before the first session", list)
+	}
+
+	stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(home, "state/fleet/shell-3.sock"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.SetUnlinkOnClose(false)
+	stale.Close()
+	clients := map[string]*client{}
+	for _, number := range []string{"10", "2", "1"} {
+		clients[number] = attach(t, home, 24, 80, number)
+		clients[number].enter("X=" + number + "; echo set-$((40+2))")
+		clients[number].expect("set-42")
+	}
+	if list := run(t, home, "shell-list"); list != "1\n2\n10\n" {
+		t.Fatalf("list %q", list)
+	}
+
+	clients["2"].enter(`echo $$ > pid; sh -c 'trap "echo hung up > gone; exit" HUP; echo ready-$((40+2)); while :; do sleep 0.05; done'`)
+	clients["2"].expect("ready-42")
+	pid, err := os.ReadFile(filepath.Join(home, "pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	process, err := strconv.Atoi(strings.TrimSpace(string(pid)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(t, home, "shell-close", "2")
+	clients["2"].expectExit(0)
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		_, err := os.Stat(filepath.Join(home, "gone"))
+		if err == nil && syscall.Kill(process, 0) == syscall.ESRCH {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the shell or its program still runs: %v", err)
+		}
+	}
+	run(t, home, "shell-close", "2")
+	run(t, home, "shell-close", "3")
+	if list := run(t, home, "shell-list"); list != "1\n10\n" {
+		t.Fatalf("list %q after closing 2", list)
+	}
+
+	clients["2"] = attach(t, home, 24, 80, "2")
+	for number, want := range map[string]string{"1": "kept-1-", "2": "kept--", "10": "kept-10-"} {
+		clients[number].enter("echo kept-$X-")
+		clients[number].expect(want)
 	}
 }
 

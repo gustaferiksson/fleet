@@ -28,7 +28,7 @@ One Go binary, `fleet`, built for linux/amd64, linux/arm64 and darwin/arm64 (sta
 |---|---|---|
 | `fleet agent` | service, every host | reports on the host, performs actions |
 | `fleet watch` | service, watcher hosts | follows agents' event streams, sends pushes, holds the host list and key set |
-| `fleet shell` | the logged-in user, over SSH | attaches to the user's shell session, or starts it (see Shell session) |
+| `fleet shell [n \| --list \| --close n]` | the logged-in user, over SSH | attaches to the user's shell session with that number (1 without one), or starts it; lists the numbers of the running ones; ends one (see Shell session) |
 | `fleet copy` | the logged-in user, in a terminal | puts its input on the clipboard of the device that shows the terminal, with an `OSC 52` sequence |
 | `fleet update [--now] [--check]` | root, daily timer | self-update with rollback (see Self-update) |
 | `fleet install [--listen <addr:port>] [--watch [--apns-key-id <id>]] [--approvals]` | root, once | installs everything below; idempotent (see Install) |
@@ -52,7 +52,7 @@ One SwiftUI app target for iPhone, iPad and Mac (a native macOS 26 destination w
 | update state | `/var/lib/fleet-update/update.json` (directory 0755 and file 0644, both root's; the agent only reads it) | `/Library/Application Support/fleet/update.json` |
 | service logs | the journal | `/Library/Logs/fleet/` |
 | control sockets | `/run/fleet/agent.sock`, `/run/fleet-watch/watch.sock` | `/var/run/fleet/agent.sock`, `/var/run/fleet/watch.sock` |
-| shell session | `~/.local/state/fleet/` (0700, the user's own; `$XDG_STATE_HOME/fleet/` when that is set) with `shell.sock` (0600) and `shell.lock` | same |
+| shell session | `~/.local/state/fleet/` (0700, the user's own; `$XDG_STATE_HOME/fleet/` when that is set) with `shell.sock` for session 1, `shell-<n>.sock` for the others (0600) and `shell.lock` | same |
 | APNs key | `/etc/fleet/apns.p8`, root 0600 (`install` sets it), passed with `LoadCredential=` | `/Library/Application Support/fleet/apns.p8`, root 0600 (`install` sets it) |
 
 `config.json`:
@@ -69,7 +69,7 @@ The control sockets (mode 0600, owned by the service's user, so root and that se
 
 ## Agent
 
-Linux: systemd unit `fleet-agent.service`, `User=fleet`, `Restart=always`, `RestartSec=5`, `After=network-online.target` and after the VPN daemons (`tailscaled`, `zerotier-one`, `netbird`, so at shutdown the agent stops while the overlay is still up), hardened with `UMask=0077`, `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=invisible`, the `ProtectKernel*`, `ProtectControlGroups`, `ProtectClock` and `ProtectHostname` switches, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, `RestrictNamespaces`, `RestrictRealtime`, `RestrictSUIDSGID`, `LockPersonality`, `MemoryDenyWriteExecute`, `SystemCallFilter=@system-service` (blocked calls fail with `EPERM`) and an empty `CapabilityBoundingSet` (restart and reboot go through D-Bus and polkit, not capabilities); `StateDirectory=fleet` (0700), `RuntimeDirectory=fleet`. macOS: LaunchDaemon `dev.gustaf.fleet.agent`, `KeepAlive=true`, runs as root (restarting system daemons needs it).
+Linux: systemd unit `fleet-agent.service`, `User=fleet`, `Restart=always`, `RestartSec=5`, `After=network-online.target` and after the VPN daemons (`tailscaled`, `zerotier-one`, `netbird`, so at shutdown the agent stops while the overlay is still up), hardened with `UMask=0077`, `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=default` (so that it can list the processes of other users), the `ProtectKernel*`, `ProtectControlGroups`, `ProtectClock` and `ProtectHostname` switches, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, `RestrictNamespaces`, `RestrictRealtime`, `RestrictSUIDSGID`, `LockPersonality`, `MemoryDenyWriteExecute`, `SystemCallFilter=@system-service` (blocked calls fail with `EPERM`) and `CAP_KILL` as its only capability, ambient and in the `CapabilityBoundingSet`, to quit the processes of other users (restart and reboot go through D-Bus and polkit, not capabilities); `StateDirectory=fleet` (0700), `RuntimeDirectory=fleet`. macOS: LaunchDaemon `dev.gustaf.fleet.agent`, `KeepAlive=true`, runs as root (restarting system daemons needs it).
 
 Listening: on the configured overlay address only, never the LAN or a wildcard. At boot the overlay address may not exist yet: on Linux the listener sets `IP_FREEBIND`; on macOS the agent retries the bind every 5 s. This keeps it VPN-agnostic. `fleet install` picks the one address in 100.64.0.0/10 (Tailscale, NetBird, Headscale) or requires `--listen` (ZeroTier, or more than one candidate).
 
@@ -92,14 +92,20 @@ Accepting a key set (`PUT /keyset`, enrollment or `reset-keys`) immediately ends
 | `PUT /approvals` `{notifyAfter}` | action | seconds a dialog waits before `needsApproval` turns true, 0 to 3600; kept in `state/approvals.json` |
 | `GET /display` | read | `{size, virtual, sizes}` of a Mac's main display (see Screen size); 404 on Linux and while nobody is logged in |
 | `PUT /display` `{width, height, retina}` | action | changes it and answers like `GET /display` once the display has the size, within 30 s; 409 when the Mac did not take it |
+| `GET /processes` | read | `{processes, apps}`: the 30 that use the most CPU plus the 30 that use the most memory, and a Mac's open apps (see Processes and apps); takes a second or two; 409 on a Linux host that has to run `fleet install` again first. Sample: `protocol/fixtures/processes.json` |
+| `POST /quit` `{pid, start, force}` | action | quits a process or app (see Processes and apps): 204 when it is gone, 202 when it still runs after 5 s, 403 when it is protected, 404 when it has already ended, 409 when the pid now belongs to another process or a Linux host has to run `fleet install` again first |
+| `GET /amped` | read | `{keepAwake, lidClosed}`, the two settings of Amped (see Amped); 404 on Linux, without Amped 0.4.3 or newer and while nobody is logged in |
+| `PUT /amped` `{keepAwake}` or `{lidClosed}` | action | changes one of them and answers like `GET /amped`, within 45 s; 409 with Amped's own message when it did not work |
 | `GET /clipboard` | action | NDJSON `{text}`: an empty one at once, then each text that is copied on a Mac (see Clipboard); ends after 10 min and counts as a follow of `/logs`; 404 on Linux, 500 while nobody is logged in |
 | `PUT /clipboard` `{text}` | action | puts the text on the Mac's clipboard: 204; 404 on Linux, 500 while nobody is logged in |
+| `POST /wake` `{mac, address}` | action | wakes a sleeping computer on the host's own network (see Wake): 204 when sending has started, 409 when the host is not on that network, 400 for a malformed MAC address or an address that is not a private IPv4 one with its prefix length |
+| `POST /awake` `{seconds}` | action | keeps a Mac awake for 1 to 3600 s (see Wake): 204; 404 on Linux |
 | `POST /approvals` `{id, button, password}` | action | presses one button of one dialog: 204 when it closed, 409 when it is no longer open, 422 when the Mac did not take the password |
 | `POST /reboot` | action | answers 202 and flushes it, sends `shutdown` on every open event stream, then asks the host to reboot |
 | `PUT /keyset` | any enrolled key | installs a newer signed key set (see Keys) |
 | `POST /enroll` `{token, keyset}` | one-time token | key set, only while the window is open; answers `{name}` |
 
-Failures: 401 for a bad or unknown signature, 403 for the wrong role, a closed enrollment window or a protected service, 409 for a rejected key set or a dialog that has closed, 422 for a password the Mac did not accept.
+Failures: 401 for a bad or unknown signature, 403 for the wrong role, a closed enrollment window or a protected service, 409 for a rejected key set, a dialog that has closed or a network the host is not on, 422 for a password the Mac did not accept.
 
 Protected services are checked by the agent, so every adapter gets the same rule, and on Linux again by the polkit rule (rendered from the same lists in `internal/agent/actions.go`). Case-insensitive, `.service` suffix ignored: `sshd`, `ssh`, `com.openssh.sshd`, `dbus`, `dbus-broker`, `polkit`, `NetworkManager`, `debug-shell`, `rescue`, `emergency`, anything containing `tailscale`, `zerotier` or `netbird`, and anything starting with `fleet-`, `dev.gustaf.fleet.` or `systemd-`. So is every `.service` unit with an `@`: a template runs with whatever follows the `@`, and Podman's `podman-kube@` takes the path of a file to run as root.
 
@@ -110,9 +116,11 @@ Protected services are checked by the agent, so every adapter gets the same rule
   "name": "server", "os": "Ubuntu 26.04 LTS", "model": "NUC11PAHi5", "tags": ["tag:home"], "version": "0.1.0",
   "bootId": "…", "bootTime": "2026-12-20T03:12:00Z", "load1": 0.4,
   "sshHostKeys": ["ssh-ed25519 AAAA…"],
+  "networks": [{"mac": "02:00:5e:10:20:30", "address": "192.168.1.20/24", "wakes": true}],
   "cpu": {"percent": 12.5, "cores": 4},
   "memory": {"usedBytes": 0, "totalBytes": 0},
   "disk": {"path": "/var", "usedBytes": 0, "totalBytes": 0},
+  "battery": {"percent": 82, "state": "charging"},
   "keysetVersion": 3,
   "services": [
     {"id": "caddy.service", "kind": "quadlet", "group": "containers", "pod": "media", "state": "running",
@@ -121,7 +129,7 @@ Protected services are checked by the agent, so every adapter gets the same rule
 }
 ```
 
-`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `model` is the hardware: `/proc/device-tree/model` on a Raspberry Pi, the DMI `product_name` on a PC (`product_version` on a Lenovo, which keeps the model name there), `hw.model` on macOS (`Mac15,6`); absent when the host reports none. `sshHostKeys` are the public keys in `/etc/ssh/ssh_host_*_key.pub`, empty when the host has none. `tags` are the host's Tailscale tags from tailscaled's local API (absent without any, and with Tailscale's Mac app, which has no socket). `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
+`kind`: `quadlet`, `systemd` or `launchd`. `group`: `containers` (quadlets), `services` (the admin's own units or daemons) or `system` (everything the OS ships); `pod` is set only for quadlets in a pod. Full sample: `protocol/fixtures/status.json`. `state`: `running`, `starting`, `stopping`, `stopped` or `failed`. Disk is the filesystem of `/var` on Linux (on CoreOS `/` is read-only) and `/System/Volumes/Data` on macOS. `model` is the hardware: `/proc/device-tree/model` on a Raspberry Pi, the DMI `product_name` on a PC (`product_version` on a Lenovo, which keeps the model name there), `hw.model` on macOS (`Mac15,6`); absent when the host reports none. `sshHostKeys` are the public keys in `/etc/ssh/ssh_host_*_key.pub`, empty when the host has none. `networks` has one entry per physical Ethernet or Wi-Fi interface with an IPv4 address, and is absent without any (see Wake). `battery` is absent without one, and its `state` is `charging`, `discharging`, `full` or `idle` (plugged in but not charging): on macOS from the InternalBattery line of `pmset -g batt`, on Linux from the first battery in `/sys/class/power_supply` that does not belong to a mouse or another device (`scope` is `Device`). `tags` are the host's Tailscale tags from tailscaled's local API (absent without any, and with Tailscale's Mac app, which has no socket). `cpu.percent` is the busy share across all cores (0 to 100) and `cores` the logical core count: on Linux the change in `/proc/stat`'s aggregate line since the previous sample (the agent keeps the last one; the first call samples twice, 200 ms apart), on macOS `100 - idle` from the second line of `iostat -n 0 -c 2 -w 1` (a 1 s sample, whole percents).
 
 The agent samples CPU, memory and disk itself every minute, with its own `/proc/stat` baseline so a `/status` call does not shorten the period it averages. It writes them to `state/metrics.json` every 10 min and when it stops, so a crash or power cut loses at most 10 min. A file it cannot read is logged and replaced, never a reason not to start.
 
@@ -221,6 +229,30 @@ A Mac's agent shares the logged-in user's clipboard with the app while its scree
 
 The agent starts `fleet clipboard-helper <uid> [set]` in that user's session, like the approvals helper. It watches the clipboard's change count, which any program may read, and reads the text with `/usr/bin/pbpaste`, because macOS can ask the user before another program does. A text over 1 MB is left out. What was on the clipboard before the app connected is never sent.
 
+### Processes and apps
+
+`cpu` is the current share of all cores (0 to 100), as in `/status`, measured over one second. The agent never sends a command line, because its arguments can hold secrets.
+
+- macOS: CPU and memory from the second sample of `top -l 2 -s 1`, because `ps` reports too little memory and an average since the start. Start time, user and path come from the kernel (`sysctl` and `proc_pidpath`): `ps` shows whatever a program has written over its own name, which can include arguments.
+- Linux: `/proc/<pid>/stat` twice, a second apart, and the service from `/proc/<pid>/cgroup`. The kernel cuts a name after 15 characters. A unit from before this has `ProtectProc=invisible`, which hides the processes of other users, and no `CAP_KILL`. An update does not rewrite units, so `/processes` and `/quit` answer 409 until `fleet install` has run on that host again.
+- Apps: the agent starts `fleet apps-helper <uid>` in the logged-in user's session, like the approvals helper. It lists the apps in the Dock and the menu bar apps outside `/System` and `/Library` that are not part of another app. The CPU and memory of an app include the processes that run from inside its bundle. `apps` is absent on Linux and while nobody is logged in.
+- `protected` marks what the agent never quits. It goes by the program's real path where that is known, which on Linux it is not: the kernel, pid 1, Fleet's own processes with its helpers and shell sessions, processes with the name of a protected service or, on Linux, inside one, `WindowServer`, `loginwindow`, `launchd`, `systemd`, `polkitd`, `dbus-daemon` and `dbus-broker-launch`. A program of the user's own that only has such a name is not protected on a Mac, except for the service names. Only the agent checks this: with `CAP_KILL` the kernel lets it end any process, so someone who takes over the agent on a Linux host could too.
+- Quitting: the agent looks up the process by its pid, refuses it when its start time is not the one the app saw, and reads the start time once more right before the signal. On Linux it holds on to the process with a pidfd meanwhile. An app that is in the list gets `NSRunningApplication.terminate()` through the helper, so it can ask to save; everything else gets `SIGTERM`, and `force` sends `SIGKILL`. The agent then waits up to 5 s for it to end.
+
+### Amped
+
+[Amped](https://github.com/gustaferiksson/amped) keeps a Mac awake, also with the lid closed. It is optional, and nothing changes on a Mac without it. The agent runs its command line tool, `/Applications/Amped.app/Contents/Helpers/amped`, through `fleet amped-helper <uid> <command>` in the logged-in user's session and as that user, because the tool talks to that user's Amped and an admin can replace it. `status` never starts Amped; `awake on|off` and `lid on|off` do.
+
+### Wake
+
+A phone away from home cannot reach the local network of a sleeping computer, so an awake host on the same network wakes it. The app takes `mac` and `address` from the `networks` of the sleeping host's last `/status` and sends them to the other host.
+
+- `networks`: bridges, VPNs and other virtual interfaces are left out, and so is a card whose address sits on a bridge. `wakes` is `womp` from `pmset -g` on a Mac, and `/sys/class/net/<interface>/device/power/wakeup` on Linux. There the interfaces come from `/sys/class/net` and their addresses from the `SIOCGIFADDR` and `SIOCGIFNETMASK` calls, because the unit blocks the netlink socket that Go's `net.Interfaces` needs.
+- Whether the host is on the network is known without sending anything: it opens a UDP socket towards the network's broadcast address and checks that the socket's own address is in that network. A host at another place with the same address range cannot tell the difference and sends for nothing.
+- `POST /wake` sends a magic packet to the broadcast address on UDP port 9 and opens a TCP connection to port 22 of the address, every 2 s for 60 s or until the address accepts or refuses the connection. The connection is what wakes a Mac mini with Apple silicon, after 4 to 8 s. A second call for the same address while one runs starts nothing new.
+- A Mac woken this way sleeps again after about 45 s. `POST /awake` runs `caffeinate -u -t 1`, which turns the network wake into a full one, and then `caffeinate -i -s -t <seconds>`. A new call replaces the earlier one, and `-w` ends it with the agent.
+- A watcher can read `networks` with the rest of `/status`, but it decodes only the fields its alerts need, so it neither stores nor passes on these addresses. Nothing logs them.
+
 ## Security
 
 ### Device keys
@@ -228,7 +260,7 @@ The agent starts `fleet clipboard-helper <uid> [set]` in that user's session, li
 Each client device creates two Secure Enclave P-256 keys:
 
 - read key: `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no prompt; signs `/status`, `/logs` and watcher reads.
-- action key: same, plus `.biometryAny`; signs restart, reboot, dialog answers, the screen size, the host list and key set changes. `.biometryAny` survives adding a fingerprint. On the Mac it is `.userPresence` instead, which also takes the login password, because a closed lid or a Mac without Touch ID has no fingerprint reader.
+- action key: same, plus `.biometryAny`; signs restart, reboot, waking, quitting a process, dialog answers, the screen size, Amped's settings, the host list and key set changes. `.biometryAny` survives adding a fingerprint. On the Mac it is `.userPresence` instead, which also takes the login password, because a closed lid or a Mac without Touch ID has no fingerprint reader.
 
 A key's id is the base64url (unpadded) SHA-256 of its DER SubjectPublicKeyInfo; in a key set, `spki` is that DER in standard base64.
 
@@ -397,9 +429,12 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 
 `fleet shell` gives a user one shell that outlives the SSH connection, without tmux or anything else to install. The first one starts a holder process outside the SSH session. The holder owns a pty with the user's login shell and listens on `shell.sock`. Every later `fleet shell` attaches to it, puts its own terminal in raw mode, sends input and size changes to the holder and prints the output. When the shell exits, the holder removes the socket and ends, and every attached `fleet shell` exits 0. It exits with an error, and prints nothing on stdout, only when it could not attach or start.
 
+A user can have up to 99 of them. `fleet shell <n>` is the session with that number, each with its own holder and socket, and `fleet shell` alone is number 1. `fleet shell --list` prints the numbers of the running ones, one per line in ascending order, and leaves out a socket nobody listens on. `fleet shell --close <n>` ends a session the way closing a terminal window does, and succeeds when there is none. A Fleet from before the numbers refuses every argument with exit code 1 and nothing on stdout, and starts nothing, so `--list` also tells whether a host has them.
+
 - Safety: the socket sits in a directory of the user's own, which `fleet shell` refuses when someone else owns it or can write to it. Only that user and root can connect, and both can already run anything as that user. This is the trust tmux has. Nothing listens on the network, and the output is only kept in memory.
 - Start: a lock on `shell.lock` covers looking for the socket and starting the holder, so two devices that attach at once get the same session. A socket nobody listens on, left by a crash or a reboot, is replaced.
 - Protocol: `fleet shell` sends a version byte and its terminal size, then frames of a type byte, a 16-bit length and the input or new size. The holder answers with its version byte and the length of the replay, then sends plain output. The holder keeps running its old binary after an update, so this must stay compatible, and it skips frame types it does not know.
+- Close: `fleet shell --close` sends one byte, `c`, instead of the version byte and size. The holder removes its socket and ends, which closes the terminal, so the kernel sends SIGHUP to the shell. A program that ignores SIGHUP keeps running, as after closing a window. A holder from before the numbers waits for the rest of the size, so its session is left as it was and `--close` fails after 10 s; `exit` still ends it.
 - Replay: the holder keeps the last 256 KB of output and sends it to a new client first. When the start was cut off, the replay begins after a line end, or at an escape sequence when there is no line end, and is preceded by the private modes (second screen, cursor, mouse, bracketed paste) that were set in the part that is gone. Then the terminal gets one row less for 250 ms, which makes a full-screen program draw itself again.
 - Several clients: all of them see the output, and the newest size wins. When one leaves, the terminal goes back to the size that was set last among the others. A program that asks the terminal something gets an answer from every attached client. Each one reads from the kept output at its own pace, so one that is slow or dead never holds up the shell or the others. A client that has fallen more than the kept output behind skips to a replay.
 - Input: it waits in the holder until the program in front reads it, so a program that never reads holds up no client. Ctrl-C drops the unread input before it, as in any terminal, and so gets through.
