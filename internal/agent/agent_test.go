@@ -44,6 +44,7 @@ func (h *fakeHost) Info(context.Context) (agent.HostInfo, error) {
 		BootTime: time.Date(2026, 12, 20, 3, 12, 0, 0, time.UTC),
 		Load1:    0.4,
 		Metrics:  h.metrics,
+		Battery:  &agent.Battery{Percent: 82, State: "charging"},
 
 		SSHHostKeys: []string{"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJiHyx0KxykvVgA5CdYBuRWclqMiy6lZmoddxUzxkJkG"},
 	}, nil

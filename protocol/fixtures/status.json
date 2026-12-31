@@ -25,6 +25,10 @@
     "usedBytes": 120000000000,
     "totalBytes": 500000000000
   },
+  "battery": {
+    "percent": 82,
+    "state": "charging"
+  },
   "keysetVersion": 1,
   "services": [
     {

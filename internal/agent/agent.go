@@ -33,6 +33,12 @@ type HostInfo struct {
 
 	SSHHostKeys []string `json:"sshHostKeys"`
 	Metrics
+	Battery *Battery `json:"battery,omitempty"`
+}
+
+type Battery struct {
+	Percent int    `json:"percent"`
+	State   string `json:"state"`
 }
 
 type Metrics struct {
