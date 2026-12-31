@@ -34,7 +34,8 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
-CapabilityBoundingSet=
+CapabilityBoundingSet=CAP_KILL
+AmbientCapabilities=CAP_KILL
 
 [Install]
 WantedBy=multi-user.target

@@ -106,12 +106,16 @@ func run(ctx context.Context, command string, args []string) error {
 		}
 		return display.Help(uid, kind, size)
 	}
-	if command == "apps-helper" && len(args) == 1 {
+	if command == "apps-helper" && (len(args) == 1 || len(args) == 3) {
 		uid, err := strconv.Atoi(args[0])
 		if err != nil {
 			return err
 		}
-		return apps.Help(uid)
+		quits, start := "", ""
+		if len(args) == 3 {
+			quits, start = args[1], args[2]
+		}
+		return apps.Help(uid, quits, start)
 	}
 	if command == "clipboard-helper" && (len(args) == 1 || slices.Equal(args[1:], []string{"set"})) {
 		uid, err := strconv.Atoi(args[0])

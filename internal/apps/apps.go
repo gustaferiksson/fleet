@@ -3,6 +3,7 @@ package apps
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"time"
 
 	"github.com/gustaferiksson/fleet/internal/desktop"
@@ -23,5 +24,15 @@ func List(ctx context.Context) ([]App, error) {
 	}
 
 	var apps []App
-	return apps, json.Unmarshal(out, &apps)
+	err = json.Unmarshal(out, &apps)
+	return apps, err
+}
+
+func Quit(ctx context.Context, pid int, start time.Time) (isApp bool, err error) {
+	out, err := desktop.Ask(ctx, answerTimeout, "apps-helper", strconv.Itoa(pid), strconv.FormatInt(start.Unix(), 10))
+	if err != nil {
+		return false, err
+	}
+	err = json.Unmarshal(out, &isApp)
+	return isApp, err
 }

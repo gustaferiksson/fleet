@@ -4,4 +4,4 @@ package apps
 
 import "errors"
 
-func Help(int) error { return errors.New("listing apps needs macOS") }
+func Help(int, string, string) error { return errors.New("apps need macOS") }

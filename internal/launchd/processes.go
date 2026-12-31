@@ -25,6 +25,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -97,6 +98,23 @@ func withHelpers(running []apps.App, processes []agent.Process) []agent.Process 
 		list = append(list, total)
 	}
 	return list
+}
+
+func (h *Host) Quit(ctx context.Context, process agent.Process, force bool) error {
+	signal := syscall.SIGKILL
+	if !force {
+		signal = syscall.SIGTERM
+		isApp, err := apps.Quit(ctx, process.PID, process.Start)
+		if isApp || (err != nil && !errors.Is(err, desktop.ErrLoggedOut)) {
+			return err
+		}
+	}
+
+	current, err := h.Process(process.PID)
+	if err != nil || !current.Start.Equal(process.Start) {
+		return nil
+	}
+	return syscall.Kill(process.PID, signal)
 }
 
 func (h *Host) Process(pid int) (agent.Process, error) {
