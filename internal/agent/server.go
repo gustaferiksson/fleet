@@ -98,6 +98,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /quit", s.handleQuit)
 	mux.HandleFunc("GET /clipboard", s.handleClipboard)
 	mux.HandleFunc("PUT /clipboard", s.handleSetClipboard)
+	mux.HandleFunc("GET /amped", s.handleAmped)
+	mux.HandleFunc("PUT /amped", s.handleSetAmped)
 	mux.HandleFunc("PUT /keyset", s.handlePutKeyset)
 	mux.HandleFunc("POST /enroll", s.handleEnroll)
 	return mux

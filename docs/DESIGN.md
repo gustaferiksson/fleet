@@ -94,6 +94,8 @@ Accepting a key set (`PUT /keyset`, enrollment or `reset-keys`) immediately ends
 | `PUT /display` `{width, height, retina}` | action | changes it and answers like `GET /display` once the display has the size, within 30 s; 409 when the Mac did not take it |
 | `GET /processes` | read | `{processes, apps}`: the 30 that use the most CPU plus the 30 that use the most memory, and a Mac's open apps (see Processes and apps); takes a second or two; 409 on a Linux host that has to run `fleet install` again first. Sample: `protocol/fixtures/processes.json` |
 | `POST /quit` `{pid, start, force}` | action | quits a process or app (see Processes and apps): 204 when it is gone, 202 when it still runs after 5 s, 403 when it is protected, 404 when it has already ended, 409 when the pid now belongs to another process or a Linux host has to run `fleet install` again first |
+| `GET /amped` | read | `{keepAwake, lidClosed}`, the two settings of Amped (see Amped); 404 on Linux, without Amped 0.4.3 or newer and while nobody is logged in |
+| `PUT /amped` `{keepAwake}` or `{lidClosed}` | action | changes one of them and answers like `GET /amped`, within 45 s; 409 with Amped's own message when it did not work |
 | `GET /clipboard` | action | NDJSON `{text}`: an empty one at once, then each text that is copied on a Mac (see Clipboard); ends after 10 min and counts as a follow of `/logs`; 404 on Linux, 500 while nobody is logged in |
 | `PUT /clipboard` `{text}` | action | puts the text on the Mac's clipboard: 204; 404 on Linux, 500 while nobody is logged in |
 | `POST /approvals` `{id, button, password}` | action | presses one button of one dialog: 204 when it closed, 409 when it is no longer open, 422 when the Mac did not take the password |
@@ -234,6 +236,10 @@ The agent starts `fleet clipboard-helper <uid> [set]` in that user's session, li
 - `protected` marks what the agent never quits. It goes by the program's real path where that is known, which on Linux it is not: the kernel, pid 1, Fleet's own processes with its helpers and shell sessions, processes with the name of a protected service or, on Linux, inside one, `WindowServer`, `loginwindow`, `launchd`, `systemd`, `polkitd`, `dbus-daemon` and `dbus-broker-launch`. A program of the user's own that only has such a name is not protected on a Mac, except for the service names. Only the agent checks this: with `CAP_KILL` the kernel lets it end any process, so someone who takes over the agent on a Linux host could too.
 - Quitting: the agent looks up the process by its pid, refuses it when its start time is not the one the app saw, and reads the start time once more right before the signal. On Linux it holds on to the process with a pidfd meanwhile. An app that is in the list gets `NSRunningApplication.terminate()` through the helper, so it can ask to save; everything else gets `SIGTERM`, and `force` sends `SIGKILL`. The agent then waits up to 5 s for it to end.
 
+### Amped
+
+[Amped](https://github.com/gustaferiksson/amped) keeps a Mac awake, also with the lid closed. It is optional, and nothing changes on a Mac without it. The agent runs its command line tool, `/Applications/Amped.app/Contents/Helpers/amped`, through `fleet amped-helper <uid> <command>` in the logged-in user's session and as that user, because the tool talks to that user's Amped and an admin can replace it. `status` never starts Amped; `awake on|off` and `lid on|off` do.
+
 ## Security
 
 ### Device keys
@@ -241,7 +247,7 @@ The agent starts `fleet clipboard-helper <uid> [set]` in that user's session, li
 Each client device creates two Secure Enclave P-256 keys:
 
 - read key: `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no prompt; signs `/status`, `/logs` and watcher reads.
-- action key: same, plus `.biometryAny`; signs restart, reboot, quitting a process, dialog answers, the screen size, the host list and key set changes. `.biometryAny` survives adding a fingerprint. On the Mac it is `.userPresence` instead, which also takes the login password, because a closed lid or a Mac without Touch ID has no fingerprint reader.
+- action key: same, plus `.biometryAny`; signs restart, reboot, quitting a process, dialog answers, the screen size, Amped's settings, the host list and key set changes. `.biometryAny` survives adding a fingerprint. On the Mac it is `.userPresence` instead, which also takes the login password, because a closed lid or a Mac without Touch ID has no fingerprint reader.
 
 A key's id is the base64url (unpadded) SHA-256 of its DER SubjectPublicKeyInfo; in a key set, `spki` is that DER in standard base64.
 
