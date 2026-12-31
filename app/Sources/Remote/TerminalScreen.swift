@@ -116,6 +116,7 @@ final class RemoteTerminal: TerminalViewDelegate {
         view.nativeBackgroundColor = .black
         view.nativeForegroundColor = .white
         view.caretColor = .white
+        view.selectedTextBackgroundColor = UIColor(red: 0.1, green: 0.35, blue: 0.7, alpha: 1)
         view.keyboardAppearance = .dark
         view.terminalDelegate = self
         view.typingChanged = { [weak self] in self?.isTyping = $0 }
