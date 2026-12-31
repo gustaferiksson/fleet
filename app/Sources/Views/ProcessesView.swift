@@ -11,6 +11,8 @@ struct ProcessesView: View {
     @State private var sortsByMemory = false
     @State private var isScrolling = false
     @State private var shown: HostProcess?
+    @ScaledMetric private var cpuWidth = 72
+    @ScaledMetric private var memoryWidth = 88
 
     init(host: Host, isMac: Bool) {
         self.host = host
@@ -42,15 +44,21 @@ struct ProcessesView: View {
                         Button("Try Again") { Task { await load() } }
                     }
                 } else if running != nil, rows.isEmpty {
-                    ContentUnavailableView("No Open Apps", systemImage: "square.grid.2x2")
+                    ContentUnavailableView("No Open Apps", systemImage: "square.grid.2x2", description: running?.apps == nil ? Text("Apps can only be listed while someone is logged in.") : nil)
                 } else {
+                    if let error {
+                        Text(error)
+                            .font(.subheadline)
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(Color.quiet)
+                    }
                     VStack(spacing: 0) {
                         HStack(spacing: 0) {
                             Spacer()
                             heading("CPU", isSorted: !sortsByMemory) { sortsByMemory = false }
-                                .frame(width: 72, alignment: .trailing)
+                                .frame(width: cpuWidth, alignment: .trailing)
                             heading("Memory", isSorted: sortsByMemory) { sortsByMemory = true }
-                                .frame(width: 88, alignment: .trailing)
+                                .frame(width: memoryWidth, alignment: .trailing)
                         }
                         .padding(.horizontal, 16)
 
@@ -140,7 +148,7 @@ struct ProcessesView: View {
             Text(process.memory)
                 .foregroundStyle(sortsByMemory ? .primary : Color.quiet)
                 .lineLimit(1)
-                .frame(width: 88, alignment: .trailing)
+                .frame(width: memoryWidth, alignment: .trailing)
         }
         .monospacedDigit()
         .padding(.horizontal, 16)
@@ -151,6 +159,7 @@ struct ProcessesView: View {
     private func load() async {
         do {
             let current = try await AgentClient(address: host.address, spkiId: host.spkiId).processes(signedBy: store.readKey())
+            guard running == nil || !isScrolling else { return }
             withAnimation(running == nil ? nil : .default) { running = current }
             error = nil
         } catch {
@@ -174,8 +183,8 @@ private struct ProcessSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                VStack(spacing: 0) {
+            VStack(spacing: 12) {
+                ScrollView {
                     ForEach(details, id: \.title) { title, value in
                         LabeledContent(title) {
                             Text(value)
@@ -188,9 +197,9 @@ private struct ProcessSheet: View {
                         }
                     }
                 }
+                .scrollBounceBehavior(.basedOnSize)
                 .monospacedDigit()
                 .foregroundStyle(.primary, Color.quiet)
-                Spacer(minLength: 12)
                 action
             }
             .padding(.horizontal, 24)

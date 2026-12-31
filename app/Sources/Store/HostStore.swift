@@ -96,7 +96,9 @@ final class HostStore {
     private(set) var traces: [String: MetricTrace] = [:]
     private(set) var approvals: [Host.ID: Approvals] = [:]
     var closedDialogs: Set<String> = []
-    private(set) var amped: [Host.ID: Amped] = [:]
+    private(set) var amped: [Host.ID: Amped] = [:] {
+        didSet { defaults.set(try? JSONEncoder().encode(amped), forKey: "amped") }
+    }
     private var waking: Set<Host.ID> = []
     private var isOffline = false
     var reboots: [String: PendingReboot] = [:]
@@ -137,6 +139,7 @@ final class HostStore {
         smallHosts = Set(defaults.stringArray(forKey: "smallHosts") ?? [])
         groupOrder = defaults.stringArray(forKey: "groupOrder") ?? []
         readings = defaults.data(forKey: "readings").flatMap { try? JSONDecoder().decode([String: HostReading].self, from: $0) } ?? [:]
+        amped = defaults.data(forKey: "amped").flatMap { try? JSONDecoder().decode([Host.ID: Amped].self, from: $0) } ?? [:]
         overviews = defaults.data(forKey: "overviews").flatMap { try? JSONDecoder().decode([String: WatchedHost].self, from: $0) } ?? [:]
         refreshedAt = defaults.object(forKey: "refreshedAt") as? Date
         sharedHosts = Set(defaults.stringArray(forKey: "sharedHosts") ?? Array(overviews.keys))
@@ -350,8 +353,10 @@ final class HostStore {
         if waking.contains(host.id) { return .waking }
         let isWaiting = approvals[host.id].map { $0.dialogs.contains { $0.isReport != true } }
 
-        if let overview = overviews[host.spkiId] {
-            if overview.state == .asleep, readings[host.name]?.isReachable != true { return .asleep }
+        // A watcher notices a woken host only at its next check.
+        let hasJustAnswered = readings[host.name]?.isReachable == true && (readings[host.name]?.reachedAt ?? .distantPast) > .now - 60
+        if let overview = overviews[host.spkiId], !hasJustAnswered || ![.asleep, .unreachable].contains(overview.state) {
+            if overview.state == .asleep { return .asleep }
             if overview.state == .unreachable { return host.quiet == true ? .asleep : .unreachable }
             if overview.state == .rebooting { return .rebooting }
             if overview.state == .unknown { return .unknown }

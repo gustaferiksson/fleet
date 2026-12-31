@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AmpedCard: View {
     @Environment(HostStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
     let host: Host
     let amped: Amped
     @State private var wanted: Amped?
@@ -53,7 +54,7 @@ struct AmpedCard: View {
                 .accessibilityHidden(true)
             Toggle(isOn: isOn) {
                 Text(title)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

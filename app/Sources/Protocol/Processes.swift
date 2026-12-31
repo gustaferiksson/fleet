@@ -5,7 +5,7 @@ struct RunningProcesses: Codable {
     let apps: [HostProcess]?
 }
 
-struct HostProcess: Codable, Hashable, Identifiable {
+struct HostProcess: Codable, Identifiable {
     let pid: Int
     let start: Date
     let name: String

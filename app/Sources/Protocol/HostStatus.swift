@@ -38,8 +38,6 @@ struct HostStatus: Codable {
     struct Battery: Codable {
         let percent: Int
         let state: String
-
-        var isPluggedIn: Bool { state != "discharging" }
     }
 
     struct Network: Codable {

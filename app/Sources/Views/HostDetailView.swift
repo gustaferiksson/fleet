@@ -52,6 +52,7 @@ struct HostDetailView: View {
 
     var body: some View {
         let summary = store.summary(of: current)
+        let needsWake = summary.health == .waking || store.canWake(current)
 
         ScrollView {
             GlassEffectContainer(spacing: 0) {
@@ -71,7 +72,7 @@ struct HostDetailView: View {
                             .padding(.horizontal, 44)
                         HostIssue(summary: summary)
                             .font(.system(size: issueSize, weight: .semibold))
-                        if let status {
+                        if let status, !needsWake {
                             Text("\(status.shortOS), up \(Duration.seconds(Date.now.timeIntervalSince(status.bootTime)).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1)))")
                                 .font(.subheadline)
                                 .foregroundStyle(Color.quiet)
@@ -100,14 +101,14 @@ struct HostDetailView: View {
                         ForEach(approvals.dialogs) { ApprovalCard(host: current, dialog: $0, showsHost: false) }
                     }
 
-                    if let status {
+                    if needsWake {
+                        wakeControls(for: summary)
+                    } else if let status {
                         HostMetrics(status: status, trace: store.traces[host.id]) { shownMetric = $0 }
                         remoteAccess(of: status)
                         if let amped = store.amped[host.id] { AmpedCard(host: current, amped: amped) }
                         services(of: status)
                         details(of: status)
-                    } else if summary.health == .waking || store.canWake(current) {
-                        wake(from: summary)
                     } else if let error {
                         if summary.health != .offline, let lastSeen = summary.lastSeenText { Text(lastSeen) }
                         Text(error)
@@ -172,6 +173,11 @@ struct HostDetailView: View {
             }
             await waitForBoot(after: bootId)
         }
+        .onChange(of: summary.health) { previous, _ in
+            guard previous == .waking else { return }
+            error = nil
+            Task { await load() }
+        }
         .refreshable { await load() }
     }
 
@@ -180,7 +186,7 @@ struct HostDetailView: View {
     }
 
     @ViewBuilder
-    private func wake(from summary: HostSummary) -> some View {
+    private func wakeControls(for summary: HostSummary) -> some View {
         let isWaking = summary.health == .waking
 
         if let lastSeen = summary.lastSeenText {
@@ -405,7 +411,6 @@ struct HostDetailView: View {
         wakeError = nil
         do {
             try await store.wake(current)
-            await load()
         } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
             return
         } catch {
@@ -456,8 +461,8 @@ struct HostDetailView: View {
             let status = try await AgentClient(address: host.address, spkiId: host.spkiId).status(signedBy: store.readKey())
             self.status = status
             error = nil
-            if status.os.hasPrefix("macOS") { await store.refreshAmped(of: host) }
             await store.catchUp(host, reportedVersion: status.keysetVersion)
+            if status.os.hasPrefix("macOS") { await store.refreshAmped(of: host) }
         } catch {
             guard !Task.isCancelled else { return }
             self.error = error.localizedDescription

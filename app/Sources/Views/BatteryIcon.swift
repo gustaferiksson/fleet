@@ -8,14 +8,15 @@ struct BatteryIcon: View {
     var body: some View {
         let isDark = colorScheme == .dark
         let ink = isDark ? Color.white : .black
-        let isLow = battery.percent <= 20 && !battery.isPluggedIn
+        let isPluggedIn = battery.state != "discharging"
+        let isLow = battery.percent <= 20 && !isPluggedIn
 
         HStack(spacing: scale) {
             HStack(spacing: 0) {
                 Text(battery.percent, format: .number)
                     .font(.system(size: (battery.percent == 100 ? 9.5 : 11) * scale, weight: .bold))
                     .monospacedDigit()
-                if battery.isPluggedIn {
+                if isPluggedIn {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 8 * scale, weight: .bold))
                 }
