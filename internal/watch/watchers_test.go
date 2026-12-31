@@ -18,6 +18,7 @@ import (
 
 	"github.com/gustaferiksson/fleet/internal/fleettest"
 	"github.com/gustaferiksson/fleet/internal/keys"
+	"github.com/gustaferiksson/fleet/internal/lan"
 	"github.com/gustaferiksson/fleet/internal/sign"
 	"github.com/gustaferiksson/fleet/internal/watch"
 )
@@ -32,6 +33,7 @@ type node struct {
 	web     *httptest.Server
 	key     keys.Key
 	refuses string
+	dial    lan.DialFunc
 }
 
 type fleet struct {
@@ -95,7 +97,7 @@ func newEnrolledFleet(t *testing.T, names ...string) *fleet {
 
 func (f *fleet) start(n *node) {
 	f.t.Helper()
-	opts := watch.Options{Name: n.peer.Name, Listen: n.peer.Addr, StateDir: n.state, Primary: n.primary, Now: func() time.Time { return f.now }}
+	opts := watch.Options{Name: n.peer.Name, Listen: n.peer.Addr, StateDir: n.state, Primary: n.primary, Now: func() time.Time { return f.now }, Dial: n.dial}
 	var push watch.Pusher
 	if n.push != nil {
 		push = n.push

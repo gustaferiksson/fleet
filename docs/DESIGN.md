@@ -18,6 +18,8 @@ The overlay only provides a private network. Anyone on the overlay, a compromise
 
 Watchers are not trusted with anything they pass on. The host list, the watcher list and the key set are each signed by an action key, so a watcher can hand them to other watchers and to devices, but the receiver checks the signature itself and refuses a list that is older than its own, signed by a revoked key or signed for a watcher it does not know. Someone who takes over a watcher can read what it reads (every host's status, both lists and the key set, which holds public keys only), use its push key and keep its history, tell the watchers after it in the list that it is sending when it is not, so that they stay silent, and report wrong states. They cannot add, swap or remove a host, a watcher or a key, or bring back an older list. To shut such a watcher out, remove it in the app.
 
+Unlocking a Mac sends its password through a watcher, inside an SSH connection that ends on the Mac (see Unlock). The app sends it only when the Mac shows an SSH host key from its last `/status`, so someone who takes over a watcher cannot read it or pose as the Mac. They can report a Mac as locked when it is not, drop the connection, and see the Mac's address and when it is unlocked. `POST /ssh` needs an action key and leads only to port 22 of an address in the signed host list. Someone who takes over an agent on a Mac can read the password the app sends to `/login`, as with approvals. No host stores or logs it, so a stolen Mac stays locked.
+
 fleet does not depend on Tailnet Lock or similar protections.
 
 ## Components
@@ -100,12 +102,13 @@ Accepting a key set (`PUT /keyset`, enrollment or `reset-keys`) immediately ends
 | `PUT /clipboard` `{text}` | action | puts the text on the Mac's clipboard: 204; 404 on Linux, 500 while nobody is logged in |
 | `POST /wake` `{mac, address}` | action | wakes a sleeping computer on the host's own network (see Wake): 204 when sending has started, 409 when the host is not on that network, 400 for a malformed MAC address or an address that is not a private IPv4 one with its prefix length |
 | `POST /awake` `{seconds}` | action | keeps a Mac awake for 1 to 3600 s (see Wake): 204; 404 on Linux |
+| `POST /login` `{username, password}` | action | logs the account in at a Mac's login window (see Unlock), within about a minute: 204 when it is at the desktop, 409 with the reason when that is not possible, 422 when the Mac did not take the password; 404 on Linux |
 | `POST /approvals` `{id, button, password}` | action | presses one button of one dialog: 204 when it closed, 409 when it is no longer open, 422 when the Mac did not take the password |
 | `POST /reboot` | action | answers 202 and flushes it, sends `shutdown` on every open event stream, then asks the host to reboot |
 | `PUT /keyset` | any enrolled key | installs a newer signed key set (see Keys) |
 | `POST /enroll` `{token, keyset}` | one-time token | key set, only while the window is open; answers `{name}` |
 
-Failures: 401 for a bad or unknown signature, 403 for the wrong role, a closed enrollment window or a protected service, 409 for a rejected key set, a dialog that has closed or a network the host is not on, 422 for a password the Mac did not accept.
+Failures: 401 for a bad or unknown signature, 403 for the wrong role, a closed enrollment window or a protected service, 409 for a rejected key set, a dialog that has closed, a login that is not possible or a network the host is not on, 422 for a password the Mac did not accept.
 
 Protected services are checked by the agent, so every adapter gets the same rule, and on Linux again by the polkit rule (rendered from the same lists in `internal/agent/actions.go`). Case-insensitive, `.service` suffix ignored: `sshd`, `ssh`, `com.openssh.sshd`, `dbus`, `dbus-broker`, `polkit`, `NetworkManager`, `debug-shell`, `rescue`, `emergency`, anything containing `tailscale`, `zerotier` or `netbird`, and anything starting with `fleet-`, `dev.gustaf.fleet.` or `systemd-`. So is every `.service` unit with an `@`: a template runs with whatever follows the `@`, and Podman's `podman-kube@` takes the path of a file to run as root.
 
@@ -251,7 +254,26 @@ A phone away from home cannot reach the local network of a sleeping computer, so
 - Whether the host is on the network is known without sending anything: it opens a UDP socket towards the network's broadcast address and checks that the socket's own address is in that network. A host at another place with the same address range cannot tell the difference and sends for nothing.
 - `POST /wake` sends a magic packet to the broadcast address on UDP port 9 and opens a TCP connection to port 22 of the address, every 2 s for 60 s or until the address accepts or refuses the connection. The connection is what wakes a Mac mini with Apple silicon, after 4 to 8 s. A second call for the same address while one runs starts nothing new.
 - A Mac woken this way sleeps again after about 45 s. `POST /awake` runs `caffeinate -u -t 1`, which turns the network wake into a full one, and then `caffeinate -i -s -t <seconds>`. A new call replaces the earlier one, and `-w` ends it with the agent.
-- A watcher can read `networks` with the rest of `/status`, but it decodes only the fields its alerts need, so it neither stores nor passes on these addresses. Nothing logs them.
+- A watcher can read `networks` with the rest of `/status`, but it decodes only the fields its alerts need, so it neither stores nor passes on these addresses. Nothing logs them. The one address a watcher does keep is `unlock` in the host list, which the app puts there.
+
+### Unlock
+
+A Mac with FileVault that restarted, for example after a power cut, waits at a locked disk. Only macOS's own SSH server runs there, no agent and no VPN. From macOS 26 on, SSH with an account's password unlocks the disk, and the agent can then log that account in at the login window. The app does both with one Face ID and a password that only the device keeps, so it never has to be typed through Screen Sharing.
+
+1. The app turns this on for a Mac by adding `"unlock": {"address": "192.168.1.20/24"}` to it in the host list, with the address from its `networks`.
+2. A watcher on the same network finds the Mac locked and sends `needs-unlock`.
+3. The app opens an SSH connection through that watcher with `POST /ssh`, compares the host key with the `sshHostKeys` of the Mac's last `/status` and sends the password with the `password` method. A wrong one gets the usual refusal. After the right one the Mac closes the connection without another word.
+4. The app waits for the agent and sends `POST /login`.
+
+Measured in a virtual Mac with macOS 27.3.1, from the right password on: all ports close after 1 s, 22 and 5900 are open again after 3 to 8 s, the agent answers after 7 to 12 s, and the account is at the desktop after 18 s. The SSH host key is the same before and after the unlock. macOS keeps the copy it uses before the unlock encrypted on the Preboot volume.
+
+- Noticing: when the agent of such a host has failed 3 times or was silent for 90 s, the watcher tries port 22 of the address for 15 s. When that is open and 5900 is refused, the Mac is waiting to be unlocked. When nothing answers, it tries again every 10 min for as long as the agent is away. `unreachable` is not sent for a Mac found locked at the first try. The 10 min that `unreachable` is held after a `shutdown` do not apply, because a restart from the app ends at the locked disk too.
+- Sleep: a power cut and a Mac falling asleep look the same to a watcher, and trying the port wakes a sleeping Mac. So one that turns out to have been asleep, because 5900 is open or its agent comes back with the same boot id, is left alone for an hour, or for a day when it is `quiet`. A new boot id ends that pause. A Mac that restarts during the pause is found locked when it is over.
+- Several watchers: each says in `needsUnlock` of its `/health` which hosts it found locked, so one of them looking is enough. A sending watcher on another network holds back `unreachable` for up to 200 s to hear it from the others.
+- `POST /ssh` answers `101 Switching Protocols` and copies bytes both ways until one side closes, for at most 2 min and for one connection per Mac at a time. It needs HTTP/1.1, because HTTP/2 has no upgrade. A Mac mini with Apple silicon falls asleep while locked and wakes 4 to 8 s after the first connection attempt, so the watcher tries for 20 s. It then stays awake for about 45 s.
+- `POST /login` starts `fleet login-helper` as a job of the login window, with `launchctl bootstrap loginwindow` and a temporary plist, because nothing outside that session can reach the window. No installed file is involved. The helper gets the password over a socket in a directory only root can open, and refuses to start for anyone but root. It finds `SecurityAgent` by its full path, checks that the window shows the account's full name, fills the password field and confirms. The field is disabled while macOS checks the password; when it is enabled again the password was wrong. There is one attempt per request, and the agent waits up to 30 s for the window. It works while the display sleeps, and goes by roles and names instead of English text.
+- The Mac needs Remote Login and Screen Sharing turned on, an address that stays the same and a watcher on its network. Without Screen Sharing a Mac woken by the watcher looks locked until its agent answers. Logging in uses the same System & App Protection Override (Accessibility before macOS 27) as approvals, which `fleet install --approvals` makes the Mac ask for.
+- With several accounts the login window shows the one used last. Another one is refused with 409.
 
 ## Security
 
@@ -387,16 +409,17 @@ Same TLS pinning and request signing. Enrolled with the agent's QR flow: `fleet 
 | Endpoint | Role | |
 |---|---|---|
 | `POST /enroll` `{token, keyset}` | one-time token | same rules as an agent; answers `{name, key}`, `key` being the watcher's status key, which the app then adds to the key set |
-| `GET /health` | status, read | `{name, primary, lastPoll, push, senderSeen, keysetVersion, watchersTime, hostsTime}`; `lastPoll` is when it last heard from any agent, `push` whether it can send (it has an APNs key, and its own key is in the key set), `senderSeen` how many seconds ago it last knew of a sending watcher (0 when it sends itself), `watchersTime` and `hostsTime` when its lists were signed (0 without one) |
-| `GET /hosts` | read | bare array: `{name, addr, spki, group, device, quiet, label, state, lastSeen, alerts}` per host |
+| `GET /health` | status, read | `{name, primary, lastPoll, push, senderSeen, keysetVersion, watchersTime, hostsTime, needsUnlock}`; `lastPoll` is when it last heard from any agent, `push` whether it can send (it has an APNs key, and its own key is in the key set), `senderSeen` how many seconds ago it last knew of a sending watcher (0 when it sends itself), `watchersTime` and `hostsTime` when its lists were signed (0 without one), `needsUnlock` the SPKI ids of the hosts it found locked (absent without any) |
+| `GET /hosts` | read | bare array: `{name, addr, spki, group, device, quiet, label, unlock, state, lastSeen, alerts}` per host |
 | `GET /hosts/signed`, `GET /watchers/signed` | read, status | the newest list as it was signed, `{target, key, time, nonce, signature, body}`, or `null` before the first one. `target` is the SPKI id of the watcher the `PUT` was signed for, which is another one when the list was passed on. Devices and watchers check it themselves |
 | `GET /history` | read | bare array, oldest first, of the last 500 events this watcher pushed: `{time, host, kind, service, message, resolved, since}`; `message` is the push body and `since` when the alert fired. Sample: `protocol/fixtures/history.json` |
-| `PUT /hosts` | action | bare array of `{name, addr, spki, group, device, quiet, label}`, the full list (the app writes it to every watcher); names unique, no `/` or control characters. 409 when it is older than the one the watcher has. `group` and `device` (the picture the user chose) are optional and only shown by the app; `quiet` hosts are expected to go away (a laptop); `label` is the display name, used as the push title, while links, history and collapse ids keep `name` |
+| `PUT /hosts` | action | bare array of `{name, addr, spki, group, device, quiet, label, unlock}`, the full list (the app writes it to every watcher); names unique, no `/` or control characters. 409 when it is older than the one the watcher has. `group` and `device` (the picture the user chose) are optional and only shown by the app; `quiet` hosts are expected to go away (a laptop); `label` is the display name, used as the push title, while links, history and collapse ids keep `name`; `unlock` is optional and holds the `address` of a Mac to unlock, a private IPv4 one with its prefix length |
 | `PUT /watchers` | action | bare array of `{name, addr, spki}`, the full list in order of sending, with the same rules as `PUT /hosts` |
+| `POST /ssh` `{spki}` | action | connects to port 22 of that host's `unlock` address and answers 101 with `Upgrade: ssh` (see Unlock): 404 when the host has no such address, 409 when the watcher is not on that network, 429 while another connection to that Mac is open, 504 when the Mac did not answer, 505 over HTTP/2 |
 | `GET /keyset`, `PUT /keyset` | read, status / action | latest key set |
 | `POST /devices` | read | register an APNs token: `{token, environment: "sandbox"|"production"}`; stored with the id of the key that signed the request. Accepting a key set drops every token whose key id is not in it (and tokens stored without one), and all of them when the watcher's own key left the set; the app re-registers on every launch |
 
-Host `state`: `ok`, `degraded` (any open alert), `unreachable`, `rebooting` (sent `shutdown` less than 10 min ago and has not come back with a new boot id; takes precedence over `degraded`), `asleep` (a `quiet` host that is unreachable) or `unknown` (never heard from). `alerts` are `{kind, service, detail, since}`. Sample: `protocol/fixtures/hosts.json`.
+Host `state`: `ok`, `degraded` (any open alert), `unreachable`, `rebooting` (sent `shutdown` less than 10 min ago and has not come back with a new boot id; takes precedence over `degraded`), `asleep` (a `quiet` host that is unreachable and not waiting to be unlocked) or `unknown` (never heard from). `alerts` are `{kind, service, detail, since}`. Sample: `protocol/fixtures/hosts.json`.
 
 ### Alerts
 
@@ -409,13 +432,14 @@ The watcher keeps one `GET /events` stream open per agent, signed with its statu
 | `unreachable` | 3 failed connection attempts in a row (after a drop: at 5, 30 and 90 s), or no line, heartbeat included, for 90 s; held for 10 min after a `shutdown` event | next line on a stream | time-sensitive |
 | `watcher-unreachable` | a watcher fails 3 polls of its `/health` (see Who sends) | next successful one | time-sensitive |
 | `needs-approval` | `needsApproval` in a snapshot (see Approvals) | it is false again | time-sensitive |
+| `needs-unlock` | the agent is away, and on the Mac's `unlock` address port 22 is open and 5900 refused (see Unlock) | next line on a stream | time-sensitive |
 | `rebooted` | boot id changed | none | passive |
 | `disk` | 90% used | below 85% | active |
 | `update-failed` | `/status` reports a rolled-back version | next successful update | active |
 
 A `quiet` host never sends `unreachable` or its recovery, and neither reaches the history; its other alerts are sent as usual.
 
-Recoveries are always passive. The end of `needs-approval` also sets `content-available`, which wakes the app to remove that host's approval notifications; when iOS does not wake it, the notification reads "No longer waiting for approval". A planned reboot (Zincati, `systemctl reboot`, or the app) sends `shutdown` first, so the host shows `rebooting` and only the passive "rebooted" arrives when it returns with a new boot id within 10 min; past that, the next failed attempt (within 60 s) gives "unreachable", and the return "reachable again" plus "rebooted". A reboot without `shutdown` (power cut, crash, a Mac rebooted outside the app) that brings the agent back within about 90 s only gives "rebooted"; a slower one also gives "unreachable" and "reachable again".
+Recoveries are always passive. The end of `needs-approval` and of `needs-unlock` also sets `content-available`, which wakes the app to remove those notifications of that host; when iOS does not wake it, they read "No longer waiting for approval" and "Unlocked". A planned reboot (Zincati, `systemctl reboot`, or the app) sends `shutdown` first, so the host shows `rebooting` and only the passive "rebooted" arrives when it returns with a new boot id within 10 min; past that, the next failed attempt (within 60 s) gives "unreachable", and the return "reachable again" plus "rebooted". A reboot without `shutdown` (power cut, crash, a Mac rebooted outside the app) that brings the agent back within about 90 s only gives "rebooted"; a slower one also gives "unreachable" and "reachable again".
 
 Crash-loop caveat: systemd's `NRestarts` counts only automatic restarts, so restarts from the app never count there. launchd's `runs` counts every launch, `kickstart` included, so on macOS three app restarts of one daemon within 10 min fire a crash-loop alert. The watcher cannot tell them apart (the app talks to the agent directly) and does not try.
 
@@ -508,5 +532,5 @@ Tests sit where modules meet: agent and watcher HTTP handlers against fixture ho
 ## Open questions
 
 - Raspberry Pi: needs the 64-bit OS (`uname -m` says `aarch64`).
-- Mac hosts need the open-source `tailscaled` as a system daemon (the App Store and Standalone apps don't run before login), and FileVault either off or with automatic unlock, or they stay offline after a power cut until someone logs in.
+- Mac hosts need the open-source `tailscaled` as a system daemon (the App Store and Standalone apps don't run before login). With FileVault on they stay offline after a power cut until someone unlocks the disk, in the app (see Unlock) or at the Mac.
 - Watcher placement: watchers that share power and internet go silent together, so at least one off-site is better when that matters.

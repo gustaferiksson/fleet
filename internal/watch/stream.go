@@ -89,10 +89,9 @@ func (s *Server) follow(ctx context.Context, host Peer) {
 		if delivered {
 			attempt = 0
 		}
-		if errors.Is(err, errSilent) {
-			s.notify(ctx, s.observeHost(host, func(st *hostState, now time.Time) []Event { return st.silent(host.Name, now) }))
-		} else if !delivered {
-			s.notify(ctx, s.observeHost(host, func(st *hostState, now time.Time) []Event { return st.observe(host.Name, nil, now) }))
+		isSilent := errors.Is(err, errSilent)
+		if isSilent || !delivered {
+			s.notify(ctx, s.miss(ctx, host, isSilent))
 		}
 
 		delay := reconnectDelays[min(attempt, len(reconnectDelays)-1)]

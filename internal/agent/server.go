@@ -107,6 +107,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /amped", s.handleSetAmped)
 	mux.HandleFunc("POST /wake", s.handleWake)
 	mux.HandleFunc("POST /awake", s.handleAwake)
+	mux.HandleFunc("POST /login", s.handleLogin)
 	mux.HandleFunc("PUT /keyset", s.handlePutKeyset)
 	mux.HandleFunc("POST /enroll", s.handleEnroll)
 	return mux

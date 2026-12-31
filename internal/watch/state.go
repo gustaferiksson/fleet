@@ -22,6 +22,7 @@ type Peer struct {
 	Device string `json:"device,omitempty"`
 	Quiet  bool   `json:"quiet"`
 	Label  string `json:"label"`
+	Unlock Unlock `json:"unlock,omitzero"`
 }
 
 type Device struct {
@@ -59,6 +60,11 @@ func loadState(path string) (state, error) {
 		return state{}, err
 	}
 
+	// A version that did not know every field of the list stored the hosts without them.
+	var hosts []Peer
+	if st.HostsRequest != nil && json.Unmarshal(st.HostsRequest.Body, &hosts) == nil && validatePeers(hosts) == nil {
+		st.Hosts = hosts
+	}
 	st.syncHostStates()
 	return st, nil
 }

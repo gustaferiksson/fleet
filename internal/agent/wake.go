@@ -3,7 +3,6 @@ package agent
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"net"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gustaferiksson/fleet/internal/keys"
+	"github.com/gustaferiksson/fleet/internal/lan"
 )
 
 const (
@@ -39,19 +39,11 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "mac must be a MAC address", http.StatusBadRequest)
 		return
 	}
+	if _, err := lan.Broadcast(req.Address); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	address := req.Address.Addr()
-	if !address.Is4() || !address.IsPrivate() {
-		http.Error(w, "address must be a private IPv4 address with its prefix length", http.StatusBadRequest)
-		return
-	}
-
-	last := address.As4()
-	binary.BigEndian.PutUint32(last[:], binary.BigEndian.Uint32(last[:])|^uint32(0)>>req.Address.Bits())
-	broadcast := netip.AddrFrom4(last)
-	if !broadcast.IsPrivate() {
-		http.Error(w, "the prefix length is too short for a private network", http.StatusBadRequest)
-		return
-	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -60,14 +52,9 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, err := s.opts.Dial(r.Context(), "udp4", netip.AddrPortFrom(broadcast, 9).String())
+	conn, err := lan.Connect(r.Context(), s.opts.Dial, req.Address)
 	if err != nil {
-		http.Error(w, "this host is not on that network", http.StatusConflict)
-		return
-	}
-	if !req.Address.Contains(conn.LocalAddr().(*net.UDPAddr).AddrPort().Addr()) {
-		conn.Close()
-		http.Error(w, "this host is not on that network", http.StatusConflict)
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 
