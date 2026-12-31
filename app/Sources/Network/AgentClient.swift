@@ -118,7 +118,9 @@ struct AgentClient {
     func send(_ request: URLRequest) async throws -> Data {
         // The agent takes up to 30 s to answer a dialog or to change the display.
         let isSlow = ["POST /approvals", "PUT /display"].contains("\(request.httpMethod ?? "") \(request.url?.path ?? "")")
-        let session = makeSession(idleTimeout: isSlow ? 40 : 15)
+        // A sleeping Mac wakes up within 8 s of the first contact.
+        let isCheck = request.url?.path == "/status" || request.url?.path == "/health"
+        let session = makeSession(idleTimeout: isSlow ? 40 : isCheck ? 9 : 15)
         defer { session.finishTasksAndInvalidate() }
 
         let (bytes, response) = try await session.bytes(for: request, delegate: PinnedSessionDelegate(pin: spkiId))

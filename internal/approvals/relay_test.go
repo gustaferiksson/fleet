@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 func TestAnswerIgnoresTheResultOfAnAbandonedOne(t *testing.T) {
@@ -27,6 +28,24 @@ func TestAnswerIgnoresTheResultOfAnAbandonedOne(t *testing.T) {
 		relay.finish(2, "rejected")
 		if err := <-answered; !errors.Is(err, ErrRejected) {
 			t.Fatalf("got %v, want %v", err, ErrRejected)
+		}
+	})
+}
+
+func TestACrashReportNeedsNoApproval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		relay := NewRelay(filepath.Join(t.TempDir(), "approvals.json"))
+		report := Dialog{ID: "a", Text: []string{"Notes quit unexpectedly."}, Buttons: []string{"Ignore", "Report…"}}
+		relay.update(State{Dialogs: []Dialog{report}}, io.Discard)
+		time.Sleep(time.Minute)
+		if relay.Waiting() || !relay.State().Dialogs[0].IsReport {
+			t.Fatal("a crash report waits for approval")
+		}
+
+		relay.update(State{Dialogs: []Dialog{report, {ID: "b", Buttons: []string{"Don’t Allow", "Allow"}}}}, io.Discard)
+		time.Sleep(time.Minute)
+		if !relay.Waiting() {
+			t.Fatal("a permission does not wait next to a crash report")
 		}
 	})
 }

@@ -10,9 +10,9 @@ struct ApprovalCard: View {
     var body: some View {
         Button { store.closedDialogs.remove(dialog.id) } label: {
             HStack(spacing: 12) {
-                Image(systemName: HostHealth.needsApproval.symbol)
+                Image(systemName: dialog.isReport == true ? "info.circle" : HostHealth.needsApproval.symbol)
                     .font(.title2)
-                    .foregroundStyle(HostHealth.needsApproval.color)
+                    .foregroundStyle(dialog.isReport == true ? Color.quiet : HostHealth.needsApproval.color)
                     .frame(width: 20)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
