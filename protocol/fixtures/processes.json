@@ -1,0 +1,35 @@
+{
+  "processes": [
+    {
+      "pid": 412,
+      "start": "2026-12-20T03:13:00Z",
+      "name": "node",
+      "user": "root",
+      "cpu": 41.3,
+      "memoryBytes": 536870912,
+      "service": "photos.service",
+      "protected": false
+    },
+    {
+      "pid": 1,
+      "start": "2026-12-20T03:13:00Z",
+      "name": "systemd",
+      "user": "root",
+      "cpu": 0,
+      "memoryBytes": 12582912,
+      "protected": true
+    }
+  ],
+  "apps": [
+    {
+      "pid": 977,
+      "start": "2026-12-20T03:13:00Z",
+      "name": "Notes",
+      "bundleId": "com.example.notes",
+      "user": "root",
+      "cpu": 1.5,
+      "memoryBytes": 268435456,
+      "protected": false
+    }
+  ]
+}

@@ -69,7 +69,7 @@ The control sockets (mode 0600, owned by the service's user, so root and that se
 
 ## Agent
 
-Linux: systemd unit `fleet-agent.service`, `User=fleet`, `Restart=always`, `RestartSec=5`, `After=network-online.target` and after the VPN daemons (`tailscaled`, `zerotier-one`, `netbird`, so at shutdown the agent stops while the overlay is still up), hardened with `UMask=0077`, `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=invisible`, the `ProtectKernel*`, `ProtectControlGroups`, `ProtectClock` and `ProtectHostname` switches, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, `RestrictNamespaces`, `RestrictRealtime`, `RestrictSUIDSGID`, `LockPersonality`, `MemoryDenyWriteExecute`, `SystemCallFilter=@system-service` (blocked calls fail with `EPERM`) and an empty `CapabilityBoundingSet` (restart and reboot go through D-Bus and polkit, not capabilities); `StateDirectory=fleet` (0700), `RuntimeDirectory=fleet`. macOS: LaunchDaemon `dev.gustaf.fleet.agent`, `KeepAlive=true`, runs as root (restarting system daemons needs it).
+Linux: systemd unit `fleet-agent.service`, `User=fleet`, `Restart=always`, `RestartSec=5`, `After=network-online.target` and after the VPN daemons (`tailscaled`, `zerotier-one`, `netbird`, so at shutdown the agent stops while the overlay is still up), hardened with `UMask=0077`, `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectProc=default` (so that it can list the processes of other users), the `ProtectKernel*`, `ProtectControlGroups`, `ProtectClock` and `ProtectHostname` switches, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, `RestrictNamespaces`, `RestrictRealtime`, `RestrictSUIDSGID`, `LockPersonality`, `MemoryDenyWriteExecute`, `SystemCallFilter=@system-service` (blocked calls fail with `EPERM`) and an empty `CapabilityBoundingSet` (restart and reboot go through D-Bus and polkit, not capabilities); `StateDirectory=fleet` (0700), `RuntimeDirectory=fleet`. macOS: LaunchDaemon `dev.gustaf.fleet.agent`, `KeepAlive=true`, runs as root (restarting system daemons needs it).
 
 Listening: on the configured overlay address only, never the LAN or a wildcard. At boot the overlay address may not exist yet: on Linux the listener sets `IP_FREEBIND`; on macOS the agent retries the bind every 5 s. This keeps it VPN-agnostic. `fleet install` picks the one address in 100.64.0.0/10 (Tailscale, NetBird, Headscale) or requires `--listen` (ZeroTier, or more than one candidate).
 
@@ -92,6 +92,7 @@ Accepting a key set (`PUT /keyset`, enrollment or `reset-keys`) immediately ends
 | `PUT /approvals` `{notifyAfter}` | action | seconds a dialog waits before `needsApproval` turns true, 0 to 3600; kept in `state/approvals.json` |
 | `GET /display` | read | `{size, virtual, sizes}` of a Mac's main display (see Screen size); 404 on Linux and while nobody is logged in |
 | `PUT /display` `{width, height, retina}` | action | changes it and answers like `GET /display` once the display has the size, within 30 s; 409 when the Mac did not take it |
+| `GET /processes` | read | `{processes, apps}`: the 30 that use the most CPU plus the 30 that use the most memory, and a Mac's open apps (see Processes and apps); takes a second or two; 409 on a Linux host that has to run `fleet install` again first. Sample: `protocol/fixtures/processes.json` |
 | `GET /clipboard` | action | NDJSON `{text}`: an empty one at once, then each text that is copied on a Mac (see Clipboard); ends after 10 min and counts as a follow of `/logs`; 404 on Linux, 500 while nobody is logged in |
 | `PUT /clipboard` `{text}` | action | puts the text on the Mac's clipboard: 204; 404 on Linux, 500 while nobody is logged in |
 | `POST /approvals` `{id, button, password}` | action | presses one button of one dialog: 204 when it closed, 409 when it is no longer open, 422 when the Mac did not take the password |
@@ -221,6 +222,15 @@ The agent then waits until the display reports the new size. If it does not with
 A Mac's agent shares the logged-in user's clipboard with the app while its screen or terminal is open there. Screen Sharing could carry it too, but only as Mac Roman towards the Mac, and RoyalVNCKit does not know the message that brings it back. Reading takes the action key, because a clipboard can hold a password.
 
 The agent starts `fleet clipboard-helper <uid> [set]` in that user's session, like the approvals helper. It watches the clipboard's change count, which any program may read, and reads the text with `/usr/bin/pbpaste`, because macOS can ask the user before another program does. A text over 1 MB is left out. What was on the clipboard before the app connected is never sent.
+
+### Processes and apps
+
+`cpu` is the current share of all cores (0 to 100), as in `/status`, measured over one second. The agent never sends a command line, because its arguments can hold secrets.
+
+- macOS: CPU and memory from the second sample of `top -l 2 -s 1`, because `ps` reports too little memory and an average since the start. Start time, user and path come from the kernel (`sysctl` and `proc_pidpath`): `ps` shows whatever a program has written over its own name, which can include arguments.
+- Linux: `/proc/<pid>/stat` twice, a second apart, and the service from `/proc/<pid>/cgroup`. The kernel cuts a name after 15 characters. A unit from before this has `ProtectProc=invisible`, which hides the processes of other users, and an update does not rewrite units, so `/processes` answers 409 until `fleet install` has run on that host again.
+- Apps: the agent starts `fleet apps-helper <uid>` in the logged-in user's session, like the approvals helper. It lists the apps in the Dock and the menu bar apps outside `/System` and `/Library` that are not part of another app. The CPU and memory of an app include the processes that run from inside its bundle. `apps` is absent on Linux and while nobody is logged in.
+- `protected` marks what the agent never quits. It goes by the program's real path where that is known, which on Linux it is not: the kernel, pid 1, Fleet's own processes with its helpers and shell sessions, the names that are protected as services, `WindowServer`, `loginwindow`, `launchd`, `systemd`, `polkitd`, `dbus-daemon` and `dbus-broker-launch`. A program of the user's own that only has such a name is not protected on a Mac, except for the service names.
 
 ## Security
 

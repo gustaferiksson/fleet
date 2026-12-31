@@ -22,7 +22,7 @@ import (
 	"github.com/gustaferiksson/fleet/internal/keys"
 )
 
-var update = flag.Bool("update", false, "rewrite protocol/fixtures/status.json and metrics.json")
+var update = flag.Bool("update", false, "rewrite protocol/fixtures/status.json, metrics.json and processes.json")
 
 const spkiID = "host-spki-id"
 
