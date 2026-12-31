@@ -41,6 +41,7 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 	info.Metrics = metrics
 	info.Tags = agent.TailscaleTags(ctx)
 	info.SSHHostKeys = agent.SSHHostKeys()
+	info.Networks = networks(ctx)
 	return info, nil
 }
 
