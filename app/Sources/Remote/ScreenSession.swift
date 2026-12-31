@@ -17,6 +17,7 @@ final class ScreenSession {
     private(set) var isOpen = false
     private(set) var cursor: ScreenCursor?
     private(set) var held: Set<RemoteKey> = []
+    var paste: ((String) -> Void)?
     @ObservationIgnored var room = CGSize.zero
     @ObservationIgnored lazy var picture = ScreenPicture()
     @ObservationIgnored private var connection: ScreenConnection?
@@ -115,6 +116,12 @@ final class ScreenSession {
     func send(_ key: VNCKeyCode, isDown: Bool) {
         guard isOpen else { return }
         connection?.send(key, isDown: isDown)
+    }
+
+    func pressPaste() {
+        release()
+        press(.command)
+        VNCKeyCode.withCharacter("v").forEach(strike)
     }
 
     func release() {

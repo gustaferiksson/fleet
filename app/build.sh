@@ -36,7 +36,8 @@ signed() {
 if [[ "$MODE" == device ]]; then
   : "${FLEET_DEVICE:?set FLEET_DEVICE to the iPhone UDID}"
   echo "▸ Building for device ${FLEET_DEVICE}…"
-  signed -destination "generic/platform=iOS" build
+  # Unoptimized, signing in to a Mac's screen takes half a minute. A Release build would register for production pushes.
+  signed -destination "generic/platform=iOS" SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule GCC_OPTIMIZATION_LEVEL=s build
   xcrun devicectl device install app --device "$FLEET_DEVICE" build/Build/Products/Debug-iphoneos/Fleet.app
   exit 0
 fi

@@ -38,15 +38,17 @@ struct AgentClient {
             URLQueryItem(name: "lines", value: String(lines)),
         ] + (follow ? [URLQueryItem(name: "follow", value: "true")] : [])
 
-        // The idle timeout must outlast a quiet follow stream, which the agent ends after 10 min.
-        let session = makeSession(idleTimeout: follow ? 660 : 15)
-        let (bytes, response) = try await session.bytes(for: request(method: "GET", path: components.string ?? "/logs", key: key), delegate: PinnedSessionDelegate(pin: spkiId))
-        session.finishTasksAndInvalidate()
+        // The idle timeout of a follow must outlast a quiet one, which the agent ends after 10 min.
+        return try await stream(request(method: "GET", path: components.string ?? "/logs", key: key), idleTimeout: follow ? 660 : 15)
+    }
 
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else { throw AgentError(status: status, message: "") }
+    // Starts with an empty text, then sends each one that is copied.
+    func clipboard(signedBy key: any SigningKey) async throws -> some AsyncSequence<Clipboard, any Error> {
+        try await stream(request(method: "GET", path: "/clipboard", key: key), idleTimeout: 660)
+    }
 
-        return bytes.lines.map { try JSONDecoder.fleet.decode(LogLine.self, from: Data($0.utf8)) }
+    func setClipboard(_ clipboard: Clipboard, signedBy key: any SigningKey) async throws {
+        _ = try await send(request(method: "PUT", path: "/clipboard", body: JSONEncoder().encode(clipboard), key: key))
     }
 
     func restart(service: String, signedBy key: any SigningKey) async throws {
@@ -127,6 +129,17 @@ struct AgentClient {
             throw AgentError(status: status, message: String(decoding: data.prefix(500), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return data
+    }
+
+    private func stream<Line: Decodable & SendableMetatype>(_ request: URLRequest, idleTimeout: TimeInterval) async throws -> some AsyncSequence<Line, any Error> {
+        let session = makeSession(idleTimeout: idleTimeout)
+        let (bytes, response) = try await session.bytes(for: request, delegate: PinnedSessionDelegate(pin: spkiId))
+        session.finishTasksAndInvalidate()
+
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw AgentError(status: status, message: "") }
+
+        return bytes.lines.map { try JSONDecoder.fleet.decode(Line.self, from: Data($0.utf8)) }
     }
 
     // On the main actor this takes about 6 s per megabyte.

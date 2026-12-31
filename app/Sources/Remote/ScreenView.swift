@@ -12,6 +12,7 @@ struct ScreenView: View {
     let address: String
     let signIn: SignIn
     let context: LAContext
+    let clipboardKey: (any SigningKey)?
     let signInRejected: () -> Void
     @Environment(HostStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
@@ -23,6 +24,7 @@ struct ScreenView: View {
     @State private var isResizing = false
     @State private var resizedAt = Date.distantPast
     @State private var resizeFailure: String?
+    @State private var pasteFailure: String?
     @AppStorage("screenTrackpad") private var isTrackpad = false
 
     var body: some View {
@@ -62,14 +64,21 @@ struct ScreenView: View {
         } message: {
             Text(resizeFailure ?? "")
         }
+        .alert("Couldn\u{2019}t Paste", isPresented: Binding(get: { pasteFailure != nil }, set: { if !$0 { pasteFailure = nil } })) {
+        } message: {
+            Text(pasteFailure ?? "")
+        }
         .navigationTitle(host.displayName)
         .toolbarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .persistentSystemOverlays(.hidden)
-        .onChange(of: scenePhase) { attempt.isInBackground = scenePhase == .background }
+        .task(id: scenePhase) { await followScene() }
         .task(id: attempt) { await connect() }
+        .onChange(of: clipboardKey != nil, initial: true) {
+            session.paste = clipboardKey.map { key in { paste($0, key: key) } }
+        }
         .task(id: session.isOpen) {
             guard session.isOpen else { return }
             display = try? await store.display(of: host)
@@ -106,6 +115,33 @@ struct ScreenView: View {
             resizedAt = .now
             isResizing = false
         }
+    }
+
+    private func paste(_ text: String, key: any SigningKey) {
+        Task {
+            do {
+                try await AgentClient(address: host.address, spkiId: host.spkiId).setClipboard(Clipboard(text: text), signedBy: key)
+                session.pressPaste()
+            } catch {
+                pasteFailure = error.localizedDescription
+            }
+        }
+    }
+
+    // iOS lets an app run for about 30 s after it is left.
+    private func followScene() async {
+        session.picture.setVisible(scenePhase != .background)
+        guard scenePhase == .background else {
+            attempt.isInBackground = false
+            return
+        }
+
+        let time = UIApplication.shared.beginBackgroundTask()
+        defer { UIApplication.shared.endBackgroundTask(time) }
+        try? await Task.sleep(for: .seconds(20))
+        guard !Task.isCancelled else { return }
+        attempt.isInBackground = true
+        try? await Task.sleep(for: .seconds(1))
     }
 
     private func connect() async {

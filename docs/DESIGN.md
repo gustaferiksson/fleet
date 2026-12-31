@@ -29,6 +29,7 @@ One Go binary, `fleet`, built for linux/amd64, linux/arm64 and darwin/arm64 (sta
 | `fleet agent` | service, every host | reports on the host, performs actions |
 | `fleet watch` | service, watcher hosts | follows agents' event streams, sends pushes, holds the host list and key set |
 | `fleet shell` | the logged-in user, over SSH | attaches to the user's shell session, or starts it (see Shell session) |
+| `fleet copy` | the logged-in user, in a terminal | puts its input on the clipboard of the device that shows the terminal, with an `OSC 52` sequence |
 | `fleet update [--now] [--check]` | root, daily timer | self-update with rollback (see Self-update) |
 | `fleet install [--listen <addr:port>] [--watch [--apns-key-id <id>]] [--approvals]` | root, once | installs everything below; idempotent (see Install) |
 | `fleet enroll [--watch]` | root | reopens the agent's enrollment window (and the watcher's, when it runs on this host) and prints one QR code; `--watch` opens only the watcher's |
@@ -91,6 +92,8 @@ Accepting a key set (`PUT /keyset`, enrollment or `reset-keys`) immediately ends
 | `PUT /approvals` `{notifyAfter}` | action | seconds a dialog waits before `needsApproval` turns true, 0 to 3600; kept in `state/approvals.json` |
 | `GET /display` | read | `{size, virtual, sizes}` of a Mac's main display (see Screen size); 404 on Linux and while nobody is logged in |
 | `PUT /display` `{width, height, retina}` | action | changes it and answers like `GET /display` once the display has the size, within 30 s; 409 when the Mac did not take it |
+| `GET /clipboard` | action | NDJSON `{text}`: an empty one at once, then each text that is copied on a Mac (see Clipboard); ends after 10 min and counts as a follow of `/logs`; 404 on Linux |
+| `PUT /clipboard` `{text}` | action | puts the text on the Mac's clipboard: 204 |
 | `POST /approvals` `{id, button, password}` | action | presses one button of one dialog: 204 when it closed, 409 when it is no longer open, 422 when the Mac did not take the password |
 | `POST /reboot` | action | answers 202 and flushes it, sends `shutdown` on every open event stream, then asks the host to reboot |
 | `PUT /keyset` | any enrolled key | installs a newer signed key set (see Keys) |
@@ -211,6 +214,12 @@ A Mac's agent can change the size of its main display, for the app's screen view
 - The virtual display of [MiniDisplay](https://github.com/gustaferiksson/minidisplay), known by its vendor `0x4D44`, takes any size. The helper saves it in MiniDisplay's own setting (`defaults write minidisplay resolution 1920x1080@2x`) and restarts its Homebrew service, so the size also survives a restart of the Mac. MiniDisplay is optional.
 
 The agent then waits until the display reports the new size. If it does not within 20 s, for example because the Mac's chip cannot drive it, the agent puts the old size back, so a Mac without a monitor is not left without a screen.
+
+### Clipboard
+
+A Mac's agent shares the logged-in user's clipboard with the app while its screen or terminal is open there. Screen Sharing could carry it too, but only as Mac Roman towards the Mac, and RoyalVNCKit does not know the message that brings it back. Reading takes the action key, because a clipboard can hold a password.
+
+The agent starts `fleet clipboard-helper <uid> [set]` in that user's session, like the approvals helper. It watches the clipboard's change count, which any program may read, and reads the text with `/usr/bin/pbpaste`, because macOS can ask the user before another program does. A text over 1 MB is left out. What was on the clipboard before the app connected is never sent.
 
 ## Security
 
@@ -410,6 +419,8 @@ The `.p8` key is team-wide (it can push to every app on the team); it stays on w
 - Remote sign-in: the username is kept in the app's settings and the password in the keychain behind Face ID. Until one is typed here, the one kept for the Mac's dialogs is used. SSH offers a key of its own from the Secure Enclave first (`.biometryAny`, never the action key), then the password. The app accepts only the SSH host keys the agent reports over its pinned connection and offers nothing to any other server, so it never asks whether to trust one. Screen Sharing has no such keys: the app uses only Apple's own login, which encrypts the password, and the VPN is what proves the host and encrypts the picture.
 - Screen: a tap clicks where the finger is. The Trackpad button turns the whole picture into a trackpad instead: one finger moves the cursor, slowly for small targets and across the screen in one swipe, a tap clicks where the cursor is, and a zoomed picture follows it. In both, two fingers tap for the secondary click and drag to scroll, and holding first drags. The choice is remembered. The Mac sends its cursor's shape and the app draws it, never smaller than 20 points, or an arrow when the Mac hides it. With a mouse or trackpad on an iPad the Mac's cursor replaces the iPad's.
 - Screen size: a button with the sizes the Mac offers, and "Fit This iPhone" (or iPad) on a virtual display, which takes the shape of the free part of the screen, at least 800 points in both directions, in Retina. It is signed with the Face ID that opened the screen, so it does not ask again. The Mac can drop the connection when its display changes; the app then connects again by itself for 20 s. The button is missing when the host's agent is older.
+- Clipboard: while a Mac's screen or terminal is open, a text copied on the Mac is also copied on the device, so `pbcopy` works over SSH. On every host, `fleet copy` and programs that send `OSC 52` reach the device too. The other way is Apple's Paste button in the row above the keyboard: it sets the Mac's clipboard and presses ⌘V, or types the text into the terminal. It is not in the toolbar, because iOS asks before each paste from a button on glass. Everything is signed with the Face ID that opened the page.
+- Switching apps: the screen stays connected for 20 s in the background, and after that connects again when the app comes back.
 - Terminal: runs `fleet shell` (see Shell session), so leaving the page, locking the phone or losing the connection keeps the shell and its text, for this device and the others. `exit` ends it and goes back to the host's page. A connection that drops is opened again, but not when it lasted less than 3 s, and coming back from the background opens a new one at once. A host whose `/usr/local/bin/fleet` is missing or too old gives a plain shell: it ends with its connection, a new one starts under the old text, and coming back from the background leaves it alone.
 - Service: state, restart count, image, logs (tail and follow), restart (Face ID).
 - A notification tap opens that service's logs. While the iPhone or iPad app is open it shows none.

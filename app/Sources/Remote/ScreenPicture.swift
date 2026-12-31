@@ -10,6 +10,7 @@ nonisolated final class ScreenPicture: VNCFramebufferAllocator, @unchecked Senda
         var memory: [UnsafeMutableRawPointer: MTLBuffer] = [:]
         var changed = CGRect.null
         var isDrawing = false
+        var isVisible = true
         var nextDrawing = DispatchTime.now()
     }
 
@@ -46,12 +47,18 @@ nonisolated final class ScreenPicture: VNCFramebufferAllocator, @unchecked Senda
     func update(_ region: CGRect) {
         let start: DispatchTime? = pending.withLockUnchecked {
             $0.changed = $0.changed.union(region)
-            guard !$0.isDrawing else { return nil }
+            guard $0.isVisible, !$0.isDrawing else { return nil }
             $0.isDrawing = true
             return $0.nextDrawing
         }
         guard let start else { return }
         queue.asyncAfter(deadline: start, execute: draw)
+    }
+
+    // iOS refuses to draw for an app in the background.
+    func setVisible(_ isVisible: Bool) {
+        pending.withLockUnchecked { $0.isVisible = isVisible }
+        if isVisible { update(.infinite) }
     }
 
     func sharpen(to size: CGSize) {

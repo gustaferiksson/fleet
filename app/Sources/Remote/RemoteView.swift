@@ -31,6 +31,7 @@ struct RemoteView: View {
     @State private var wasRejected = false
     @State private var isSubmitted = false
     @State private var error: String?
+    @State private var clipboardKey: (any SigningKey)?
 
     init(host: Host, session: RemoteSession) {
         self.host = host
@@ -47,7 +48,7 @@ struct RemoteView: View {
             } else if let signIn {
                 switch session {
                 case .screen:
-                    ScreenView(host: host, address: address, signIn: signIn, context: context, signInRejected: reject)
+                    ScreenView(host: host, address: address, signIn: signIn, context: context, clipboardKey: clipboardKey, signInRejected: reject)
                         .id(attempt)
                 case .terminal(let hostKeys, let isMac):
                     TerminalScreen(
@@ -67,6 +68,7 @@ struct RemoteView: View {
         .navigationTitle(host.displayName)
         .toolbarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .task(id: attempt) { await followClipboard() }
         .sheet(isPresented: $isAsking, onDismiss: finishAsking) {
             SignInForm(host: host, offersKey: session != .screen, wasRejected: wasRejected, username: username, submit: submit)
         }
@@ -78,6 +80,24 @@ struct RemoteView: View {
         guard let hostKeys else { return "\(host.displayName) needs Fleet 0.8.7 or later for SSH. Hosts update themselves within two days." }
         guard hostKeys.isEmpty else { return nil }
         return isMac ? Self.remoteLoginIsOff : "SSH is not running on \(host.displayName)."
+    }
+
+    private func followClipboard() async {
+        if case .terminal(_, isMac: false) = session { return }
+        guard signIn != nil, let key = try? await store.actionKey(reason: "Share the clipboard with \(host.displayName).", context: context) else { return }
+
+        while !Task.isCancelled {
+            do {
+                for try await clipboard in try await AgentClient(address: host.address, spkiId: host.spkiId).clipboard(signedBy: key) {
+                    clipboardKey = key
+                    if !clipboard.text.isEmpty { UIPasteboard.general.string = clipboard.text }
+                }
+            } catch is URLError {
+            } catch {
+                return
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
     }
 
     private func reject() {

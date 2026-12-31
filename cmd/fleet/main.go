@@ -22,6 +22,7 @@ import (
 
 	"github.com/gustaferiksson/fleet/internal/agent"
 	"github.com/gustaferiksson/fleet/internal/approvals"
+	"github.com/gustaferiksson/fleet/internal/clipboard"
 	"github.com/gustaferiksson/fleet/internal/display"
 	"github.com/gustaferiksson/fleet/internal/install"
 	"github.com/gustaferiksson/fleet/internal/shell"
@@ -31,7 +32,7 @@ import (
 
 var version = "dev"
 
-const usage = "usage: fleet agent | watch | shell | update [--now] [--check] | enroll [--watch] | reset-keys | install [--listen addr:port] [--watch [--apns-key-id id]] [--approvals] | uninstall"
+const usage = "usage: fleet agent | watch | shell | copy | update [--now] [--check] | enroll [--watch] | reset-keys | install [--listen addr:port] [--watch [--apns-key-id id]] [--approvals] | uninstall"
 
 type paths struct {
 	binary      string
@@ -104,6 +105,13 @@ func run(ctx context.Context, command string, args []string) error {
 		}
 		return display.Help(uid, kind, size)
 	}
+	if command == "clipboard-helper" && (len(args) == 1 || slices.Equal(args[1:], []string{"set"})) {
+		uid, err := strconv.Atoi(args[0])
+		if err != nil {
+			return err
+		}
+		return clipboard.Help(uid, len(args) == 2)
+	}
 	if len(args) > 0 {
 		return errors.New(usage)
 	}
@@ -125,6 +133,9 @@ func run(ctx context.Context, command string, args []string) error {
 	}
 	if command == "shell" {
 		return shell.Attach(p.binary)
+	}
+	if command == "copy" {
+		return shell.Copy(os.Stdin)
 	}
 	if command == "shell-holder" {
 		return shell.Hold(p.binary)

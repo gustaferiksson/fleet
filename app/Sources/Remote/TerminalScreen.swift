@@ -36,7 +36,7 @@ struct TerminalScreen: View {
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if terminal.hasConnected {
-                            KeyBar(keys: [.escape, .tab, .control, .left, .down, .up, .right], held: terminal.isControlHeld ? [.control] : [], press: terminal.press)
+                            KeyBar(keys: [.escape, .tab, .control, .left, .down, .up, .right], held: terminal.isControlHeld ? [.control] : [], press: terminal.press, paste: terminal.paste)
                         }
                     }
             }
@@ -177,6 +177,10 @@ final class RemoteTerminal: TerminalViewDelegate {
         }
     }
 
+    func paste(_ text: String) {
+        view.send(txt: view.getTerminal().bracketedPasteMode ? "\u{1B}[200~" + text + "\u{1B}[201~" : text)
+    }
+
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
         // Whoever asked for these answers got them the first time.
         guard !isReplaying else { return }
@@ -202,7 +206,12 @@ final class RemoteTerminal: TerminalViewDelegate {
     func setTerminalTitle(source: TerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {}
-    func clipboardCopy(source: TerminalView, content: Data) {}
+
+    func clipboardCopy(source: TerminalView, content: Data) {
+        guard !isReplaying else { return }
+        UIPasteboard.general.string = String(decoding: content, as: UTF8.self)
+    }
+
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
 }
 #endif
