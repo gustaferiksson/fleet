@@ -36,9 +36,17 @@ struct TerminalScreen: View {
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if terminal.hasConnected {
-                            KeyBar(keys: [.escape, .tab, .control, .left, .down, .up, .right], held: terminal.isControlHeld ? [.control] : [], press: terminal.press, paste: terminal.paste)
+                            KeyBar(keys: [.escape, .tab, .control], held: terminal.isControlHeld ? [.control] : [], press: terminal.press, paste: terminal.view.paste(text:))
                         }
                     }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(terminal.isTyping ? "Hide Keyboard" : "Show Keyboard", systemImage: terminal.isTyping ? "keyboard.chevron.compact.down" : "keyboard") {
+                    terminal.isTyping.toggle()
+                }
+                .disabled(!terminal.isConnected)
             }
         }
         .onChange(of: scenePhase) { previous, _ in
@@ -82,10 +90,18 @@ final class RemoteTerminal: TerminalViewDelegate {
         case expected, running(marker: [UInt8]), finished
     }
 
-    @ObservationIgnored let view = TerminalView(frame: .zero, font: UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .regular)))
+    @ObservationIgnored let view = RemoteTerminalView(font: UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .regular)))
     private(set) var isConnected = false
     private(set) var hasConnected = false
     private(set) var isControlHeld = false
+    var isTyping = true {
+        didSet {
+            guard isTyping != oldValue else { return }
+            // Still the first responder, so that a hold can select text and a hardware keyboard types.
+            view.inputView = isTyping ? nil : UIView()
+            view.reloadInputViews()
+        }
+    }
     @ObservationIgnored private(set) var isPlainShell = false
     @ObservationIgnored private var session: SSHSession?
     @ObservationIgnored private var replay = Replay.expected
@@ -102,6 +118,7 @@ final class RemoteTerminal: TerminalViewDelegate {
         view.caretColor = .white
         view.keyboardAppearance = .dark
         view.terminalDelegate = self
+        view.typingChanged = { [weak self] in self?.isTyping = $0 }
         view.getTerminal().registerOscHandler(code: 35338) { [weak self] marker in
             guard let self else { return }
             switch replay {
@@ -134,14 +151,10 @@ final class RemoteTerminal: TerminalViewDelegate {
 
             let hasExited: Bool
             do {
-                let terminal = view.getTerminal()
-                try await session.startShell(columns: terminal.cols, rows: terminal.rows)
+                try await session.startShell(columns: view.getTerminal().cols, rows: view.getTerminal().rows)
                 for try await bytes in session.output {
-                    let columns = terminal.cols
                     isFeeding = true
-                    view.feed(byteArray: bytes[...])
-                    // The `reset` command asks for 80 columns, and SwiftTerm obeys.
-                    terminal.resize(cols: columns, rows: terminal.rows)
+                    view.receive(bytes)
                     isFeeding = false
                     isPlainShell = replay == .expected
                     session.readMore()
@@ -175,12 +188,6 @@ final class RemoteTerminal: TerminalViewDelegate {
         case .left: view.send(txt: arrow + "D")
         case .option, .command: return
         }
-    }
-
-    func paste(_ text: String) {
-        // Otherwise a text could end the bracketed paste itself, and its next line would run.
-        let text = text.replacing("\u{1B}", with: "")
-        view.send(txt: view.getTerminal().bracketedPasteMode ? "\u{1B}[200~" + text + "\u{1B}[201~" : text)
     }
 
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
