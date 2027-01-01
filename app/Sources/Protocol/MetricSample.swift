@@ -34,12 +34,10 @@ enum Metric: String, CaseIterable, Identifiable {
 struct MetricTrace {
     let loadedAt = Date.now
     let values: [Metric: [Double?]]
-    let highestTemperature: Double?
 
     init(samples: [MetricSample]) {
         let count = 40
-        let end = samples.last?.time ?? .now
-        let start = end - 86_400
+        let start = (samples.last?.time ?? .now) - 86_400
         let bins = Dictionary(grouping: samples.filter { $0.time > start }) { min(Int($0.time.timeIntervalSince(start) / 86_400 * Double(count)), count - 1) }
 
         values = Dictionary(uniqueKeysWithValues: Metric.allCases.map { metric in
@@ -48,7 +46,6 @@ struct MetricTrace {
                 return [.cpu, .temperature].contains(metric) ? readings.max() : readings.reduce(0, +) / Double(readings.count)
             })
         })
-        highestTemperature = MetricPoint.points(for: .temperature, over: .day, in: samples, until: end).map(\.value).max()
     }
 }
 

@@ -85,8 +85,11 @@ struct HostTile: View {
             if summary.issue == nil, let spec = summary.spec ?? (summary.isLoading ? "4 cores · 16 GB" : nil) {
                 ViewThatFits(in: .horizontal) {
                     if let highDisk = summary.highDisk {
-                        Text("\(spec) · \(highDisk)")
-                            .fixedSize()
+                        withTemperature("\(spec) · \(highDisk)")
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        withTemperature(spec)
+                        if let highDisk = summary.highDisk { Text(highDisk) }
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(spec)
@@ -105,6 +108,19 @@ struct HostTile: View {
             Spacer(minLength: 0)
             HostReadings(status: summary.status, trace: trace)
                 .padding(.top, 2)
+        }
+    }
+
+    private func withTemperature(_ text: String) -> some View {
+        HStack(spacing: 6) {
+            Text(text)
+                .fixedSize()
+            if summary.isReporting, let celsius = summary.status?.cpu?.temperature {
+                Spacer(minLength: 0)
+                Text(Metric.temperature.text(celsius / 100))
+                    .monospacedDigit()
+                    .fixedSize()
+            }
         }
     }
 }
