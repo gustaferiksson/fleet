@@ -53,9 +53,10 @@ private struct GlassCardModifier: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
     let isDimmed: Bool
     let isFrosted: Bool
+    let cornerRadius: CGFloat
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 24)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius)
 
         if backdrop == .none || reduceTransparency || contrast == .increased {
             content.background(Color.card, in: shape)
@@ -76,8 +77,8 @@ extension View {
         modifier(BackdropModifier())
     }
 
-    func glassCard(isDimmed: Bool = false, isFrosted: Bool = false) -> some View {
-        modifier(GlassCardModifier(isDimmed: isDimmed, isFrosted: isFrosted))
+    func glassCard(isDimmed: Bool = false, isFrosted: Bool = false, cornerRadius: CGFloat = 24) -> some View {
+        modifier(GlassCardModifier(isDimmed: isDimmed, isFrosted: isFrosted, cornerRadius: cornerRadius))
     }
 }
 

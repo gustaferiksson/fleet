@@ -50,9 +50,10 @@ type Network struct {
 }
 
 type Metrics struct {
-	CPU    CPU   `json:"cpu"`
-	Memory Usage `json:"memory"`
-	Disk   Disk  `json:"disk"`
+	CPU     CPU      `json:"cpu"`
+	Memory  Usage    `json:"memory"`
+	Disk    Disk     `json:"disk"`
+	Traffic *Traffic `json:"traffic,omitempty"`
 }
 
 type CPU struct {

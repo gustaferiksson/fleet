@@ -12,6 +12,12 @@ struct HostStatus: Codable {
         let totalBytes: Int64
     }
 
+    // Bytes a second.
+    struct Traffic: Codable {
+        let down: Double
+        let up: Double
+    }
+
     struct CPU: Codable {
         let percent: Double
         let cores: Int
@@ -35,6 +41,7 @@ struct HostStatus: Codable {
     var sshHostKeys: [String]? = nil
     var battery: Battery? = nil
     var networks: [Network]? = nil
+    var traffic: Traffic? = nil
 
     struct Battery: Codable {
         let percent: Int

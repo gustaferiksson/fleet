@@ -31,6 +31,7 @@ type Sample struct {
 	Temperature *float64  `json:"temperature,omitempty"`
 	Memory      float64   `json:"memory"`
 	Disk        float64   `json:"disk"`
+	Traffic     *Traffic  `json:"traffic,omitempty"`
 }
 
 type sampleHistory struct {
@@ -59,6 +60,7 @@ func keepRecent(samples []Sample, now time.Time, kept time.Duration) []Sample {
 func average(samples []Sample, since time.Time) Sample {
 	sum, count := Sample{Time: since}, 0.0
 	heat, heatCount := 0.0, 0.0
+	traffic, trafficCount := Traffic{}, 0.0
 	for _, s := range samples {
 		if s.Time.Before(since) {
 			continue
@@ -71,11 +73,19 @@ func average(samples []Sample, since time.Time) Sample {
 			heat += *s.Temperature
 			heatCount++
 		}
+		if s.Traffic != nil {
+			traffic.Down += s.Traffic.Down
+			traffic.Up += s.Traffic.Up
+			trafficCount++
+		}
 	}
 
 	mean := Sample{Time: since, CPU: oneDecimal(sum.CPU / count), Memory: oneDecimal(sum.Memory / count), Disk: oneDecimal(sum.Disk / count)}
 	if heatCount > 0 {
 		mean.Temperature = new(oneDecimal(heat / heatCount))
+	}
+	if trafficCount > 0 {
+		mean.Traffic = &Traffic{Down: math.Round(traffic.Down / trafficCount), Up: math.Round(traffic.Up / trafficCount)}
 	}
 	return mean
 }
@@ -129,6 +139,7 @@ func (s *Server) recordSample(ctx context.Context) error {
 		Temperature: metrics.CPU.Temperature,
 		Memory:      metrics.Memory.percent(),
 		Disk:        metrics.Disk.percent(),
+		Traffic:     metrics.Traffic,
 	})
 	return nil
 }

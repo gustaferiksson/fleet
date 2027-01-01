@@ -30,6 +30,9 @@ type Host struct {
 
 	awakeMu sync.Mutex
 	awake   *exec.Cmd
+
+	statusTraffic   agent.TrafficMeter
+	recordedTraffic agent.TrafficMeter
 }
 
 func New(include, exclude []string) *Host {

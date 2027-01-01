@@ -37,8 +37,10 @@ type Host struct {
 	unitDir    string
 	quadletDir string
 
-	statusCPU   cpuMeter
-	recordedCPU cpuMeter
+	statusCPU       cpuMeter
+	recordedCPU     cpuMeter
+	statusTraffic   agent.TrafficMeter
+	recordedTraffic agent.TrafficMeter
 }
 
 func New(include, exclude []string) *Host {

@@ -39,7 +39,7 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 		return agent.HostInfo{}, err
 	}
 
-	metrics, err := h.Metrics(ctx)
+	metrics, err := readMetrics(ctx, &h.statusTraffic)
 	if err != nil {
 		return agent.HostInfo{}, err
 	}
@@ -69,6 +69,10 @@ func parseBattery(pmset string) *agent.Battery {
 }
 
 func (h *Host) Metrics(ctx context.Context) (agent.Metrics, error) {
+	return readMetrics(ctx, &h.recordedTraffic)
+}
+
+func readMetrics(ctx context.Context, traffic *agent.TrafficMeter) (agent.Metrics, error) {
 	memsize, err := output(ctx, "/usr/sbin/sysctl", "-n", "hw.memsize")
 	if err != nil {
 		return agent.Metrics{}, err
@@ -108,7 +112,37 @@ func (h *Host) Metrics(ctx context.Context) (agent.Metrics, error) {
 			UsedBytes:  (fs.Blocks - fs.Bfree) * uint64(fs.Bsize),
 			TotalBytes: fs.Blocks * uint64(fs.Bsize),
 		}},
+		Traffic: traffic.Speed(ctx, countTraffic),
 	}, nil
+}
+
+func countTraffic(ctx context.Context) (agent.Traffic, bool) {
+	netstat, err := output(ctx, "/usr/sbin/netstat", "-ibn")
+	if err != nil {
+		return agent.Traffic{}, false
+	}
+	return parseTraffic(netstat)
+}
+
+func parseTraffic(netstat string) (agent.Traffic, bool) {
+	var total agent.Traffic
+	found := false
+	for line := range strings.Lines(netstat) {
+		// Each address of a card has its own line with the same counts.
+		fields := strings.Fields(line)
+		if len(fields) < 11 || !strings.HasPrefix(fields[0], "en") || !strings.HasPrefix(fields[2], "<Link#") {
+			continue
+		}
+
+		down, downErr := strconv.ParseFloat(fields[6], 64)
+		up, upErr := strconv.ParseFloat(fields[9], 64)
+		if downErr == nil && upErr == nil {
+			total.Down += down
+			total.Up += up
+			found = true
+		}
+	}
+	return total, found
 }
 
 func parseInfo(sysctl string) (agent.HostInfo, error) {

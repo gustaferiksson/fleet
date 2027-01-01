@@ -168,7 +168,8 @@ class DemoFleet {
             disk: HostStatus.Disk(path: "/", usedBytes: machine.disk.0, totalBytes: machine.disk.1),
             keysetVersion: 1, services: services(on: host, bootedAgo: machine.uptime), needsApproval: host == "studio" ? !dialogs.isEmpty : nil,
             battery: host == "notebook" ? HostStatus.Battery(percent: 69, state: "charging") : nil,
-            networks: [HostStatus.Network(mac: "02:00:5e:10:20:30", address: "192.168.1.20/24", wakes: true)]
+            networks: [HostStatus.Network(mac: "02:00:5e:10:20:30", address: "192.168.1.20/24", wakes: true)],
+            traffic: HostStatus.Traffic(down: cpu * .random(in: 80_000...120_000), up: cpu * .random(in: 15_000...25_000))
         )
     }
 
@@ -189,7 +190,8 @@ class DemoFleet {
                 cpu: busy,
                 temperature: 38 + busy / 2,
                 memory: min(memory + 3 * sin(hour / 4) + .random(in: 0...1), 100),
-                disk: disk + 2 * Double(index) / Double(count)
+                disk: disk + 2 * Double(index) / Double(count),
+                traffic: HostStatus.Traffic(down: busy * 100_000, up: busy * 20_000 + (isBackingUp ? 6_000_000 : 0))
             )
         }
     }

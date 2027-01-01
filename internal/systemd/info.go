@@ -45,7 +45,7 @@ func (h *Host) Info(ctx context.Context) (agent.HostInfo, error) {
 		return agent.HostInfo{}, fmt.Errorf("/proc/loadavg: %w", err)
 	}
 
-	metrics, err := readMetrics(ctx, &h.statusCPU)
+	metrics, err := readMetrics(ctx, &h.statusCPU, &h.statusTraffic)
 	if err != nil {
 		return agent.HostInfo{}, err
 	}
@@ -87,10 +87,10 @@ func readBattery() *agent.Battery {
 }
 
 func (h *Host) Metrics(ctx context.Context) (agent.Metrics, error) {
-	return readMetrics(ctx, &h.recordedCPU)
+	return readMetrics(ctx, &h.recordedCPU, &h.recordedTraffic)
 }
 
-func readMetrics(ctx context.Context, meter *cpuMeter) (agent.Metrics, error) {
+func readMetrics(ctx context.Context, meter *cpuMeter, traffic *agent.TrafficMeter) (agent.Metrics, error) {
 	memTotal, err := procField("/proc/meminfo", "MemTotal:")
 	if err != nil {
 		return agent.Metrics{}, err
@@ -117,7 +117,26 @@ func readMetrics(ctx context.Context, meter *cpuMeter) (agent.Metrics, error) {
 			UsedBytes:  (fs.Blocks - fs.Bfree) * uint64(fs.Bsize),
 			TotalBytes: fs.Blocks * uint64(fs.Bsize),
 		}},
+		Traffic: traffic.Speed(ctx, countTraffic),
 	}, nil
+}
+
+func countTraffic(context.Context) (agent.Traffic, bool) {
+	var total agent.Traffic
+	// Only real network cards have a device. What a VPN or a container sends goes through one of them too.
+	devices, _ := filepath.Glob("/sys/class/net/*/device")
+	for _, device := range devices {
+		counters := filepath.Join(filepath.Dir(device), "statistics")
+		down, _ := os.ReadFile(filepath.Join(counters, "rx_bytes"))
+		up, _ := os.ReadFile(filepath.Join(counters, "tx_bytes"))
+		received, downErr := strconv.ParseFloat(strings.TrimSpace(string(down)), 64)
+		sent, upErr := strconv.ParseFloat(strings.TrimSpace(string(up)), 64)
+		if downErr == nil && upErr == nil {
+			total.Down += received
+			total.Up += sent
+		}
+	}
+	return total, len(devices) > 0
 }
 
 func processorTemperature() *float64 {

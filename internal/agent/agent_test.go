@@ -132,9 +132,10 @@ func newEnv(t *testing.T) *env {
 		host: &fakeHost{
 			changes: make(chan []agent.Service),
 			metrics: agent.Metrics{
-				CPU:    agent.CPU{Percent: 12.5, Cores: 4, Temperature: new(48.5)},
-				Memory: agent.Usage{UsedBytes: 3_221_225_472, TotalBytes: 16_777_216_000},
-				Disk:   agent.Disk{Path: "/var", Usage: agent.Usage{UsedBytes: 120_000_000_000, TotalBytes: 500_000_000_000}},
+				CPU:     agent.CPU{Percent: 12.5, Cores: 4, Temperature: new(48.5)},
+				Memory:  agent.Usage{UsedBytes: 3_221_225_472, TotalBytes: 16_777_216_000},
+				Disk:    agent.Disk{Path: "/var", Usage: agent.Usage{UsedBytes: 120_000_000_000, TotalBytes: 500_000_000_000}},
+				Traffic: &agent.Traffic{Down: 1_250_000, Up: 48_000},
 			},
 		},
 		state:   t.TempDir(),

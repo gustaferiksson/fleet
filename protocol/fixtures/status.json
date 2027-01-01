@@ -33,6 +33,10 @@
     "usedBytes": 120000000000,
     "totalBytes": 500000000000
   },
+  "traffic": {
+    "down": 1250000,
+    "up": 48000
+  },
   "battery": {
     "percent": 82,
     "state": "charging"
