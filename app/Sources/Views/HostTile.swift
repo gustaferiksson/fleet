@@ -117,7 +117,7 @@ struct HostTile: View {
                 .fixedSize()
             if summary.isReporting, let celsius = summary.status?.cpu?.temperature {
                 Spacer(minLength: 0)
-                Text(Metric.temperature.text(celsius / 100))
+                Text(Metric.temperature.text(celsius))
                     .monospacedDigit()
                     .fixedSize()
             }

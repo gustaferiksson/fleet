@@ -193,7 +193,10 @@ struct HostDetailView: View {
         .task(id: store.reboots[host.name]?.bootId) {
             guard let bootId = store.reboots[host.name]?.bootId else {
                 await load()
-                return
+                while true {
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    if let latest = try? await AgentClient(address: host.address, spkiId: host.spkiId).status(signedBy: store.readKey()) { status = latest }
+                }
             }
             await waitForBoot(after: bootId)
         }
@@ -548,10 +551,12 @@ struct HostMetrics: View {
     let open: (Metric) -> Void
 
     var body: some View {
-        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(GridLayout(horizontalSpacing: 8, verticalSpacing: 8))
+        let readings = readings
+        let temperature = status.cpu?.temperature
 
-        VStack(spacing: 8) {
-            layout {
+        layout {
+            GridRow {
                 ForEach(readings, id: \.metric) { reading in
                     Button { open(reading.metric) } label: {
                         VStack(spacing: 5) {
@@ -583,37 +588,55 @@ struct HostMetrics: View {
                     .accessibilityHint("Shows a graph")
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
-
-            if let celsius = status.cpu?.temperature {
-                let fraction = celsius / 100
-                Button { open(.temperature) } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "thermometer.medium")
-                            .frame(width: 20)
-                            .accessibilityHidden(true)
-                        Text("Temperature")
-                            .layoutPriority(1)
-                        if typeSize.isAccessibilitySize {
-                            Spacer()
-                        } else {
-                            Sparkline(values: trace?.values[.temperature] ?? [], current: fraction)
-                                .frame(height: 20)
-                        }
-                        Text(Metric.temperature.text(fraction))
-                            .fontWeight(.semibold)
-                            .monospacedDigit()
-                            .fixedSize()
+            GridRow {
+                if let temperature {
+                    slimCard(.temperature) {
+                        Text("Temp")
+                            .foregroundStyle(Color.quiet)
+                        Text(Metric.temperature.text(temperature))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 13)
-                    .glassCard()
-                    .contentShape(.rect(cornerRadius: 24))
+                    .gridCellColumns(status.traffic == nil ? readings.count : 1)
+                    .accessibilityLabel("Temperature")
+                    .accessibilityValue(Metric.temperature.text(temperature))
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint("Shows a graph")
+                if let traffic = status.traffic {
+                    slimCard(.download) {
+                        let pair = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+                        pair {
+                            ForEach([Metric.download, .upload]) { metric in
+                                HStack(spacing: 4) {
+                                    Image(systemName: metric == .download ? "arrow.down" : "arrow.up")
+                                        .imageScale(.small)
+                                        .foregroundStyle(Color.quiet)
+                                    Text(metric.text(metric == .download ? traffic.down : traffic.up))
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                        }
+                    }
+                    .gridCellColumns(temperature == nil ? readings.count : readings.count - 1)
+                    .accessibilityLabel("Network")
+                    .accessibilityValue("\(Metric.download.text(traffic.down)) down, \(Metric.upload.text(traffic.up)) up")
+                }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func slimCard(_ metric: Metric, @ViewBuilder content: () -> some View) -> some View {
+        Button { open(metric) } label: {
+            HStack(spacing: 6, content: content)
+                .font(.footnote.weight(.semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(8)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .glassCard(cornerRadius: 16)
+                .contentShape(.rect(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows a graph")
     }
 
     private var readings: [(metric: Metric, detail: String, fraction: Double)] {
