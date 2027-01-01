@@ -115,6 +115,29 @@ struct ProtocolFixtureTests {
         #expect(gap.map(\.line) == [0, 0, 0, 1, 1, 1, 1])
     }
 
+    @Test func showsAnAlertAndWhatTheHostRemembersOnce() throws {
+        let remembered = try JSONDecoder.fleet.decode([HostEvent].self, from: Data(contentsOf: fixtures.appending(path: "host-history.json")))
+        let asked = remembered[1].time
+        let event = { (time: Date, kind: String, resolved: Bool, since: Date) in
+            HistoryEvent(time: time, host: "atlas", kind: kind, service: nil, message: kind, resolved: resolved, since: since)
+        }
+        let pushed = [
+            event(asked + 20, "needs-approval", false, asked + 20),
+            event(asked + 30, "needs-approval", true, asked + 20),
+            event(asked + 90, "rebooted", false, asked + 90),
+            event(asked + 400, "unreachable", false, asked + 400),
+            event(asked + 460, "unreachable", false, asked + 460),
+            event(asked + 430, "unreachable", true, asked + 400),
+        ]
+
+        let items = HistoryItem.items(pushed: pushed, remembered: ["atlas": remembered])
+
+        #expect(items.map(\.kind) == ["unreachable", "unreachable", "rebooted", "restart", "approval", "update"])
+        #expect(items[0].end == nil && items[1].end == asked + 430)
+        #expect(items[2].by == "iPhone")
+        #expect(items[4].answer == "Allow" && items[4].by == "iPhone" && items[4].dialog?.buttons.count == 2)
+    }
+
     @Test func decodesWatcherHistory() throws {
         let history = try JSONDecoder.fleet.decode([HistoryEvent].self, from: Data(contentsOf: fixtures.appending(path: "history.json")))
 

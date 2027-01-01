@@ -40,9 +40,9 @@ func Run(ctx context.Context, cfg Config, paths Paths, host Host, version string
 	}
 
 	var approver Approver
+	var relay *approvals.Relay
 	if cfg.Approvals {
-		relay := approvals.NewRelay(filepath.Join(paths.State, "approvals.json"))
-		go relay.Run(ctx)
+		relay = approvals.NewRelay(filepath.Join(paths.State, "approvals.json"))
 		approver = relay
 	}
 
@@ -60,6 +60,10 @@ func Run(ctx context.Context, cfg Config, paths Paths, host Host, version string
 	})
 	if err != nil {
 		return err
+	}
+	srv.recordVersion()
+	if relay != nil {
+		go relay.Run(ctx, srv.recordDialog)
 	}
 
 	control, err := listenControl(paths.Socket)

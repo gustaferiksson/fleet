@@ -25,7 +25,8 @@ func (s *Server) handleApprovals(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAnswer(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r, keys.Action); !ok {
+	key, ok := s.authorize(w, r, keys.Action)
+	if !ok {
 		return
 	}
 	if s.opts.Approver == nil {
@@ -38,6 +39,7 @@ func (s *Server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid answer", http.StatusBadRequest)
 		return
 	}
+	answer.By = key.Label
 
 	err := s.opts.Approver.Answer(r.Context(), answer)
 	if errors.Is(err, approvals.ErrGone) {

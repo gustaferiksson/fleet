@@ -31,6 +31,7 @@ var (
 
 type Dialog struct {
 	ID            string   `json:"id"`
+	Window        string   `json:"window,omitempty"`
 	App           string   `json:"app,omitempty"`
 	Text          []string `json:"text"`
 	Buttons       []string `json:"buttons"`
@@ -54,6 +55,20 @@ type Answer struct {
 	ID       string `json:"id"`
 	Button   string `json:"button"`
 	Password string `json:"password,omitempty"`
+	By       string `json:"-"`
+}
+
+type Closed struct {
+	Dialog   Dialog
+	OpenedAt time.Time
+	ClosedAt time.Time
+	Answer   string
+	By       string
+}
+
+type openDialog struct {
+	Closed
+	waited bool
 }
 
 type request struct {
@@ -75,8 +90,10 @@ type Relay struct {
 	mu       sync.Mutex
 	settings Settings
 	request  int
+	answers  map[int]Answer
 	result   chan string
 	state    State
+	opened   map[string]openDialog
 	idleFrom map[string]time.Time
 	waiting  bool
 	due      *time.Timer
@@ -94,7 +111,7 @@ func NewRelay(settingsPath string) *Relay {
 		log.Printf("approvals settings: %v", err)
 	}
 
-	r := &Relay{settingsPath: settingsPath, settings: settings, changed: make(chan struct{})}
+	r := &Relay{settingsPath: settingsPath, settings: settings, answers: map[int]Answer{}, changed: make(chan struct{})}
 	r.due = time.AfterFunc(time.Hour, r.recheck)
 	return r
 }
@@ -115,12 +132,14 @@ func (r *Relay) Set(settings Settings) error {
 	return nil
 }
 
-func (r *Relay) Run(ctx context.Context) {
+func (r *Relay) Run(ctx context.Context, record func(Closed)) {
 	for {
-		if err := r.follow(ctx); err != nil && ctx.Err() == nil {
+		if err := r.follow(ctx, record); err != nil && ctx.Err() == nil {
 			log.Printf("approvals helper: %v", err)
 		}
-		r.update(State{}, nil)
+		for _, closed := range r.update(State{}, nil) {
+			record(closed)
+		}
 
 		select {
 		case <-ctx.Done():
@@ -130,7 +149,7 @@ func (r *Relay) Run(ctx context.Context) {
 	}
 }
 
-func (r *Relay) follow(ctx context.Context) error {
+func (r *Relay) follow(ctx context.Context, record func(Closed)) error {
 	cmd, err := desktop.Helper(ctx, "approvals-helper")
 	if errors.Is(err, desktop.ErrLoggedOut) {
 		return nil
@@ -160,7 +179,9 @@ func (r *Relay) follow(ctx context.Context) error {
 			return cmp.Or(cmd.Wait(), err)
 		}
 		if next.State != nil {
-			r.update(*next.State, stdin)
+			for _, closed := range r.update(*next.State, stdin) {
+				record(closed)
+			}
 			continue
 		}
 		r.finish(next.Request, next.Result)
@@ -170,22 +191,53 @@ func (r *Relay) follow(ctx context.Context) error {
 func (r *Relay) finish(number int, result string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	answer := r.answers[number]
+	delete(r.answers, number)
+	for window, dialog := range r.opened {
+		if result == "done" && dialog.Dialog.ID == answer.ID {
+			dialog.Answer, dialog.By = answer.Button, answer.By
+			r.opened[window] = dialog
+		}
+	}
+
 	if number == r.request && r.result != nil {
 		r.result <- result
 		r.result = nil
 	}
 }
 
-func (r *Relay) update(state State, helper io.Writer) {
+func (r *Relay) hasWaited(dialog openDialog) bool {
+	from, asks := r.idleFrom[dialog.Dialog.ID]
+	if !asks {
+		from = dialog.OpenedAt
+	}
+	return dialog.waited || r.untilNotice(from) <= 0
+}
+
+// update returns the closed dialogs that Fleet answered or that stayed open for as long as notifyAfter.
+func (r *Relay) update(state State, helper io.Writer) []Closed {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	idleFrom := map[string]time.Time{}
+	opened, idleFrom := map[string]openDialog{}, map[string]time.Time{}
 	for i, dialog := range state.Dialogs {
 		// macOS says that an app or the Mac crashed: Ignore, and Report… to send the details to Apple.
-		isReport := dialog.App == "" && slices.Contains(dialog.Buttons, "Ignore") && slices.ContainsFunc(dialog.Buttons, func(b string) bool { return strings.HasPrefix(b, "Report") })
+		isCrash := dialog.App == "" && slices.Contains(dialog.Buttons, "Ignore") && slices.ContainsFunc(dialog.Buttons, func(b string) bool { return strings.HasPrefix(b, "Report") })
+		isReport := isCrash || len(dialog.Buttons) == 1 && !dialog.NeedsPassword
+		state.Dialogs[i].IsReport = isReport
+
+		// A dialog whose words change gets another id in the same window.
+		window := cmp.Or(dialog.Window, dialog.ID)
+		current := openDialog{Closed: Closed{Dialog: state.Dialogs[i], OpenedAt: time.Now()}}
+		if earlier, known := r.opened[window]; known && earlier.Dialog.ID == dialog.ID {
+			current = earlier
+		} else if known && earlier.Answer == "" {
+			current.OpenedAt, current.waited = earlier.OpenedAt, r.hasWaited(earlier)
+		}
+		opened[window] = current
+
 		if isReport {
-			state.Dialogs[i].IsReport = true
 			continue
 		}
 
@@ -199,8 +251,25 @@ func (r *Relay) update(state State, helper io.Writer) {
 		idleFrom[dialog.ID] = from
 	}
 
-	r.state, r.idleFrom, r.helper = state, idleFrom, helper
+	var closed []Closed
+	for window, dialog := range r.opened {
+		if current, isOpen := opened[window]; isOpen && (dialog.Answer == "" || current.Dialog.ID == dialog.Dialog.ID) {
+			continue
+		}
+		// Without the helper, or behind a locked screen, nothing tells whether an unanswered dialog is still open.
+		if dialog.Answer == "" && (helper == nil || state.Locked || !r.hasWaited(dialog)) {
+			continue
+		}
+		dialog.ClosedAt = time.Now()
+		closed = append(closed, dialog.Closed)
+	}
+	if helper == nil {
+		clear(r.answers)
+	}
+
+	r.state, r.opened, r.idleFrom, r.helper = state, opened, idleFrom, helper
 	r.recheckLocked()
+	return closed
 }
 
 func (r *Relay) untilNotice(idleFrom time.Time) time.Duration {
@@ -262,6 +331,9 @@ func (r *Relay) Answer(ctx context.Context, answer Answer) error {
 	r.request++
 	number, finished := r.request, make(chan string, 1)
 	r.result = finished
+	if open {
+		r.answers[number] = Answer{ID: answer.ID, Button: answer.Button, By: answer.By}
+	}
 	r.mu.Unlock()
 	if !open {
 		return ErrGone

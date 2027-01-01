@@ -34,7 +34,7 @@ Fleet keeps an eye on a handful of personal servers. One small Go binary runs on
 | **Unlock after a restart** | Unlock a Mac with FileVault and log in from your iPhone after a restart or a power cut, behind Face ID. Off until you turn it on. |
 | **Mac dialogs** | Answer a Mac's permission and password prompts and its apps' alerts from your iPhone, behind Face ID. Off until you turn it on. |
 | **Remote access** | A host's terminal over SSH and a Mac's screen, inside the iPhone and iPad app. The terminal keeps running when you leave it, copy and paste work in both, and the screen's size can be changed to fit the device. On a Mac they open in Terminal and Screen Sharing. |
-| **History** | Everything the watchers have noticed, newest first. |
+| **History** | Alerts, approvals, reboots, restarts and updates, newest first. Tap one for the details. |
 | **Widgets** | The state of every host on the Home Screen and Lock Screen. |
 | **Devices** | Add an iPad or a Mac by scanning a code. Every device has its own keys, and you can revoke one in Settings. |
 | **Updates** | Hosts check for a new signed release every day, install it once it is at least a day old and roll back if the agent doesn't come back. |

@@ -91,7 +91,7 @@ struct SnapshotTests {
             HistoryEvent(time: .now - age, host: host, kind: kind, service: service, message: message, resolved: outage != nil, since: .now - age - (outage ?? 0))
         }
         return FleetHistory(
-            events: [
+            items: HistoryItem.items(pushed: [
                 event(600, "juno", "service-failed", "backup.service", "backup.service failed", nil),
                 event(1_200, "pi", "unreachable", nil, "Unreachable", nil),
                 event(90_000, "atlas", "service-failed", "freshrss.service", "freshrss.service recovered", 2),
@@ -100,7 +100,7 @@ struct SnapshotTests {
                 event(200_100, "atlas", "watcher-unreachable", nil, "Watcher reachable again", 4_300),
                 event(290_000, "juno", "crash-loop", "immich-machine-learning-worker.service", "immich-machine-learning-worker.service is crash looping", nil),
                 event(300_000, "old-host", "disk", nil, "Disk 91% full", nil),
-            ],
+            ], remembered: [:]),
             unreached: ["juno"]
         )
     }

@@ -45,14 +45,82 @@ func TestAMacAtTheLoginWindowIsNotCalledUntrusted(t *testing.T) {
 	}
 }
 
-func TestACrashReportNeedsNoApproval(t *testing.T) {
+func TestClosedDialogsWorthRemembering(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		relay := NewRelay(filepath.Join(t.TempDir(), "approvals.json"))
+		question := func(id string) Dialog { return Dialog{ID: id, Buttons: []string{"Don’t Allow", "Allow"}} }
+		crash := Dialog{ID: "crash", Buttons: []string{"Ignore", "Report…"}}
+		relay.update(State{Dialogs: []Dialog{question("ignored"), question("answered"), question("open"), crash}}, io.Discard)
+		relay.update(State{Dialogs: []Dialog{question("quick"), question("ignored"), question("answered"), question("open"), crash}}, io.Discard)
+		if closed := relay.update(State{Dialogs: []Dialog{question("ignored"), question("answered"), question("open"), crash}}, io.Discard); len(closed) != 0 {
+			t.Fatalf("a dialog closed on the Mac at once was kept: %+v", closed)
+		}
+
+		go relay.Answer(t.Context(), Answer{ID: "answered", Button: "Allow", By: "iPhone"})
+		synctest.Wait()
+		relay.finish(1, "done")
+		time.Sleep(time.Minute)
+
+		got := map[string]Closed{}
+		for _, closed := range relay.update(State{Dialogs: []Dialog{question("open")}}, io.Discard) {
+			got[closed.Dialog.ID] = closed
+		}
+		if len(got) != 3 || got["ignored"].Answer != "" || got["answered"].Answer != "Allow" || got["answered"].By != "iPhone" || !got["crash"].Dialog.IsReport {
+			t.Fatalf("got %+v", got)
+		}
+		if waited := got["ignored"].ClosedAt.Sub(got["ignored"].OpenedAt); waited != time.Minute {
+			t.Fatalf("waited %s", waited)
+		}
+
+		if closed := relay.update(State{}, nil); len(closed) != 0 {
+			t.Fatalf("a dialog counts as closed without the helper: %+v", closed)
+		}
+	})
+}
+
+func TestAnOpenDialogIsNotRememberedAsClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		relay := NewRelay(filepath.Join(t.TempDir(), "approvals.json"))
+		ticked := func(id string) Dialog {
+			return Dialog{ID: id, Window: "w", Buttons: []string{"Don’t Allow", "Allow"}}
+		}
+		relay.update(State{Dialogs: []Dialog{ticked("a")}}, io.Discard)
+		time.Sleep(time.Minute)
+		if closed := relay.update(State{Dialogs: []Dialog{ticked("b")}}, io.Discard); len(closed) != 0 {
+			t.Fatalf("a dialog whose words changed: %+v", closed)
+		}
+		closed := relay.update(State{}, io.Discard)
+		if len(closed) != 1 || closed[0].Dialog.ID != "b" || closed[0].ClosedAt.Sub(closed[0].OpenedAt) != time.Minute {
+			t.Fatalf("closed after a change: %+v", closed)
+		}
+
+		relay.update(State{Dialogs: []Dialog{ticked("c")}}, io.Discard)
+		time.Sleep(time.Minute)
+		if closed := relay.update(State{Locked: true}, io.Discard); len(closed) != 0 {
+			t.Fatalf("a dialog behind the locked screen: %+v", closed)
+		}
+
+		relay.update(State{Dialogs: []Dialog{ticked("d")}}, io.Discard)
+		gone, leave := context.WithCancel(t.Context())
+		leave()
+		relay.Answer(gone, Answer{ID: "d", Button: "Allow", Password: "secret", By: "iPhone"})
+		relay.finish(1, "done")
+		closed = relay.update(State{Dialogs: []Dialog{ticked("e")}}, io.Discard)
+		if len(closed) != 1 || closed[0].Dialog.ID != "d" || closed[0].Answer != "Allow" || len(relay.answers) != 0 {
+			t.Fatalf("an answer whose sender left: %+v", closed)
+		}
+	})
+}
+
+func TestAReportNeedsNoApproval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		relay := NewRelay(filepath.Join(t.TempDir(), "approvals.json"))
 		report := Dialog{ID: "a", Text: []string{"Notes quit unexpectedly."}, Buttons: []string{"Ignore", "Report…"}}
-		relay.update(State{Dialogs: []Dialog{report}}, io.Discard)
+		notice := Dialog{ID: "c", App: "Notes", Text: []string{"Folder Not Found"}, Buttons: []string{"OK"}}
+		relay.update(State{Dialogs: []Dialog{report, notice}}, io.Discard)
 		time.Sleep(time.Minute)
-		if relay.Waiting() || !relay.State().Dialogs[0].IsReport {
-			t.Fatal("a crash report waits for approval")
+		if relay.Waiting() || !relay.State().Dialogs[0].IsReport || !relay.State().Dialogs[1].IsReport {
+			t.Fatal("a crash report or a dialog with only OK waits for approval")
 		}
 
 		relay.update(State{Dialogs: []Dialog{report, {ID: "b", Buttons: []string{"Don’t Allow", "Allow"}}}}, io.Discard)

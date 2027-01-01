@@ -93,7 +93,8 @@ func (s *Server) handleProcesses(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleQuit(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r, keys.Action); !ok {
+	key, ok := s.authorize(w, r, keys.Action)
+	if !ok {
 		return
 	}
 	host, ok := s.opts.Host.(ProcessManager)
@@ -140,6 +141,11 @@ func (s *Server) handleQuit(w http.ResponseWriter, r *http.Request) {
 	for deadline := time.Now().Add(quitWithin); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		current, err := host.Process(req.PID)
 		if errors.Is(err, os.ErrNotExist) || (err == nil && !current.Start.Equal(process.Start)) {
+			message := process.Name + " quit"
+			if req.Force {
+				message = process.Name + " force quit"
+			}
+			s.record(HistoryEntry{Time: s.opts.Now(), Kind: "quit", Message: message, By: key.Label})
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

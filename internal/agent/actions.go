@@ -18,7 +18,8 @@ var (
 )
 
 func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r, keys.Action); !ok {
+	key, ok := s.authorize(w, r, keys.Action)
+	if !ok {
 		return
 	}
 
@@ -45,10 +46,14 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	entry := HistoryEntry{Time: s.opts.Now(), Kind: "restart", Service: req.Service, Message: req.Service + " restarted", By: key.Label}
 	if err := s.opts.Host.Restart(r.Context(), req.Service); err != nil {
+		entry.Message = req.Service + " could not be restarted"
+		s.record(entry)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.record(entry)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -69,13 +74,15 @@ func protected(id string) bool {
 }
 
 func (s *Server) handleReboot(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r, keys.Action); !ok {
+	key, ok := s.authorize(w, r, keys.Action)
+	if !ok {
 		return
 	}
 
 	w.WriteHeader(http.StatusAccepted)
 	http.NewResponseController(w).Flush()
 
+	s.record(HistoryEntry{Time: s.opts.Now(), Kind: "reboot", Message: "Reboot started", By: key.Label})
 	s.announceShutdown()
 	if err := s.opts.Host.Reboot(context.WithoutCancel(r.Context())); err != nil {
 		log.Printf("reboot: %v", err)

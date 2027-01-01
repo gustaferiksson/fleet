@@ -7,6 +7,7 @@ enum Route: Hashable {
     case service(Host, Service)
     case logs(Host, service: String)
     case history
+    case event(HistoryItem)
     case processes(Host, isMac: Bool)
     #if os(iOS)
     case remote(Host, RemoteSession)
@@ -162,6 +163,7 @@ struct HostsView: View {
         case .service(let host, let service): ServiceDetailView(host: host, service: service)
         case .logs(let host, let service): LogsView(host: host, service: service)
         case .history: HistoryView()
+        case .event(let item): HistoryItemView(item: item)
         case .processes(let host, let isMac): ProcessesView(host: host, isMac: isMac)
         #if os(iOS)
         case .remote(let host, let session): RemoteView(host: host, session: session)
@@ -502,7 +504,7 @@ struct HostsView: View {
             #if os(iOS)
             case .remote(let host, _): !store.hosts.contains { $0.id == host.id }
             #endif
-            case .history: false
+            case .history, .event: false
             }
         }
         if path.isEmpty { column = .sidebar }

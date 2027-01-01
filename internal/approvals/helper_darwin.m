@@ -17,6 +17,7 @@ static NSString *const allowInSettings = @"Allow in System Settings";
 
 @interface Dialog : NSObject
 @property NSString *identifier;
+@property NSString *windowIdentifier;
 @property NSString *owner;
 @property NSString *app;
 @property id window;
@@ -235,9 +236,12 @@ static NSArray<Dialog *> *readDialogs(void) {
                 if (!dialog) continue;
 
                 NSUInteger previous = [shown indexOfObjectPassingTest:^BOOL(Dialog *old, NSUInteger _, BOOL *__) {
-                    return CFEqual((__bridge CFTypeRef)old.window, (__bridge CFTypeRef)candidate) && [old.text isEqual:dialog.text] && [old.labels isEqual:dialog.labels];
+                    return CFEqual((__bridge CFTypeRef)old.window, (__bridge CFTypeRef)candidate);
                 }];
-                dialog.identifier = previous < shown.count ? shown[previous].identifier : NSUUID.UUID.UUIDString;
+                Dialog *old = previous < shown.count ? shown[previous] : nil;
+                BOOL isUnchanged = [old.text isEqual:dialog.text] && [old.labels isEqual:dialog.labels];
+                dialog.identifier = isUnchanged ? old.identifier : NSUUID.UUID.UUIDString;
+                dialog.windowIdentifier = old.windowIdentifier ?: NSUUID.UUID.UUIDString;
                 BOOL needsName = !showsOnlyDialogs(dialog.owner) && ![dialog.owner isEqual:onePassword];
                 dialog.app = needsName ? [NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue].localizedName : nil;
                 [dialogs addObject:dialog];
@@ -275,7 +279,7 @@ char *approvals_read(void) {
 
         NSMutableArray *dialogs = [NSMutableArray new];
         for (Dialog *dialog in shown) {
-            [dialogs addObject:@{ @"id" : dialog.identifier, @"app" : dialog.app ?: @"", @"text" : dialog.text, @"buttons" : dialog.labels, @"needsPassword" : @((BOOL)(dialog.passwordField != nil)) }];
+            [dialogs addObject:@{ @"id" : dialog.identifier, @"window" : dialog.windowIdentifier, @"app" : dialog.app ?: @"", @"text" : dialog.text, @"buttons" : dialog.labels, @"needsPassword" : @((BOOL)(dialog.passwordField != nil)) }];
         }
         NSDictionary *state = @{ @"trusted" : @(isTrusted()), @"locked" : @(isLocked()), @"usedAt" : @(shown.count > 0 ? usedAt() : 0), @"dialogs" : dialogs };
         NSData *json = [NSJSONSerialization dataWithJSONObject:state options:NSJSONWritingSortedKeys error:nil];

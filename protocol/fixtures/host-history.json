@@ -1,0 +1,39 @@
+[
+  {
+    "time": "2027-01-15T08:00:00Z",
+    "kind": "update",
+    "message": "Fleet updated from 0.0.9 to 0.1.0"
+  },
+  {
+    "time": "2027-01-15T08:01:00Z",
+    "kind": "approval",
+    "message": "“node” would like to access files in your Downloads folder.",
+    "by": "iPhone",
+    "dialog": {
+      "id": "d1",
+      "text": [
+        "“node” would like to access files in your Downloads folder."
+      ],
+      "buttons": [
+        "Don’t Allow",
+        "Allow"
+      ],
+      "needsPassword": false
+    },
+    "answer": "Allow",
+    "ended": "2027-01-15T08:01:30Z"
+  },
+  {
+    "time": "2027-01-15T08:02:00Z",
+    "kind": "restart",
+    "service": "caddy.service",
+    "message": "caddy.service restarted",
+    "by": "iPhone"
+  },
+  {
+    "time": "2027-01-15T08:02:00Z",
+    "kind": "reboot",
+    "message": "Reboot started",
+    "by": "iPhone"
+  }
+]

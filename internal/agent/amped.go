@@ -31,7 +31,8 @@ func (s *Server) handleAmped(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSetAmped(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r, keys.Action); !ok {
+	key, ok := s.authorize(w, r, keys.Action)
+	if !ok {
 		return
 	}
 	host, ok := s.opts.Host.(Amper)
@@ -49,11 +50,18 @@ func (s *Server) handleSetAmped(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	setting, on := "awake", change.KeepAwake
+	setting, title, on := "awake", "Keep Awake", change.KeepAwake
 	if on == nil {
-		setting, on = "lid", change.LidClosed
+		setting, title, on = "lid", "Keep Running While Locked", change.LidClosed
 	}
 	state, err := host.SetAmped(r.Context(), setting, *on)
+	if err == nil {
+		message := title + " turned off"
+		if *on {
+			message = title + " turned on"
+		}
+		s.record(HistoryEntry{Time: s.opts.Now(), Kind: "amped", Message: message, By: key.Label})
+	}
 	answerAmped(w, state, err, http.StatusConflict)
 }
 
