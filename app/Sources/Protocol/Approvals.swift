@@ -12,7 +12,7 @@ struct Approvals: Codable, Equatable {
 
     let trusted: Bool
     let locked: Bool
-    let dialogs: [Dialog]
+    var dialogs: [Dialog]
     let notifyAfter: Int?
 
     static func refuses(_ button: String) -> Bool {
