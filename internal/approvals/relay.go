@@ -241,7 +241,9 @@ func (r *Relay) Changed() <-chan struct{} {
 func (r *Relay) State() State {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return State{Trusted: r.state.Trusted, Locked: r.state.Locked, Dialogs: append([]Dialog{}, r.state.Dialogs...), Settings: r.settings}
+	// At the login window there is no helper, so nothing tells whether it has access.
+	isTrusted := r.helper == nil || r.state.Trusted
+	return State{Trusted: isTrusted, Locked: r.state.Locked, Dialogs: append([]Dialog{}, r.state.Dialogs...), Settings: r.settings}
 }
 
 func (r *Relay) Waiting() bool {
