@@ -30,6 +30,16 @@ struct AgentClient {
         return try JSONDecoder.fleet.decode([MetricSample].self, from: data)
     }
 
+    func history(signedBy key: any SigningKey) async throws -> [HostEvent] {
+        do {
+            let data = try await send(request(method: "GET", path: "/history", key: key))
+            return try JSONDecoder.fleet.decode([HostEvent].self, from: data)
+        } catch let error as AgentError where error.status == 404 {
+            // An agent from before 0.15.0 remembers nothing.
+            return []
+        }
+    }
+
     func logs(service: String, lines: Int, follow: Bool, signedBy key: any SigningKey) async throws -> some AsyncSequence<LogLine, any Error> {
         var components = URLComponents()
         components.path = "/logs"
@@ -160,7 +170,7 @@ struct AgentClient {
         // The agent takes up to 30 s to answer a dialog or to change the display, 45 s to change Amped and 70 s to log in.
         let isSlow = ["POST /approvals", "PUT /display", "PUT /amped", "POST /login"].contains("\(request.httpMethod ?? "") \(request.url?.path ?? "")")
         // A sleeping Mac wakes up within 8 s of the first contact.
-        let isCheck = request.url?.path == "/status" || request.url?.path == "/health"
+        let isCheck = ["/status", "/health", "/history"].contains(request.url?.path)
         let session = makeSession(idleTimeout: isSlow ? 80 : isCheck ? 9 : 15)
         defer { session.finishTasksAndInvalidate() }
 

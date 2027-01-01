@@ -20,6 +20,7 @@ class DemoFleet {
     private var wakesAt: Date?
     private var amped = Amped(keepAwake: true, lidClosed: false)
     private var ended: Set<Int> = []
+    private var answers: [HostEvent] = []
     private var dialogs = [
         Approvals.Dialog(id: "downloads", app: nil, text: ["\u{201C}node\u{201D} would like to access files in your Downloads folder."], buttons: ["Don\u{2019}t Allow", "Allow"], needsPassword: false),
     ]
@@ -63,6 +64,7 @@ class DemoFleet {
             notifyAfter = try JSONDecoder().decode(ApprovalSettings.self, from: body).notifyAfter
         case ("POST", "/approvals"):
             let answer = try JSONDecoder().decode(ApprovalAnswer.self, from: body)
+            answers += dialogs.filter { $0.id == answer.id }.map { HostEvent(time: start - 60, kind: "approval", message: $0.text[0], by: deviceName, dialog: $0, answer: answer.button, ended: .now) }
             dialogs.removeAll { $0.id == answer.id }
         case ("GET", "/processes"):
             return try encoder.encode(processes(on: host))
@@ -91,7 +93,7 @@ class DemoFleet {
         case ("PUT", "/hosts"):
             peers = try JSONDecoder().decode([Peer].self, from: body)
         case ("GET", "/history"):
-            return try encoder.encode(history)
+            return try host == "watcher" ? encoder.encode(history) : encoder.encode(events(on: host))
         case ("PUT", "/keyset"), ("PUT", "/watchers"):
             break
         default:
@@ -147,6 +149,25 @@ class DemoFleet {
             HistoryEvent(time: time, host: host, kind: "rebooted", service: nil, message: "Rebooted", resolved: false, since: time)
         }
         return past + [recovery].compactMap(\.self) + rebooted
+    }
+
+    private func events(on host: String) -> [HostEvent] {
+        switch host {
+        case "studio":
+            let crash = Approvals.Dialog(id: "crash", app: nil, text: ["Notes quit unexpectedly.", "Click Report\u{2026} to see more detailed information and send a report to Apple."], buttons: ["Ignore", "Report\u{2026}"], needsPassword: false, isReport: true)
+            let camera = Approvals.Dialog(id: "camera", app: nil, text: ["\u{201C}Terminal\u{201D} would like to access the camera."], buttons: ["Don\u{2019}t Allow", "Allow"], needsPassword: false)
+            return [
+                HostEvent(time: start - 93_000, kind: "report", message: crash.text[0], dialog: crash, ended: start - 92_700),
+                HostEvent(time: start - 8_000, kind: "approval", message: camera.text[0], by: "iPad", dialog: camera, answer: "Don\u{2019}t Allow", ended: start - 7_960),
+            ] + answers
+        case "vega":
+            return [
+                HostEvent(time: start - 260_060, kind: "reboot", message: "Reboot started", by: "iPad"),
+                HostEvent(time: start - 90_000, kind: "restart", service: "caddy.service", message: "caddy.service restarted", by: "iPad"),
+            ]
+        default:
+            return []
+        }
     }
 
     private func status(of host: String) -> HostStatus {

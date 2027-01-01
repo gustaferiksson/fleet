@@ -15,7 +15,8 @@ type Loginer interface {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r, keys.Action); !ok {
+	key, ok := s.authorize(w, r, keys.Action)
+	if !ok {
 		return
 	}
 	host, ok := s.opts.Host.(Loginer)
@@ -42,5 +43,6 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
+	s.record(HistoryEntry{Time: s.opts.Now(), Kind: "login", Message: "Logged in", By: key.Label})
 	w.WriteHeader(http.StatusNoContent)
 }

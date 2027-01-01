@@ -92,9 +92,13 @@ struct HistoryEvent: Codable, Hashable {
     }
 
     private func isSame(as other: HistoryEvent) -> Bool {
+        resolved == other.resolved && isSameAlert(as: other)
+    }
+
+    func isSameAlert(as other: HistoryEvent) -> Bool {
         // Agents report disks and failed updates only every 10 min, so two watchers can notice one that far apart.
         let slack: TimeInterval = ["disk", "update-failed"].contains(kind) ? 660 : 120
-        return host == other.host && kind == other.kind && service == other.service && resolved == other.resolved && abs(since.timeIntervalSince(other.since)) < slack
+        return host == other.host && kind == other.kind && service == other.service && abs(since.timeIntervalSince(other.since)) < slack
     }
 }
 

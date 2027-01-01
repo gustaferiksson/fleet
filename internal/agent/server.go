@@ -61,6 +61,7 @@ type Server struct {
 	streams    map[string]*eventStream
 	follows    map[*follower]struct{}
 	samples    sampleHistory
+	history    history
 	waking     map[netip.Addr]bool
 }
 
@@ -82,6 +83,7 @@ func NewServer(opts Options) (*Server, error) {
 		streams:  map[string]*eventStream{},
 		follows:  map[*follower]struct{}{},
 		samples:  loadSamples(filepath.Join(opts.StateDir, samplesFile)),
+		history:  loadHistory(filepath.Join(opts.StateDir, historyFile)),
 		waking:   map[netip.Addr]bool{},
 	}, nil
 }
@@ -92,6 +94,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /events", s.handleEvents)
 	mux.HandleFunc("GET /logs", s.handleLogs)
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
+	mux.HandleFunc("GET /history", s.handleHistory)
 	mux.HandleFunc("POST /restart", s.handleRestart)
 	mux.HandleFunc("POST /reboot", s.handleReboot)
 	mux.HandleFunc("GET /approvals", s.handleApprovals)

@@ -101,7 +101,7 @@ func TestApprovalsAnswer(t *testing.T) {
 			t.Fatalf("%s: got %d %s, want %d", body, rec.Code, rec.Body, want)
 		}
 	}
-	if !slices.Contains(approver.answers, approvals.Answer{ID: "d1", Button: "Allow", Password: "right"}) {
+	if !slices.Contains(approver.answers, approvals.Answer{ID: "d1", Button: "Allow", Password: "right", By: "iPhone"}) {
 		t.Fatalf("answers %+v", approver.answers)
 	}
 }

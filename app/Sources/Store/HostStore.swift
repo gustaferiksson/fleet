@@ -57,7 +57,7 @@ enum HostHealth: Equatable {
 }
 
 struct FleetHistory {
-    let events: [HistoryEvent]
+    let items: [HistoryItem]
     let unreached: [String]
 }
 
@@ -552,23 +552,32 @@ final class HostStore {
     var hasFleet: Bool { (try? ownKeySet()) != nil }
 
     func history() async throws -> FleetHistory {
-        guard !watchers.isEmpty else { throw StoreError("Watchers keep the history, and none is enrolled.") }
-
         let readKey = try self.readKey()
-        let reads = watchers.map { watcher in
+        let watcherReads = watchers.map { watcher in
             Task { (watcher.name, try? await watcher.client.history(signedBy: readKey)) }
         }
-
-        var histories: [[HistoryEvent]] = []
-        var unreached: [String] = []
-        for read in reads {
-            let (name, pushed) = await read.value
-            histories.append(pushed ?? [])
-            if pushed == nil { unreached.append(name) }
+        let hostReads = hosts.filter { readings[$0.name]?.isReachable != false }.map { host in
+            Task { (host.name, try? await AgentClient(address: host.address, spkiId: host.spkiId).history(signedBy: readKey)) }
         }
 
-        guard unreached.count < watchers.count else { throw StoreError("No watcher answered.") }
-        return FleetHistory(events: HistoryEvent.merged(histories).sorted { $0.time > $1.time }, unreached: unreached)
+        var pushed: [String: [HistoryEvent]] = [:]
+        for read in watcherReads {
+            let (name, events) = await read.value
+            pushed[name] = events
+        }
+        var remembered: [String: [HostEvent]] = [:]
+        for read in hostReads {
+            let (name, events) = await read.value
+            remembered[name] = events
+        }
+
+        guard !pushed.isEmpty || !remembered.isEmpty else { throw StoreError("No host or watcher answered.") }
+        let silentHosts = hosts.filter { remembered[$0.name] == nil && $0.quiet != true }.map(\.displayName)
+        let silentWatchers = watchers.map(\.name).filter { pushed[$0] == nil }
+        return FleetHistory(
+            items: HistoryItem.items(pushed: HistoryEvent.merged(Array(pushed.values)), remembered: remembered),
+            unreached: Set(silentHosts + silentWatchers).sorted()
+        )
     }
 
     func enroll(_ link: EnrollLink) async throws -> Enrollment {
