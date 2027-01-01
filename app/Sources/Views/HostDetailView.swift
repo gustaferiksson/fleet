@@ -591,7 +591,7 @@ struct HostMetrics: View {
             GridRow {
                 if let temperature {
                     slimCard(.temperature) {
-                        Text("Temp")
+                        Image(systemName: "thermometer.medium")
                             .foregroundStyle(Color.quiet)
                         Text(Metric.temperature.text(temperature))
                     }
