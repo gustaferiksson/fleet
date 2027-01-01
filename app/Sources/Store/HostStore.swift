@@ -189,6 +189,9 @@ final class HostStore {
             MacPassword.remove(for: host)
             throw error
         }
+        // The host still lists the dialog for a moment.
+        closedDialogs.insert(dialog.id)
+        approvals[host.id]?.dialogs.removeAll { $0.id == dialog.id }
         if let typed, !isDemo { try MacPassword.save(typed, for: host) }
         return true
     }

@@ -153,15 +153,12 @@ struct ApprovalSheet: View {
         defer { isAnswering = false }
 
         do {
-            guard try await store.answer(button, to: dialog, on: host, typed: typed) else {
-                buttonNeedingPassword = button
-                return
-            }
+            if try await !store.answer(button, to: dialog, on: host, typed: typed) { buttonNeedingPassword = button }
         } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
             return
         } catch {
             self.error = error.localizedDescription
+            await store.refreshApprovals()
         }
-        await store.refreshApprovals()
     }
 }
