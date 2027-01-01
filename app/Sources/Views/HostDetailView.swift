@@ -548,67 +548,77 @@ struct HostMetrics: View {
     let open: (Metric) -> Void
 
     var body: some View {
-        if typeSize >= .xxLarge {
-            grid(columns: 1)
-        } else if readings.count < 4 {
-            grid(columns: readings.count)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                grid(columns: 4)
-                    .frame(minWidth: 430)
-                grid(columns: 2)
-            }
-        }
-    }
+        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
 
-    private func grid(columns: Int) -> some View {
-        let readings = readings
-
-        return Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-            ForEach(Array(stride(from: 0, to: readings.count, by: columns)), id: \.self) { start in
-                GridRow {
-                    ForEach(readings[start..<min(start + columns, readings.count)], id: \.metric) { reading in
-                        Button { open(reading.metric) } label: {
-                            VStack(spacing: 5) {
-                                Text(reading.metric.title)
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(Color.quiet)
-                                Text(reading.metric.text(reading.fraction))
-                                    .font(.title2.bold())
-                                    .monospacedDigit()
-                                    .foregroundStyle(reading.metric == .disk && reading.fraction >= 0.9 ? Color(.alarm) : .primary)
-                                Sparkline(values: trace?.values[reading.metric] ?? [], current: reading.fraction)
-                                    .frame(height: 36)
-                                Text(reading.detail)
-                                    .font(.caption)
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
-                                    .foregroundStyle(Color.quiet)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 14)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                            .glassCard()
-                            .contentShape(.rect(cornerRadius: 24))
+        VStack(spacing: 8) {
+            layout {
+                ForEach(readings, id: \.metric) { reading in
+                    Button { open(reading.metric) } label: {
+                        VStack(spacing: 5) {
+                            Text(reading.metric.title)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Color.quiet)
+                            Text(reading.metric.text(reading.fraction))
+                                .font(.title2.bold())
+                                .monospacedDigit()
+                                .foregroundStyle(reading.metric == .disk && reading.fraction >= 0.9 ? Color(.alarm) : .primary)
+                            Sparkline(values: trace?.values[reading.metric] ?? [], current: reading.fraction)
+                                .frame(height: 36)
+                            Text(reading.detail)
+                                .font(.caption)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .foregroundStyle(Color.quiet)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(reading.metric.title), \(reading.detail)")
-                        .accessibilityValue(reading.metric.text(reading.fraction))
-                        .accessibilityHint("Shows a graph")
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 14)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .glassCard()
+                        .contentShape(.rect(cornerRadius: 24))
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(reading.metric.title), \(reading.detail)")
+                    .accessibilityValue(reading.metric.text(reading.fraction))
+                    .accessibilityHint("Shows a graph")
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
+
+            if let celsius = status.cpu?.temperature {
+                let fraction = celsius / 100
+                Button { open(.temperature) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "thermometer.medium")
+                            .frame(width: 20)
+                            .accessibilityHidden(true)
+                        Text("Temperature")
+                            .layoutPriority(1)
+                        if typeSize.isAccessibilitySize {
+                            Spacer()
+                        } else {
+                            Sparkline(values: trace?.values[.temperature] ?? [], current: fraction)
+                                .frame(height: 20)
+                        }
+                        Text(Metric.temperature.text(fraction))
+                            .fontWeight(.semibold)
+                            .monospacedDigit()
+                            .fixedSize()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 13)
+                    .glassCard()
+                    .contentShape(.rect(cornerRadius: 24))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows a graph")
+            }
         }
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var readings: [(metric: Metric, detail: String, fraction: Double)] {
         let cpu = status.cpu.map { (Metric.cpu, "\($0.cores) \($0.cores == 1 ? "core" : "cores")", $0.percent / 100) }
-        let temperature = status.cpu?.temperature.map { celsius in
-            (Metric.temperature, "Highest \(Metric.temperature.text(max(trace?.highestTemperature ?? celsius / 100, celsius / 100)))", celsius / 100)
-        }
-        return [cpu, temperature].compactMap(\.self) + [
+        return [cpu].compactMap(\.self) + [
             (.memory, amount(status.memory.usedBytes, of: status.memory.totalBytes, style: .memory), Double(status.memory.usedBytes) / Double(max(status.memory.totalBytes, 1))),
             (.disk, amount(status.disk.usedBytes, of: status.disk.totalBytes, style: .file), Double(status.disk.usedBytes) / Double(max(status.disk.totalBytes, 1))),
         ]
