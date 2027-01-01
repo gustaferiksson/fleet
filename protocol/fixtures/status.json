@@ -21,7 +21,8 @@
   ],
   "cpu": {
     "percent": 12.5,
-    "cores": 4
+    "cores": 4,
+    "temperature": 48.5
   },
   "memory": {
     "usedBytes": 3221225472,

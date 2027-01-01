@@ -90,7 +90,7 @@ struct MetricView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .unredacted()
-            Text(value, format: .percent.precision(.fractionLength(0)))
+            Text(metric.text(value))
                 .font(.title2.bold())
         }
         .monospacedDigit()
@@ -99,6 +99,7 @@ struct MetricView: View {
 
     private func chart(of points: [MetricPoint], until end: Date) -> some View {
         let highest = points.map(\.value).max() ?? 0
+        let lowest = points.map(\.value).min() ?? 0
 
         return Chart {
             ForEach(points) { point in
@@ -117,9 +118,13 @@ struct MetricView: View {
             }
         }
         .chartXScale(domain: (end - span.length)...end)
-        .chartYScale(domain: 0...min(max((highest * 4).rounded(.up) / 4, 0.25), 1))
+        .chartYScale(domain: min(lowest, 0)...max((highest * 4).rounded(.up) / 4, 0.25))
         .chartYAxis {
-            AxisMarks(format: FloatingPointFormatStyle<Double>.Percent().precision(.fractionLength(0)))
+            AxisMarks { mark in
+                AxisGridLine()
+                AxisTick()
+                AxisValueLabel { if let value = mark.as(Double.self) { Text(metric.text(value)) } }
+            }
         }
         .chartXSelection(value: $selection)
     }

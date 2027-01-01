@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,13 +111,41 @@ func readMetrics(ctx context.Context, meter *cpuMeter) (agent.Metrics, error) {
 	}
 
 	return agent.Metrics{
-		CPU:    agent.CPU{Percent: cpu, Cores: runtime.NumCPU()},
+		CPU:    agent.CPU{Percent: cpu, Cores: runtime.NumCPU(), Temperature: processorTemperature()},
 		Memory: agent.Usage{UsedBytes: (memTotal - memAvailable) * 1024, TotalBytes: memTotal * 1024},
 		Disk: agent.Disk{Path: "/var", Usage: agent.Usage{
 			UsedBytes:  (fs.Blocks - fs.Bfree) * uint64(fs.Bsize),
 			TotalBytes: fs.Blocks * uint64(fs.Bsize),
 		}},
 	}, nil
+}
+
+func processorTemperature() *float64 {
+	var readings []float64
+	sensors, _ := filepath.Glob("/sys/class/hwmon/hwmon*")
+	for _, sensor := range sensors {
+		name, _ := os.ReadFile(filepath.Join(sensor, "name"))
+		// Intel, AMD, and cpu_thermal on a Raspberry Pi.
+		if kind := strings.TrimSpace(string(name)); kind != "coretemp" && kind != "k10temp" && !strings.HasPrefix(kind, "cpu") {
+			continue
+		}
+
+		inputs, _ := filepath.Glob(filepath.Join(sensor, "temp*_input"))
+		// The first Ryzen chips add up to 27 °C to temp1 to steer the fan.
+		if label, _ := os.ReadFile(filepath.Join(sensor, "temp2_label")); strings.TrimSpace(string(label)) == "Tdie" {
+			inputs = []string{filepath.Join(sensor, "temp2_input")}
+		}
+		for _, input := range inputs {
+			reading, _ := os.ReadFile(input)
+			if millidegrees, err := strconv.ParseFloat(strings.TrimSpace(string(reading)), 64); err == nil {
+				readings = append(readings, millidegrees/1000)
+			}
+		}
+	}
+	if len(readings) == 0 {
+		return nil
+	}
+	return new(math.Round(slices.Max(readings)*10) / 10)
 }
 
 func hardwareModel() string {

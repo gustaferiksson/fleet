@@ -15,6 +15,7 @@ struct HostStatus: Codable {
     struct CPU: Codable {
         let percent: Double
         let cores: Int
+        var temperature: Double? = nil
     }
 
     let name: String
