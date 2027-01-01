@@ -6,6 +6,9 @@ final class RemoteTerminalView: TerminalView {
     var typingChanged: (Bool) -> Void = { _ in }
     // Never seen: it gives a swipe in a full-screen program the system's own scrolling momentum.
     private let wheel = UIScrollView()
+    private let click = UITapGestureRecognizer()
+    // iOS repeats a held delete key only while it finds text to delete, and SwiftTerm shows it just what was typed since the last return.
+    private let filler = String(repeating: "a\n", count: 500)
     private var wheelTurned: CGFloat = 0
     private var wheelPlace = Position(col: 0, row: 0)
     private var isReading = false
@@ -22,12 +25,15 @@ final class RemoteTerminalView: TerminalView {
 
     init(font: UIFont) {
         super.init(frame: .zero, font: font)
-        fillInput()
+        fillInput(with: filler)
 
         for gesture in gestureRecognizers ?? [] {
             if type(of: gesture) == UILongPressGestureRecognizer.self { gesture.addTarget(self, action: #selector(held)) }
             if (gesture as? UITapGestureRecognizer)?.numberOfTapsRequired == 1 { gesture.addTarget(self, action: #selector(tapped)) }
         }
+
+        click.addTarget(self, action: #selector(clicked))
+        addGestureRecognizer(click)
 
         wheel.isHidden = true
         wheel.contentSize = CGSize(width: 1, height: 1e7)
@@ -114,6 +120,9 @@ final class RemoteTerminalView: TerminalView {
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         if gesture === panGestureRecognizer, isInProgram { return false }
         if gesture === wheel.panGestureRecognizer, !isInProgram || selectionActive { return false }
+        // SwiftTerm reports a tap as the middle button.
+        let takesClicks = ![.off, .x10].contains(getTerminal().mouseMode) && !selectionActive
+        if gesture is UITapGestureRecognizer, (gesture === click) != takesClicks { return false }
         return super.gestureRecognizerShouldBegin(gesture)
     }
 
@@ -139,17 +148,40 @@ final class RemoteTerminalView: TerminalView {
         }
     }
 
+    @objc private func clicked() {
+        typingChanged(true)
+        guard isFirstResponder else {
+            _ = becomeFirstResponder()
+            return
+        }
+
+        let terminal = getTerminal()
+        let place = click.location(in: self)
+        let y = place.y - bottom
+        guard y >= 0 else { return }
+
+        let isControlHeld = controlModifier
+        for isRelease in [false, true] {
+            let button = terminal.encodeButton(button: 0, release: isRelease, shift: false, meta: false, control: isControlHeld)
+            terminal.sendEvent(buttonFlags: button, x: min(Int(place.x / cell.width), terminal.cols - 1), y: min(Int(y / cell.height), terminal.rows - 1), pixelX: Int(place.x), pixelY: Int(y))
+        }
+    }
+
     // MARK: Keyboard
 
     override func insertText(_ text: String) {
         super.insertText(text)
-        if !hasText { fillInput() }
+        if !hasText { fillInput(with: filler) }
+
+        // iOS turns two spaces into ". " when it finds the first one in the text.
+        if text == " ", let end = selectedTextRange?.end, let start = position(from: end, offset: -1) {
+            selectedTextRange = textRange(from: start, to: end)
+            fillInput(with: "\n")
+        }
     }
 
-    // iOS repeats a held delete key only while it finds text to delete, and SwiftTerm shows it just what was typed since the last return.
-    private func fillInput() {
-        let filler = String(repeating: "a\n", count: 500)
-        setMarkedText(filler, selectedRange: NSRange(location: filler.count, length: 0))
+    private func fillInput(with text: String) {
+        setMarkedText(text, selectedRange: NSRange(location: text.count, length: 0))
         markedTextRange = nil
     }
 

@@ -605,11 +605,17 @@ struct WatcherDelayRow: View {
 
     var body: some View {
         Label {
-            Text(hasPush ? "Notifications may be delayed" : "History may have gaps")
-            if let lastSeen {
-                Text("Watcher last seen \(Text(lastSeen, format: .relative(presentation: .numeric, unitsStyle: .narrow)))")
-            } else {
-                Text("Watcher not reachable")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(hasPush ? "Notifications may be delayed" : "History may have gaps")
+                Group {
+                    if let lastSeen {
+                        Text("Watcher last seen \(Text(lastSeen, format: .relative(presentation: .numeric, unitsStyle: .narrow)))")
+                    } else {
+                        Text("Watcher not reachable")
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             }
         } icon: {
             Image(systemName: hasPush ? "bell.badge.slash" : "clock.badge.exclamationmark")

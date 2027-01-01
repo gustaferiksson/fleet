@@ -32,6 +32,19 @@ func TestAnswerIgnoresTheResultOfAnAbandonedOne(t *testing.T) {
 	})
 }
 
+func TestAMacAtTheLoginWindowIsNotCalledUntrusted(t *testing.T) {
+	relay := NewRelay(filepath.Join(t.TempDir(), "approvals.json"))
+	relay.update(State{}, io.Discard)
+	if relay.State().Trusted {
+		t.Fatal("a helper without access counts as trusted")
+	}
+
+	relay.update(State{}, nil)
+	if !relay.State().Trusted {
+		t.Fatal("a Mac without a helper counts as untrusted")
+	}
+}
+
 func TestACrashReportNeedsNoApproval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		relay := NewRelay(filepath.Join(t.TempDir(), "approvals.json"))
