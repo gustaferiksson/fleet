@@ -102,7 +102,7 @@ func (h *Host) Metrics(ctx context.Context) (agent.Metrics, error) {
 	}
 
 	return agent.Metrics{
-		CPU:    agent.CPU{Percent: cpu, Cores: runtime.NumCPU()},
+		CPU:    agent.CPU{Percent: cpu, Cores: runtime.NumCPU(), Temperature: processorTemperature()},
 		Memory: agent.Usage{UsedBytes: memUsed, TotalBytes: memTotal},
 		Disk: agent.Disk{Path: dataVolume, Usage: agent.Usage{
 			UsedBytes:  (fs.Blocks - fs.Bfree) * uint64(fs.Bsize),

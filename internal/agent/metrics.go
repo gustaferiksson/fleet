@@ -26,10 +26,11 @@ const (
 )
 
 type Sample struct {
-	Time   time.Time `json:"time"`
-	CPU    float64   `json:"cpu"`
-	Memory float64   `json:"memory"`
-	Disk   float64   `json:"disk"`
+	Time        time.Time `json:"time"`
+	CPU         float64   `json:"cpu"`
+	Temperature *float64  `json:"temperature,omitempty"`
+	Memory      float64   `json:"memory"`
+	Disk        float64   `json:"disk"`
 }
 
 type sampleHistory struct {
@@ -57,6 +58,7 @@ func keepRecent(samples []Sample, now time.Time, kept time.Duration) []Sample {
 
 func average(samples []Sample, since time.Time) Sample {
 	sum, count := Sample{Time: since}, 0.0
+	heat, heatCount := 0.0, 0.0
 	for _, s := range samples {
 		if s.Time.Before(since) {
 			continue
@@ -65,8 +67,17 @@ func average(samples []Sample, since time.Time) Sample {
 		sum.Memory += s.Memory
 		sum.Disk += s.Disk
 		count++
+		if s.Temperature != nil {
+			heat += *s.Temperature
+			heatCount++
+		}
 	}
-	return Sample{Time: since, CPU: oneDecimal(sum.CPU / count), Memory: oneDecimal(sum.Memory / count), Disk: oneDecimal(sum.Disk / count)}
+
+	mean := Sample{Time: since, CPU: oneDecimal(sum.CPU / count), Memory: oneDecimal(sum.Memory / count), Disk: oneDecimal(sum.Disk / count)}
+	if heatCount > 0 {
+		mean.Temperature = new(oneDecimal(heat / heatCount))
+	}
+	return mean
 }
 
 func oneDecimal(value float64) float64 {
@@ -113,10 +124,11 @@ func (s *Server) recordSample(ctx context.Context) error {
 	defer s.mu.Unlock()
 
 	s.samples.add(Sample{
-		Time:   s.opts.Now().UTC().Truncate(time.Second),
-		CPU:    oneDecimal(metrics.CPU.Percent),
-		Memory: metrics.Memory.percent(),
-		Disk:   metrics.Disk.percent(),
+		Time:        s.opts.Now().UTC().Truncate(time.Second),
+		CPU:         oneDecimal(metrics.CPU.Percent),
+		Temperature: metrics.CPU.Temperature,
+		Memory:      metrics.Memory.percent(),
+		Disk:        metrics.Disk.percent(),
 	})
 	return nil
 }

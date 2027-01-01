@@ -82,7 +82,7 @@ struct SnapshotTests {
     private var samples: [MetricSample] {
         (0..<1_440).filter { !(600..<720).contains($0) }.map { minute in
             let load = 14 + 8 * sin(Double(minute) / 120) + 4 * sin(Double(minute) * 1.7) + ((900..<935).contains(minute) ? 45 : 0)
-            return MetricSample(time: .now - Double(1_440 - minute) * 60, cpu: load, memory: 19, disk: 24)
+            return MetricSample(time: .now - Double(1_440 - minute) * 60, cpu: load, temperature: 38 + load / 2, memory: 19, disk: 24)
         }
     }
 

@@ -56,8 +56,9 @@ type Metrics struct {
 }
 
 type CPU struct {
-	Percent float64 `json:"percent"`
-	Cores   int     `json:"cores"`
+	Percent     float64  `json:"percent"`
+	Cores       int      `json:"cores"`
+	Temperature *float64 `json:"temperature,omitempty"`
 }
 
 type Usage struct {

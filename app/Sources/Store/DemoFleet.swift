@@ -163,7 +163,7 @@ class DemoFleet {
 
         return HostStatus(
             name: host, os: machine.os, model: machine.model, version: "0.3.0", bootId: "\(host)-\(reboots[host]?.description ?? "first")",
-            bootTime: reboots[host].map { $0 + 8 } ?? start - machine.uptime, load1: cpu / 100 * Double(machine.cores), cpu: HostStatus.CPU(percent: cpu, cores: machine.cores),
+            bootTime: reboots[host].map { $0 + 8 } ?? start - machine.uptime, load1: cpu / 100 * Double(machine.cores), cpu: HostStatus.CPU(percent: cpu, cores: machine.cores, temperature: 38 + cpu / 2),
             memory: HostStatus.Usage(usedBytes: machine.memory.0, totalBytes: machine.memory.1),
             disk: HostStatus.Disk(path: "/", usedBytes: machine.disk.0, totalBytes: machine.disk.1),
             keysetVersion: 1, services: services(on: host, bootedAgo: machine.uptime), needsApproval: host == "studio" ? !dialogs.isEmpty : nil,
@@ -183,9 +183,11 @@ class DemoFleet {
             let time = Date(timeIntervalSince1970: (Date.now.timeIntervalSince1970 / step).rounded(.down) * step + Double(index) * step)
             let hour = time.timeIntervalSince1970 / 3_600
             let isBackingUp = (2..<2.5).contains(hour.truncatingRemainder(dividingBy: 24))
+            let busy = min(cpu * (1 + 0.3 * sin(hour * .pi / 12)) + .random(in: 0...6) + (isBackingUp ? 45 : 0), 100)
             return MetricSample(
                 time: time,
-                cpu: min(cpu * (1 + 0.3 * sin(hour * .pi / 12)) + .random(in: 0...6) + (isBackingUp ? 45 : 0), 100),
+                cpu: busy,
+                temperature: 38 + busy / 2,
                 memory: min(memory + 3 * sin(hour / 4) + .random(in: 0...1), 100),
                 disk: disk + 2 * Double(index) / Double(count)
             )
