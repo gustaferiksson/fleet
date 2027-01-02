@@ -249,11 +249,13 @@ struct ProtocolFixtureTests {
     @Test func joinLinkRoundTripsEveryWatcherAndHost() {
         let link = JoinLink(
             signers: ["a1", "a2"],
-            watchers: [.init(address: "100.64.0.1:7444", spkiId: "s1"), .init(address: "100.64.0.9:7444", spkiId: "s2")],
-            hosts: [Host(name: "atlas", address: "100.64.0.1:7443", spkiId: "h1"), Host(name: "pi & co", address: "100.64.0.3:7443", spkiId: "h2")]
+            watchers: [.init(name: "juno", address: "100.64.0.1:7444", spkiId: "s1"), .init(name: "vega", address: "100.64.0.9:7444", spkiId: "s2")],
+            hosts: [Host(name: "atlas", address: "100.64.0.1:7443", spkiId: "h1"), Host(name: "pi & co", address: "100.64.0.3:7443", spkiId: "h2")],
+            watchersSignedAt: 1_800_000_000, hostsSignedAt: 1_800_000_060
         )
 
         #expect(JoinLink(link.url) == link)
+        #expect(JoinLink("fleet://join?signer=a&addr=100.64.0.1:7444&spki=s")?.watchers == [.init(name: nil, address: "100.64.0.1:7444", spkiId: "s")])
         #expect(JoinLink("fleet://join?signer=a&addr=100.64.0.1:7444") == nil)
         #expect(JoinLink("fleet://join?signer=a&addr=100.64.0.1:7444&spki=s&host=pi&haddr=100.64.0.3:7443") == nil)
     }

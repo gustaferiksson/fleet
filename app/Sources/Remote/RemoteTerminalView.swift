@@ -12,7 +12,8 @@ final class RemoteTerminalView: TerminalView {
     private var wheelTurned: CGFloat = 0
     private var wheelPlace = Position(col: 0, row: 0)
     private var isReading = false
-    private var kittyPrefix = 0
+    private enum Parsing { case text, escape, intermediate, csi, privateCSI, command, string }
+    private var parsing = Parsing.text
 
     private var cell: CGSize {
         let size = getOptimalFrameSize().size
@@ -56,7 +57,7 @@ final class RemoteTerminalView: TerminalView {
         let height = contentSize.height
 
         keepPlace {
-            feed(byteArray: withoutKittyKeys(bytes)[...])
+            feed(byteArray: withoutTraps(bytes)[...])
             // The `reset` command asks for 80 columns, and SwiftTerm obeys.
             terminal.resize(cols: columns, rows: terminal.rows)
             bufferActivated(source: terminal)
@@ -65,18 +66,31 @@ final class RemoteTerminalView: TerminalView {
     }
 
     // SwiftTerm takes CSI > 7 u, which asks for the kitty keyboard, for "restore cursor" and prints over older text. It ignores CSI k.
-    private func withoutKittyKeys(_ bytes: [UInt8]) -> [UInt8] {
+    // It crashes on some escape sequences with anything but ASCII in them, and may end others early.
+    private func withoutTraps(_ bytes: [UInt8]) -> [UInt8] {
         var bytes = bytes
         for index in bytes.indices {
-            switch (kittyPrefix, bytes[index]) {
-            case (_, 0x1B): kittyPrefix = 1
-            case (1, UInt8(ascii: "[")): kittyPrefix = 2
-            case (2, UInt8(ascii: "<")...UInt8(ascii: "?")): kittyPrefix = 3
-            case (3, UInt8(ascii: "0")...UInt8(ascii: ";")): break
-            case (3, UInt8(ascii: "u")):
+            if parsing != .text, bytes[index] > 0x7F { bytes[index] = UInt8(ascii: "?") }
+
+            switch (parsing, bytes[index]) {
+            case (_, 0x1B): parsing = .escape
+            case (.text, _): break
+            case (.string, 0x18), (.string, 0x1A): bytes[index] = 0
+            case (_, 0x18), (_, 0x1A):
+                bytes[index] = 0x18
+                parsing = .text
+            case (.command, 0x07): parsing = .text
+            case (.command, _), (.string, _), (_, ..<0x20), (_, 0x7F), (.privateCSI, UInt8(ascii: "0")...UInt8(ascii: ";")): break
+            case (.escape, UInt8(ascii: "[")): parsing = .csi
+            case (.escape, UInt8(ascii: "]")), (.escape, UInt8(ascii: "_")): parsing = .command
+            case (.escape, UInt8(ascii: "P")), (.escape, UInt8(ascii: "X")), (.escape, UInt8(ascii: "^")): parsing = .string
+            case (.escape, ..<0x30), (.intermediate, ..<0x30): parsing = .intermediate
+            case (.csi, UInt8(ascii: "<")...UInt8(ascii: "?")): parsing = .privateCSI
+            case (.privateCSI, UInt8(ascii: "u")):
                 bytes[index] = UInt8(ascii: "k")
-                kittyPrefix = 0
-            default: kittyPrefix = 0
+                parsing = .text
+            case (.csi, ..<0x40), (.privateCSI, ..<0x40): parsing = .csi
+            default: parsing = .text
             }
         }
         return bytes
@@ -229,8 +243,9 @@ final class RemoteTerminalView: TerminalView {
     }
 
     func paste(text: String) {
-        // Otherwise a text could end the bracketed paste itself, and its next line would run.
-        let text = text.replacing("\u{1B}", with: "").replacing("\r\n", with: "\r").replacing("\n", with: "\r")
+        // Otherwise a text could end the bracketed paste itself, with an escape sequence or Ctrl-C, and its next line would run.
+        let lines = text.replacing("\r\n", with: "\r").replacing("\n", with: "\r")
+        let text = String(lines.unicodeScalars.filter { $0 == "\t" || $0 == "\r" || $0.properties.generalCategory != .control })
         send(txt: getTerminal().bracketedPasteMode ? "\u{1B}[200~" + text + "\u{1B}[201~" : text)
     }
 }

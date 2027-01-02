@@ -152,11 +152,11 @@ func TestAPIAuthorization(t *testing.T) {
 		{"signed watchers unsigned", nil, "GET", "/watchers/signed", "", http.StatusUnauthorized},
 		{"keyset by read", &e.read, "GET", "/keyset", "", http.StatusOK},
 		{"keyset by watcher", &e.secondary, "GET", "/keyset", "", http.StatusOK},
-		{"put keyset by read", &e.read, "PUT", "/keyset", e.keyset(2, e.read.Key, e.action.Key), http.StatusForbidden},
 		{"put keyset by watcher", &e.secondary, "PUT", "/keyset", e.keyset(2, e.read.Key, e.action.Key), http.StatusForbidden},
 		{"device by watcher", &e.secondary, "POST", "/devices", device, http.StatusForbidden},
 		{"device by read", &e.read, "POST", "/devices", device, http.StatusNoContent},
 		{"bad device environment", &e.read, "POST", "/devices", strings.Replace(device, "sandbox", "staging", 1), http.StatusBadRequest},
+		{"put keyset by read", &e.read, "PUT", "/keyset", e.keyset(2, e.read.Key, e.action.Key), http.StatusNoContent},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

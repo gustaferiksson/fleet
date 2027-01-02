@@ -138,6 +138,19 @@ func TestCrashLoop(t *testing.T) {
 	expect(t, run(t, &hostState{}, polls), want...)
 }
 
+func TestOnlyNeededRestartCountsAreKept(t *testing.T) {
+	var polls []poll
+	for count := range 6000 {
+		polls = append(polls, poll{100 * time.Millisecond, svc("app.service", "running", count)})
+	}
+
+	st := &hostState{}
+	run(t, st, polls)
+	if kept := len(st.Restarts["app.service"].Samples); kept > crashLoopRestarts+1 {
+		t.Fatalf("kept %d restart counts", kept)
+	}
+}
+
 func TestSlowRestartsAreNoCrashLoop(t *testing.T) {
 	var polls []poll
 	for minute := range 31 {

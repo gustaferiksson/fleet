@@ -106,6 +106,7 @@ struct WatcherHealth: Codable {
     let name: String
     let lastPoll: Date?
     let push: Bool?
+    var keysetVersion: Int? = nil
 }
 
 struct WatcherEnrollment: Decodable {

@@ -249,14 +249,14 @@ func runInstall(ctx context.Context, args []string, p paths) error {
 		return err
 	}
 	if !*withWatch {
-		return printQR(link)
+		return printLink(link, "")
 	}
 
 	watchLink, err := awaitEnrollment(ctx, p.watchSocket, deadline)
 	if err != nil {
 		return fmt.Errorf("watcher: %w", err)
 	}
-	return printQR(withWatcher(link, watchLink))
+	return printLink(link, watchLink)
 }
 
 func awaitEnrollment(ctx context.Context, socket string, deadline time.Time) (string, error) {
@@ -357,26 +357,39 @@ func printHostEnrollment(ctx context.Context, p paths, path string) error {
 		return err
 	}
 	if _, err := os.Stat(p.watchSocket); err != nil {
-		return printQR(link)
+		return printLink(link, "")
 	}
 
 	watchLink, err := openEnrollment(ctx, p.watchSocket, path)
 	if err != nil {
 		return fmt.Errorf("watcher: %w", err)
 	}
-	return printQR(withWatcher(link, watchLink))
+	return printLink(link, watchLink)
 }
 
-func withWatcher(agentLink, watchLink string) string {
-	agentURL, _ := url.Parse(agentLink)
-	watchURL, _ := url.Parse(watchLink)
-
-	query := agentURL.Query()
-	for _, key := range []string{"addr", "spki", "token"} {
-		query.Set("w"+key, watchURL.Query().Get(key))
+func printLink(agentLink, watchLink string) error {
+	link, err := joinLinks(agentLink, watchLink)
+	if err != nil {
+		return err
 	}
-	agentURL.RawQuery = query.Encode()
-	return agentURL.String()
+	return printQR(link)
+}
+
+// An agent that was taken over could put a watcher of its own in its link, so only its address, key and token count.
+func joinLinks(agentLink, watchLink string) (string, error) {
+	query := url.Values{}
+	for prefix, link := range map[string]string{"": agentLink, "w": watchLink} {
+		parsed, err := url.Parse(link)
+		if err != nil {
+			return "", err
+		}
+		for _, key := range []string{"addr", "spki", "token"} {
+			if value := parsed.Query().Get(key); value != "" {
+				query.Set(prefix+key, value)
+			}
+		}
+	}
+	return "fleet://enroll?" + query.Encode(), nil
 }
 
 func openEnrollment(ctx context.Context, socket, path string) (string, error) {

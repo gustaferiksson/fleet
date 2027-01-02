@@ -52,6 +52,7 @@ struct EnrollLink: Equatable {
 
 struct JoinLink: Equatable {
     struct Endpoint: Equatable {
+        var name: String?
         let address: String
         let spkiId: String
     }
@@ -59,11 +60,15 @@ struct JoinLink: Equatable {
     let signers: [String]
     let watchers: [Endpoint]
     let hosts: [Host]
+    let watchersSignedAt: Int
+    let hostsSignedAt: Int
 
-    init(signers: [String], watchers: [Endpoint], hosts: [Host]) {
+    init(signers: [String], watchers: [Endpoint], hosts: [Host], watchersSignedAt: Int, hostsSignedAt: Int) {
         self.signers = signers
         self.watchers = watchers
         self.hosts = hosts
+        self.watchersSignedAt = watchersSignedAt
+        self.hostsSignedAt = hostsSignedAt
     }
 
     init?(_ text: String) {
@@ -80,7 +85,10 @@ struct JoinLink: Equatable {
         let hostAddresses = values("haddr")
         let hostSpkiIds = values("hspki")
         let signers = values("signer").filter { !$0.isEmpty }
+        // A device with a version before 0.15.2 shows a code without names and times.
+        let names = values("name")
         guard !signers.isEmpty,
+              names.isEmpty || names.count == addresses.count,
               !addresses.isEmpty,
               addresses.count == spkiIds.count,
               hostNames.count == hostAddresses.count,
@@ -90,17 +98,26 @@ struct JoinLink: Equatable {
         else { return nil }
 
         self.signers = signers
-        self.watchers = zip(addresses, spkiIds).map { Endpoint(address: $0, spkiId: $1) }
+        self.watchers = addresses.indices.map { Endpoint(name: names.isEmpty ? nil : names[$0], address: addresses[$0], spkiId: spkiIds[$0]) }
         self.hosts = hostNames.indices.map { Host(name: hostNames[$0], address: hostAddresses[$0], spkiId: hostSpkiIds[$0]) }
+        self.watchersSignedAt = values("wtime").first.flatMap(Int.init) ?? 0
+        self.hostsSignedAt = values("htime").first.flatMap(Int.init) ?? 0
     }
 
     var url: String {
         var components = URLComponents()
         components.scheme = "fleet"
         components.host = "join"
-        components.queryItems = signers.map { URLQueryItem(name: "signer", value: $0) }
-            + watchers.flatMap { [URLQueryItem(name: "addr", value: $0.address), URLQueryItem(name: "spki", value: $0.spkiId)] }
-            + hosts.flatMap { [URLQueryItem(name: "host", value: $0.name), URLQueryItem(name: "haddr", value: $0.address), URLQueryItem(name: "hspki", value: $0.spkiId)] }
+        var items = signers.map { URLQueryItem(name: "signer", value: $0) }
+        for watcher in watchers {
+            items += [URLQueryItem(name: "addr", value: watcher.address), URLQueryItem(name: "spki", value: watcher.spkiId)]
+            if let name = watcher.name { items.append(URLQueryItem(name: "name", value: name)) }
+        }
+        for host in hosts {
+            items += [URLQueryItem(name: "host", value: host.name), URLQueryItem(name: "haddr", value: host.address), URLQueryItem(name: "hspki", value: host.spkiId)]
+        }
+        items += [URLQueryItem(name: "wtime", value: String(watchersSignedAt)), URLQueryItem(name: "htime", value: String(hostsSignedAt))]
+        components.queryItems = items
         return components.string ?? ""
     }
 }

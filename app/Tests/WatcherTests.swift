@@ -144,6 +144,29 @@ struct WatcherTests {
         #expect(store.keySet?.keys.contains { $0.label == "studio watcher" } == false)
     }
 
+    @Test func aWatcherThatMissedAKeySetGetsIt() async throws {
+        let store = try makeStore(watchers: ["juno", "vega"], hosts: ["atlas"])
+        fleet.keySetVersions = ["juno": 0, "vega": 1]
+
+        await store.refresh()
+        #expect(fleet.sentKeySets == ["juno"])
+    }
+
+    @Test func aNewDeviceTakesNoNameOrOlderListFromAWatcher() async throws {
+        let store = try makeStore(watchers: ["juno"], hosts: ["atlas"])
+        fleet.keySet = store.keySet
+        fleet.falseName = "vega"
+        try sign(["atlas", "removed"], path: "/hosts", for: "juno", at: now - 900)
+
+        try await store.join(JoinLink(
+            signers: [#require(store.keySet?.keys.first { $0.role == .action }).id],
+            watchers: [.init(name: "juno", address: "juno.example:7444", spkiId: "juno")],
+            hosts: store.hosts, watchersSignedAt: now - 500, hostsSignedAt: now - 500
+        ))
+        #expect(store.watchers.map(\.name) == ["juno"])
+        #expect(store.hosts.map(\.name) == ["atlas"])
+    }
+
     @Test func historyShowsAnEventOfTwoWatchersOnce() {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let event = { (kind: String, since: TimeInterval, resolved: Bool) in
@@ -180,6 +203,10 @@ private final class FakeWatchers: DemoFleet {
     var lists: [String: SignedList] = [:]
     var away: Set<String> = []
     var old: Set<String> = []
+    var falseName: String?
+    var keySet: KeySet?
+    var keySetVersions: [String: Int] = [:]
+    var sentKeySets: [String] = []
 
     func peers(_ path: String, on watcher: String) throws -> [Peer] {
         try JSONDecoder().decode([Peer].self, from: #require(lists["\(watcher)\(path)"]).body)
@@ -194,7 +221,7 @@ private final class FakeWatchers: DemoFleet {
 
         switch (method, path) {
         case ("GET", "/health"):
-            return try encoder.encode(WatcherHealth(name: host, lastPoll: .now, push: true))
+            return try encoder.encode(WatcherHealth(name: falseName ?? host, lastPoll: .now, push: true, keysetVersion: keySetVersions[host]))
         case ("PUT", "/hosts"), ("PUT", "/watchers"):
             lists["\(host)\(path)"] = try SignedList(headers: headers, target: host, body: body)
         case ("GET", "/hosts/signed"), ("GET", "/watchers/signed"):
@@ -207,7 +234,11 @@ private final class FakeWatchers: DemoFleet {
         case ("POST", "/enroll"):
             let status = KeySet.Key(P256.Signing.PrivateKey().publicKey, role: .status, label: "\(host) watcher")
             return Data(#"{"name": "\#(host)", "key": \#(String(decoding: try encoder.encode(status), as: UTF8.self))}"#.utf8)
-        case ("PUT", "/keyset"), ("POST", "/devices"):
+        case ("GET", "/keyset"):
+            return try encoder.encode(#require(keySet))
+        case ("PUT", "/keyset"):
+            sentKeySets.append(host)
+        case ("POST", "/devices"):
             break
         default:
             throw URLError(.unsupportedURL)
