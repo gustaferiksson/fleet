@@ -136,6 +136,11 @@ func (s *Server) notify(ctx context.Context, events []Event) {
 	var dead []string
 	for _, device := range devices {
 		for _, event := range events {
+			// A Mac already shows its own dialogs.
+			if event.Alert.Kind == NeedsApproval && event.Host == device.Host {
+				continue
+			}
+
 			err := s.push.Send(ctx, device.Environment, device.Token, event.notification())
 			if errors.Is(err, apns.ErrBadToken) {
 				dead = append(dead, device.Token)
