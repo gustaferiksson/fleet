@@ -341,6 +341,7 @@ final class HostStore {
             let (id, open) = await read.value
             current[id] = open ?? approvals[id]
         }
+        if let thisMac { current[thisMac.id]?.dialogs = [] }
         guard !Task.isCancelled, current != approvals else { return }
 
         let known = Set(approvals.values.flatMap(\.dialogs).map(\.id))
@@ -377,14 +378,33 @@ final class HostStore {
             if overview.state == .unknown { return .unknown }
             let failing = overview.alerts.count { $0.kind != "needs-approval" }
             if failing > 0 { return .failing(failing) }
-            return isWaiting ?? !overview.alerts.isEmpty ? .needsApproval : .ok
+            return (isWaiting ?? !overview.alerts.isEmpty) && host.id != thisMac?.id ? .needsApproval : .ok
         }
 
         guard let reading = readings[host.name] else { return .unknown }
         guard reading.isReachable, let status = reading.status else { return host.quiet == true ? .asleep : .unreachable }
         let failed = status.services.count { $0.state == .failed }
         if failed > 0 { return .failing(failed) }
-        return isWaiting ?? (status.needsApproval == true) ? .needsApproval : .ok
+        return (isWaiting ?? (status.needsApproval == true)) && host.id != thisMac?.id ? .needsApproval : .ok
+    }
+
+    // The Mac that runs this app already shows its own dialogs.
+    private var thisMac: Host? {
+        #if os(macOS)
+        var interfaces: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&interfaces) == 0, let first = interfaces else { return nil }
+        defer { freeifaddrs(interfaces) }
+
+        let addresses = sequence(first: first, next: \.pointee.ifa_next).compactMap { interface -> String? in
+            guard let address = interface.pointee.ifa_addr else { return nil }
+            var text = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(address, socklen_t(address.pointee.sa_len), &text, socklen_t(text.count), nil, 0, NI_NUMERICHOST) == 0 else { return nil }
+            return String(decoding: text.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+        }
+        return hosts.first { host in URL(string: "https://\(host.address)")?.host().map(addresses.contains) == true }
+        #else
+        return nil
+        #endif
     }
 
     func model(of host: Host) -> DeviceModel? {
@@ -904,7 +924,7 @@ final class HostStore {
 
     private func register(deviceToken: String, with watcher: Watcher?) async {
         guard let watcher, let readKey = try? self.readKey() else { return }
-        try? await watcher.client.registerDevice(token: deviceToken, environment: pushEnvironment, signedBy: readKey)
+        try? await watcher.client.registerDevice(token: deviceToken, environment: pushEnvironment, host: thisMac?.name, signedBy: readKey)
     }
 
     private func save(_ keySet: KeySet) throws {

@@ -30,6 +30,7 @@ type fakeAgent struct {
 	verifier *sign.Verifier
 	server   *httptest.Server
 	state    string
+	isAsking bool
 	isAway   bool
 	events   chan string
 
@@ -77,7 +78,7 @@ func (a *fakeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status := fmt.Sprintf(`{"name":"juno","bootId":"b1","keysetVersion":%d,"disk":{"usedBytes":1,"totalBytes":10},"services":[{"id":"backup.service","kind":"systemd","group":"services","state":%q,"restarts":0}]}`, keyset.Version, a.state)
+	status := fmt.Sprintf(`{"name":"juno","bootId":"b1","keysetVersion":%d,"needsApproval":%t,"disk":{"usedBytes":1,"totalBytes":10},"services":[{"id":"backup.service","kind":"systemd","group":"services","state":%q,"restarts":0}]}`, keyset.Version, a.isAsking, a.state)
 	if r.URL.Path != "/events" {
 		fmt.Fprint(w, status)
 		return
@@ -406,5 +407,28 @@ func TestRevokedDeviceGetsNoPushes(t *testing.T) {
 	want := []sent{{"dead", "juno: backup.service failed"}, {"beef", "juno: backup.service failed"}}
 	if got := e.push.take(); !slices.Equal(got, want) {
 		t.Fatalf("pushed %v, want none to the revoked iPad", got)
+	}
+}
+
+func TestAMacIsNotNotifiedAboutItsOwnDialogs(t *testing.T) {
+	e := newPollEnv(t, nil)
+	device := `{"token":"cafe` + strings.Repeat("ab", 32) + `","environment":"sandbox","host":"juno"}`
+	if rec := e.do(&e.read, "POST", "/devices", device); rec.Code != http.StatusNoContent {
+		t.Fatalf("device: %d %s", rec.Code, rec.Body)
+	}
+
+	agent, addr := newFakeAgent(t, e.signedSet(1, e.read.Key, e.action.Key, e.statusKey), func() time.Time { return e.now })
+	agent.state, agent.isAsking = "running", true
+	e.setHosts(watch.Peer{Name: "juno", Addr: addr, SPKI: agent.spki}, watch.Peer{Name: "studio", Addr: addr, SPKI: agent.spki})
+	e.server.Poll(context.Background())
+
+	got := e.push.take()
+	for _, want := range []sent{{"beef", "juno: Waiting for your approval"}, {"cafe", "studio: Waiting for your approval"}} {
+		if !slices.Contains(got, want) {
+			t.Errorf("pushed %v, want %v in it", got, want)
+		}
+	}
+	if slices.Contains(got, sent{"cafe", "juno: Waiting for your approval"}) {
+		t.Errorf("pushed %v, want none to juno about its own dialog", got)
 	}
 }

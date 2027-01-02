@@ -30,8 +30,8 @@ struct WatcherClient {
         try await get("/keyset", signedBy: key)
     }
 
-    func registerDevice(token: String, environment: String, signedBy key: any SigningKey) async throws {
-        let body = try JSONEncoder().encode(["token": token, "environment": environment])
+    func registerDevice(token: String, environment: String, host: String?, signedBy key: any SigningKey) async throws {
+        let body = try JSONEncoder().encode(["token": token, "environment": environment, "host": host].compactMapValues(\.self))
         _ = try await transport.send(transport.request(method: "POST", path: "/devices", body: body, key: key))
     }
 

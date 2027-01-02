@@ -29,6 +29,8 @@ type Device struct {
 	Token       string `json:"token"`
 	Environment string `json:"environment"`
 	KeyID       string `json:"keyId"`
+	// Set when the app runs on one of the hosts.
+	Host string `json:"host,omitempty"`
 }
 
 type state struct {
