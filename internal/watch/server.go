@@ -304,7 +304,7 @@ func (s *Server) handleKeyset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePutKeyset(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorize(w, r, keys.Action); !ok {
+	if _, ok := s.authorize(w, r, keys.Read, keys.Action); !ok {
 		return
 	}
 

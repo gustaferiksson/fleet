@@ -420,9 +420,14 @@ final class HostStore {
             guard !Task.isCancelled else { return }
 
             sightings[id] = WatcherSighting(lastSeen: health?.lastPoll ?? sightings[id]?.lastSeen, isReachable: health != nil)
-            if let health, let index = watchers.firstIndex(where: { $0.id == id }), watchers[index].push != health.push {
+            guard let health, let index = watchers.firstIndex(where: { $0.id == id }) else { continue }
+
+            if watchers[index].push != health.push {
                 watchers[index].push = health.push
                 try? saveWatchers()
+            }
+            if let version = health.keysetVersion {
+                await catchUp(AgentClient(address: watchers[index].address, spkiId: id), reportedVersion: version)
             }
         }
 
@@ -692,9 +697,9 @@ final class HostStore {
         openedLink = NotificationLink(link)
     }
 
-    func catchUp(_ host: Host, reportedVersion: Int) async {
+    func catchUp(_ client: AgentClient, reportedVersion: Int) async {
         guard let keySet, reportedVersion < keySet.version, let readKey = try? self.readKey() else { return }
-        try? await AgentClient(address: host.address, spkiId: host.spkiId).putKeySet(keySet, signedBy: readKey)
+        try? await client.putKeySet(keySet, signedBy: readKey)
     }
 
     func syncKeySet() async {
@@ -715,8 +720,11 @@ final class HostStore {
 
         return JoinLink(
             signers: keySet.keys.filter { $0.role == .action }.map(\.id),
-            watchers: watchers.map { JoinLink.Endpoint(address: $0.address, spkiId: $0.spkiId) },
-            hosts: hosts
+            watchers: watchers.map { JoinLink.Endpoint(name: $0.name, address: $0.address, spkiId: $0.spkiId) },
+            hosts: hosts,
+            watchersSignedAt: watchersSignedAt,
+            // The newest list can be 2 min older, see newest(_:in:).
+            hostsSignedAt: max(hostsSignedAt - 120, 0)
         )
     }
 
@@ -760,13 +768,13 @@ final class HostStore {
         var joined: [Watcher] = []
         for endpoint in link.watchers {
             let health = try? await WatcherClient(address: endpoint.address, spkiId: endpoint.spkiId).health(signedBy: readKey)
-            joined.append(Watcher(name: health?.name ?? endpoint.address, address: endpoint.address, spkiId: endpoint.spkiId, push: health?.push))
+            joined.append(Watcher(name: endpoint.name ?? health?.name ?? endpoint.address, address: endpoint.address, spkiId: endpoint.spkiId, push: health?.push))
         }
         watchers = joined
         try saveWatchers()
         needsHostPush = false
-        hostsSignedAt = 0
-        watchersSignedAt = 0
+        hostsSignedAt = link.hostsSignedAt
+        watchersSignedAt = link.watchersSignedAt
 
         await refresh()
         if let deviceToken { await register(deviceToken: deviceToken) }
@@ -806,7 +814,7 @@ final class HostStore {
     private func enrollWatcher(_ endpoint: EnrollLink.Endpoint, keySet: KeySet) async throws -> WatcherEnrollment {
         let client = WatcherClient(address: endpoint.address, spkiId: endpoint.spkiId)
         let enrolled = try await client.enroll(token: endpoint.token, keySet: keySet)
-        guard enrolled.key.role == .status, enrolled.key.isWellFormed, !keySet.keys.contains(where: { $0.id == enrolled.key.id && $0.role != .status }) else {
+        guard enrolled.key.role == .status, enrolled.key.isWellFormed, enrolled.key.label == "\(enrolled.name) watcher", !keySet.keys.contains(where: { $0.id == enrolled.key.id && $0.role != .status }) else {
             throw StoreError("\(enrolled.name) answered with a key Fleet cannot use.")
         }
         try save(keySet)

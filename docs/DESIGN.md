@@ -249,7 +249,7 @@ The agent starts `fleet clipboard-helper <uid> [set]` in that user's session, li
 
 ### Amped
 
-[Amped](https://github.com/gustaferiksson/amped) keeps a Mac awake, also with the lid closed. It is optional, and nothing changes on a Mac without it. The agent runs its command line tool, `/Applications/Amped.app/Contents/Helpers/amped`, through `fleet amped-helper <uid> <command>` in the logged-in user's session and as that user, because the tool talks to that user's Amped and an admin can replace it. `status` never starts Amped; `awake on|off` and `lid on|off` do.
+[Amped](https://github.com/gustaferiksson/amped) keeps a Mac awake, also with the lid closed. It is optional, and nothing changes on a Mac without it. The agent runs its command line tool, `/Applications/Amped.app/Contents/Helpers/amped`, through `fleet amped-helper <uid> <command>` in the logged-in user's session and as that user, because the tool talks to that user's Amped and an admin can replace it. For the same reason the tool is started so that macOS does not count it as part of Fleet (see Shell session). `status` never starts Amped; `awake on|off` and `lid on|off` do.
 
 ### Wake
 
@@ -329,11 +329,11 @@ fleet-keyset-v1
 <label>
 ```
 
-A server accepts a new key set only if `version` is higher than its current one, every key's id matches its P-256 `spki`, roles are known, ids are unique, and it is signed by an action key in its current set. Agents store it in `state/keyset.json`, and start without keys when that file cannot be read, so `fleet enroll` still works. Watchers store the latest and push it to any agent whose snapshot or `/status` reports an older version, so hosts that were offline during a change converge when they return. Revoking a lost device is publishing a version without it.
+A server accepts a new key set only if `version` is higher than its current one, every key's id matches its P-256 `spki`, roles are known, ids are unique, and it is signed by an action key in its current set. Agents store it in `state/keyset.json`, and start without keys when that file cannot be read, so `fleet enroll` still works. Watchers store the latest and push it to any agent whose snapshot or `/status` reports an older version, so hosts that were offline during a change converge when they return. The app sends its own to any watcher whose `/health` reports an older version. Revoking a lost device is publishing a version without it.
 
 ### Enrolling a host
 
-1. `fleet install` (or `fleet enroll`) opens a 10-minute window and prints a terminal QR code plus a text fallback: `fleet://enroll?addr=…&spki=…&token=…` with a 128-bit one-time token. On a host that also runs the watcher (`fleet install --watch`, or `fleet enroll` while the watcher's control socket exists) both windows open and the one URL carries both: `fleet://enroll?addr=…&spki=…&token=…&waddr=…&wspki=…&wtoken=…`, the `w` keys being the watcher's address, SPKI id and token. Values are query-encoded (`addr=100.64.0.1%3A7443`). The app enrolls the agent, then the watcher (see Watcher API), with the same key set.
+1. `fleet install` (or `fleet enroll`) opens a 10-minute window and prints a terminal QR code plus a text fallback: `fleet://enroll?addr=…&spki=…&token=…` with a 128-bit one-time token. On a host that also runs the watcher (`fleet install --watch`, or `fleet enroll` while the watcher's control socket exists) both windows open and the one URL carries both: `fleet://enroll?addr=…&spki=…&token=…&waddr=…&wspki=…&wtoken=…`, the `w` keys being the watcher's address, SPKI id and token. Values are query-encoded (`addr=100.64.0.1%3A7443`). `fleet` takes only the address, SPKI id and token from what each service answers, so an agent that was taken over cannot add a watcher of its own. The app enrolls the agent, then the watcher (see Watcher API), with the same key set.
 2. The app scans it, connects to `addr`, checks the SPKI, and calls `POST /enroll` with the token and the current key set (for the very first host, the app creates version 1 with its own keys, signed by its action key).
 3. The window closes after one success. Wrong tokens do not close it, or anyone on the overlay could; 128 bits cannot be guessed in 10 minutes. With the right token the agent accepts any well-formed key set signed by an action key in that same set, and it replaces the current one (root opened the window).4. The app adds the host (name, address, SPKI) to the host list and a new watcher to the end of the watcher list, and sends both to every watcher. Running `fleet install --watch` on one more host and scanning its code is all it takes to add a watcher.
 
@@ -341,7 +341,7 @@ The watcher is never in the trust path for a host's identity: devices take hosts
 
 ### Enrolling a device
 
-1. On an enrolled device: Add device shows `fleet://join?signer=…&addr=…&spki=…&host=…&haddr=…&hspki=…`: the action key ids that may sign the next key set, every watcher's address and SPKI, and every host's name, address and SPKI.
+1. On an enrolled device: Add device shows `fleet://join?signer=…&addr=…&spki=…&name=…&host=…&haddr=…&hspki=…&wtime=…&htime=…`: the action key ids that may sign the next key set, every watcher's address, SPKI and name, every host's name, address and SPKI, and when the watcher list and the host list were signed, so that the new device refuses older ones too. `htime` is 2 min earlier, because the clocks of two devices can differ.
 2. The new device scans it, creates its keys and shows `fleet://device?name=…&read=…&action=…` with both public keys (SPKI, base64) and its name.
 3. The enrolled device scans that and, after Face ID, publishes key set version n+1 with exactly those keys. Watchers distribute it to agents. The new device polls the watchers' `/keyset` with its read key until it appears, signed by one of the listed signers, and takes its host list from the join code. A device that already has hosts asks before replacing them and needs Face ID.
 
@@ -421,14 +421,14 @@ Same TLS pinning and request signing. Enrolled with the agent's QR flow: `fleet 
 | `PUT /hosts` | action | bare array of `{name, addr, spki, group, device, quiet, label, unlock}`, the full list (the app writes it to every watcher); names unique, no `/` or control characters. 409 when it is older than the one the watcher has. `group` and `device` (the picture the user chose) are optional and only shown by the app; `quiet` hosts are expected to go away (a laptop); `label` is the display name, used as the push title, while links, history and collapse ids keep `name`; `unlock` is optional and holds the `address` of a Mac to unlock, a private IPv4 one with its prefix length |
 | `PUT /watchers` | action | bare array of `{name, addr, spki}`, the full list in order of sending, with the same rules as `PUT /hosts` |
 | `POST /ssh` `{spki}` | action | connects to port 22 of that host's `unlock` address and answers 101 with `Upgrade: ssh` (see Unlock): 404 when the host has no such address, 409 when the watcher is not on that network, 429 while another connection to that Mac is open, 504 when the Mac did not answer, 505 over HTTP/2 |
-| `GET /keyset`, `PUT /keyset` | read, status / action | latest key set |
+| `GET /keyset`, `PUT /keyset` | read, status / read, action | latest key set |
 | `POST /devices` | read | register an APNs token: `{token, environment: "sandbox"|"production", host}`; `host` is the name of the host that the app runs on, which then gets no `needs-approval` pushes about itself; stored with the id of the key that signed the request. Accepting a key set drops every token whose key id is not in it (and tokens stored without one), and all of them when the watcher's own key left the set; the app re-registers on every launch |
 
 Host `state`: `ok`, `degraded` (any open alert), `unreachable`, `rebooting` (sent `shutdown` less than 10 min ago and has not come back with a new boot id; takes precedence over `degraded`), `asleep` (a `quiet` host that is unreachable and not waiting to be unlocked) or `unknown` (never heard from). `alerts` are `{kind, service, detail, since}`. Sample: `protocol/fixtures/hosts.json`.
 
 ### Alerts
 
-The watcher keeps one `GET /events` stream open per agent, signed with its status key (the watcher still connects to agents, never the reverse), and feeds every snapshot and service change into the alert state machine. A dropped stream is reopened after 5 s, then 25 s, then every 60 s. As a safety net it also fetches every agent's `/status` every 10 min and pushes a newer key set to any agent whose snapshot or `/status` reports an older `keysetVersion`. A host that was broken into must not fill the watcher's disk, so at most 60 of its events of each kind in 10 min are sent and kept, and a status with more than 1000 services or an id over 256 characters counts as no answer. Alerts fire on transitions and again on recovery:
+The watcher keeps one `GET /events` stream open per agent, signed with its status key (the watcher still connects to agents, never the reverse), and feeds every snapshot and service change into the alert state machine. A dropped stream is reopened after 5 s, then 25 s, then every 60 s. As a safety net it also fetches every agent's `/status` every 10 min and pushes a newer key set to any agent whose snapshot or `/status` reports an older `keysetVersion`. A host that was broken into must not fill the watcher's disk, so at most 60 of its events of each kind in 10 min are sent and kept, no more than four restart counts of a service are kept, and a status with more than 1000 services or an id over 256 characters counts as no answer. Alerts fire on transitions and again on recovery:
 
 | Alert (`kind`) | Fires | Clears | Interruption level |
 |---|---|---|---|

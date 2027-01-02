@@ -236,7 +236,12 @@ func (st *hostState) observeRestarts(host string, svc agentService, now time.Tim
 		history.Samples = nil
 	}
 
-	recent := slices.DeleteFunc(history.Samples, func(s restartSample) bool { return now.Sub(s.At) > crashLoopWindow })
+	recent := slices.DeleteFunc(history.Samples, func(s restartSample) bool {
+		return now.Sub(s.At) > crashLoopWindow || s.Count == svc.Restarts
+	})
+	for len(recent) > 1 && svc.Restarts-recent[1].Count >= crashLoopRestarts {
+		recent = recent[1:]
+	}
 	history.Samples = append(recent, restartSample{At: now, Count: svc.Restarts})
 
 	if svc.Restarts-history.Samples[0].Count >= crashLoopRestarts {

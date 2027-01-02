@@ -532,10 +532,11 @@ struct HostDetailView: View {
 
     private func load() async {
         do {
-            let status = try await AgentClient(address: host.address, spkiId: host.spkiId).status(signedBy: store.readKey())
+            let client = AgentClient(address: host.address, spkiId: host.spkiId)
+            let status = try await client.status(signedBy: store.readKey())
             self.status = status
             error = nil
-            await store.catchUp(host, reportedVersion: status.keysetVersion)
+            await store.catchUp(client, reportedVersion: status.keysetVersion)
             if status.os.hasPrefix("macOS") { await store.refreshAmped(of: host) }
         } catch {
             guard !Task.isCancelled else { return }
