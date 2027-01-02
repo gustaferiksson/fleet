@@ -97,17 +97,23 @@ struct HostTile: View {
                     }
                 }
             }
-            if !summary.isReporting, !summary.isLoading, summary.health != .offline, summary.health != .rebooting, let lastSeen = summary.lastSeenText {
-                Text(lastSeen)
-            }
         }
         .font(.system(size: specSize))
         .foregroundStyle(Color.quiet)
 
-        if summary.isReporting || summary.isLoading {
+        let hasReadings = summary.isReporting || summary.isLoading
+        VStack(spacing: 5) {
             Spacer(minLength: 0)
             HostReadings(status: summary.status, trace: trace)
-                .padding(.top, 2)
+        }
+        .opacity(hasReadings ? 1 : 0)
+        .accessibilityHidden(!hasReadings)
+        .overlay(alignment: .topLeading) {
+            if !hasReadings, summary.health != .offline, summary.health != .rebooting, let lastSeen = summary.lastSeenText {
+                Text(lastSeen)
+                    .font(.system(size: specSize))
+                    .foregroundStyle(Color.quiet)
+            }
         }
     }
 
@@ -132,6 +138,9 @@ struct HostIssue: View {
         if let issue = summary.issue {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Image(systemName: summary.health.symbol)
+                    .symbolEffect(.rotate, isActive: summary.health == .rebooting)
+                    .symbolEffect(.pulse, isActive: [.unlocking, .loggingIn, .waking].contains(summary.health))
+                    .padding(.vertical, -2)
                 Text(issue)
             }
             .foregroundStyle(summary.health.needsAttention ? summary.health.color : Color.quiet)

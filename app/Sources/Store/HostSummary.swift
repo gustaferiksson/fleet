@@ -22,10 +22,15 @@ struct HostSummary: Identifiable {
         lastSeen.map { "Last seen \(Duration.seconds(max(Date.now.timeIntervalSince($0), 1)).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1))) ago" }
     }
 
+    // The watcher's alerts can still say that a host is away when it has just answered the app.
+    private var alert: HostAlert? {
+        alerts.first { !["unreachable", "needs-unlock"].contains($0.kind) }
+    }
+
     var problem: String? {
         guard case .failing(1) = health else { return nil }
 
-        guard let alert = alerts.first(where: { $0.kind != "unreachable" }) else {
+        guard let alert else {
             return status?.services.first { $0.state == .failed }.map { "\($0.name) failed" }
         }
         return alert.service.map { "\(Service.displayName(of: $0)) \(alert.kind == "crash-loop" ? "crash looping" : "failed")" } ?? alert.summary
@@ -36,7 +41,7 @@ struct HostSummary: Identifiable {
         case .ok:
             return nil
         case .failing:
-            let since = alerts.first { $0.kind != "unreachable" }?.since ?? status?.services.first { $0.state == .failed }?.since
+            let since = alert?.since ?? status?.services.first { $0.state == .failed }?.since
             guard let problem, let since else { return problem ?? health.title }
             return "\(problem) \(Duration.seconds(max(Date.now.timeIntervalSince(since), 1)).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1)))"
         case .offline:

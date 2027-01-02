@@ -78,16 +78,13 @@ struct HostDetailView: View {
                         HostIssue(summary: summary)
                             .font(.system(size: issueSize, weight: .semibold))
                         if let status, !needsWake, !needsUnlock {
-                            Text("\(status.shortOS) · up \(Duration.seconds(Date.now.timeIntervalSince(status.bootTime)).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1)))")
+                            Text(summary.health == .rebooting ? status.shortOS : "\(status.shortOS) · up \(Duration.seconds(Date.now.timeIntervalSince(status.bootTime)).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1)))")
                                 .font(.subheadline)
                                 .foregroundStyle(Color.quiet)
                         }
                     }
                     .padding(.top, 12)
 
-                    if store.reboots[host.name] != nil {
-                        ProgressView("Waiting for \(current.displayName) to come back.")
-                    }
                     if let rebootError {
                         Text(rebootError)
                             .foregroundStyle(Color(.alarm))
@@ -114,14 +111,14 @@ struct HostDetailView: View {
 
                     if needsUnlock {
                         #if os(iOS)
-                        recovery("Unlock", isBusy: summary.health != .locked, lastSeen: summary.lastSeenText, error: unlockError) { await unlock() }
+                        recovery(summary.health == .locked ? "Unlock" : nil, lastSeen: summary.lastSeenText, error: unlockError) { await unlock() }
                         #else
                         Text("Unlock it in Fleet on an iPhone or iPad.")
                             .font(.subheadline)
                             .foregroundStyle(Color.quiet)
                         #endif
                     } else if needsWake {
-                        recovery("Wake", isBusy: summary.health == .waking, lastSeen: summary.lastSeenText, error: wakeError) { await wake() }
+                        recovery(summary.health == .waking ? nil : "Wake", lastSeen: summary.lastSeenText, error: wakeError) { await wake() }
                     } else if let status {
                         HostMetrics(status: status, trace: store.traces[host.id]) { shownMetric = $0 }
                         remoteAccess(of: status)
@@ -217,26 +214,18 @@ struct HostDetailView: View {
     }
 
     @ViewBuilder
-    private func recovery(_ title: String, isBusy: Bool, lastSeen: String?, error: String?, action: @escaping () async -> Void) -> some View {
+    private func recovery(_ title: String?, lastSeen: String?, error: String?, action: @escaping () async -> Void) -> some View {
         if let lastSeen {
             Text(lastSeen)
                 .font(.subheadline)
                 .foregroundStyle(Color.quiet)
                 .padding(.top, -10)
         }
-        Button { Task { await action() } } label: {
-            Text(error == nil ? title : "Try Again")
-                .opacity(isBusy ? 0 : 1)
-                .overlay {
-                    if isBusy {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
+        if let title {
+            Button(error == nil ? title : "Try Again") { Task { await action() } }
+                .buttonStyle(.glass)
+                .controlSize(.large)
         }
-        .buttonStyle(.glass)
-        .controlSize(.large)
-        .disabled(isBusy)
         if let error {
             Text(error)
                 .font(.subheadline)
